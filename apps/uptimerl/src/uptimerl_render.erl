@@ -1,0 +1,312 @@
+-module(uptimerl_render).
+
+-export([
+    style/3,
+    wrap/2,
+    strip_ansi/1,
+    rule/2,
+    banner/2,
+    room/2,
+    uptime_badge/2,
+    loom_view/2,
+    format_duration/1
+]).
+
+-export_type([theme/0, mode/0, opts/0, style_role/0]).
+
+-type theme() :: plain | green | amber.
+-type mode() :: standard | compact.
+-type style_role() :: title | accent | normal | dim | alert | prompt.
+-type opts() :: #{
+    theme := theme(),
+    mode := mode(),
+    width := pos_integer()
+}.
+
+-spec style(style_role(), iodata(), theme()) -> iodata().
+style(_Role, Text, plain) ->
+    Text;
+style(title, Text, green) ->
+    ["\e[1;92m", Text, "\e[0m"];
+style(accent, Text, green) ->
+    ["\e[92m", Text, "\e[0m"];
+style(normal, Text, green) ->
+    ["\e[32m", Text, "\e[0m"];
+style(dim, Text, green) ->
+    ["\e[2;32m", Text, "\e[0m"];
+style(alert, Text, green) ->
+    ["\e[1;32m", Text, "\e[0m"];
+style(prompt, Text, green) ->
+    ["\e[1;92m", Text, "\e[0m"];
+style(title, Text, amber) ->
+    ["\e[1;93m", Text, "\e[0m"];
+style(accent, Text, amber) ->
+    ["\e[93m", Text, "\e[0m"];
+style(normal, Text, amber) ->
+    ["\e[33m", Text, "\e[0m"];
+style(dim, Text, amber) ->
+    ["\e[2;33m", Text, "\e[0m"];
+style(alert, Text, amber) ->
+    ["\e[1;33m", Text, "\e[0m"];
+style(prompt, Text, amber) ->
+    ["\e[1;93m", Text, "\e[0m"].
+
+-spec strip_ansi(iodata()) -> binary().
+strip_ansi(IoData) ->
+    Bin = iolist_to_binary(IoData),
+    strip_ansi_bin(Bin, <<>>).
+
+strip_ansi_bin(<<>>, Acc) ->
+    Acc;
+strip_ansi_bin(<<27, $[, Rest/binary>>, Acc) ->
+    strip_ansi_bin(skip_csi(Rest), Acc);
+strip_ansi_bin(<<C, Rest/binary>>, Acc) ->
+    strip_ansi_bin(Rest, <<Acc/binary, C>>).
+
+skip_csi(<<>>) ->
+    <<>>;
+skip_csi(<<C, Rest/binary>>) when C >= $@, C =< $~ ->
+    Rest;
+skip_csi(<<_, Rest/binary>>) ->
+    skip_csi(Rest).
+
+-spec wrap(iodata(), pos_integer()) -> [binary()].
+wrap(Text, Width0) ->
+    Width = clamp_width(Width0),
+    Bin = iolist_to_binary(Text),
+    Paragraphs = binary:split(Bin, <<"\n">>, [global]),
+    lists:flatmap(fun(P) -> wrap_para(P, Width) end, Paragraphs).
+
+clamp_width(W) when W < 40 -> 40;
+clamp_width(W) when W > 120 -> 120;
+clamp_width(W) -> W.
+
+wrap_para(<<>>, _Width) ->
+    [<<>>];
+wrap_para(Para, Width) ->
+    Words = [W || W <- binary:split(Para, <<" ">>, [global]), W =/= <<>>],
+    wrap_words(Words, Width, <<>>, []).
+
+wrap_words([], _Width, <<>>, Acc) ->
+    lists:reverse(Acc);
+wrap_words([], _Width, Cur, Acc) ->
+    lists:reverse([Cur | Acc]);
+wrap_words([W | Rest], Width, <<>>, Acc) ->
+    wrap_words(Rest, Width, W, Acc);
+wrap_words([W | Rest], Width, Cur, Acc) ->
+    case byte_size(Cur) + 1 + byte_size(W) =< Width of
+        true ->
+            wrap_words(Rest, Width, <<Cur/binary, " ", W/binary>>, Acc);
+        false ->
+            wrap_words(Rest, Width, W, [Cur | Acc])
+    end.
+
+-spec rule(pos_integer(), theme()) -> iodata().
+rule(Width0, Theme) ->
+    Width = clamp_width(Width0),
+    Line = lists:duplicate(min(Width, 72), $-),
+    [style(dim, Line, Theme), "\r\n"].
+
+-spec banner(map(), opts()) -> iodata().
+banner(Stats, #{theme := Theme, mode := Mode, width := Width}) ->
+    UpStr = format_duration(maps:get(uptime_ms, Stats, 0)),
+    Upgrades = maps:get(law_upgrades, Stats, 0),
+    Restarts = maps:get(restarts, Stats, 0),
+    case Mode of
+        compact ->
+            [
+                style(title, "UPTIMERL - The Kiln and the Loom", Theme), "\r\n",
+                style(normal, io_lib:format("UPTIME: ~s | LAWS_UPGRADED: ~p | CRASHES_SURVIVED: ~p",
+                    [UpStr, Upgrades, Restarts]), Theme), "\r\n",
+                style(dim, "Type 'help' for commands, 'help agents' for plain-text grammar.", Theme), "\r\n"
+            ];
+        standard ->
+            [
+                rule(Width, Theme),
+                style(title, "  U P T I M E R L  ::  The Kiln and the Loom", Theme), "\r\n",
+                style(dim, "  100% Erlang/OTP  |  Hot-patched live  |  Never reboots", Theme), "\r\n",
+                style(accent, io_lib:format("  Node uptime: ~s  |  Laws upgraded: ~p  |  Restarts survived: ~p",
+                    [UpStr, Upgrades, Restarts]), Theme), "\r\n",
+                rule(Width, Theme)
+            ]
+    end.
+
+-spec room(map(), opts()) -> iodata().
+room(View, #{theme := Theme, mode := compact}) ->
+    Title = maps:get(title, View),
+    Id = maps:get(id, View),
+    Region = maps:get(region, View),
+    Desc = maps:get(desc, View),
+    Exits = maps:get(exits, View, #{}),
+    Players = maps:get(players, View, []),
+    Mobs = maps:get(mobs, View, []),
+    Items = maps:get(items, View, []),
+    Fixtures = maps:get(fixtures, View, []),
+    Weather = maps:get(weather, View, <<>>),
+    Dark = maps:get(dark, View, false),
+    ExitNames = format_exits(Exits),
+    [
+        style(title, io_lib:format("ROOM: ~s (~p) [~p]", [Title, Id, Region]), Theme), "\r\n",
+        case Dark of
+            true -> [style(dim, "DESC: Pitch dark. Light a brass lantern to see clearly.", Theme), "\r\n"];
+            false -> [style(normal, ["DESC: ", Desc], Theme), "\r\n"]
+        end,
+        case Weather of
+            <<>> -> [];
+            _ -> [style(dim, ["WEATHER: ", Weather], Theme), "\r\n"]
+        end,
+        style(accent, ["EXITS: ", ExitNames], Theme), "\r\n",
+        format_compact_list("FIXTURES", Fixtures, Theme),
+        format_compact_list("ITEMS", Items, Theme),
+        format_compact_list("MOBS", Mobs, Theme),
+        format_compact_list("PLAYERS", Players, Theme)
+    ];
+room(View, #{theme := Theme, mode := standard, width := Width}) ->
+    Title = maps:get(title, View),
+    Region = maps:get(region, View),
+    Incarnation = maps:get(incarnation, View, 1),
+    Desc = maps:get(desc, View),
+    Exits = maps:get(exits, View, #{}),
+    Players = maps:get(players, View, []),
+    Mobs = maps:get(mobs, View, []),
+    Items = maps:get(items, View, []),
+    Fixtures = maps:get(fixtures, View, []),
+    Weather = maps:get(weather, View, <<>>),
+    Dark = maps:get(dark, View, false),
+    Header = io_lib:format("~s  [~p | room #~p]", [Title, Region, Incarnation]),
+    DescLines =
+        case Dark of
+            true ->
+                wrap(<<"It is pitch dark down here. Stone water drips in the blackness. Light a brass lantern to see what lies hidden.">>, Width);
+            false ->
+                wrap(Desc, Width)
+        end,
+    [
+        "\r\n",
+        style(title, Header, Theme), "\r\n",
+        rule(Width, Theme),
+        [[style(normal, L, Theme), "\r\n"] || L <- DescLines],
+        case Weather of
+            <<>> -> [];
+            _ -> [style(dim, ["  ", Weather], Theme), "\r\n"]
+        end,
+        "\r\n",
+        style(accent, ["Exits: ", format_exits(Exits)], Theme), "\r\n",
+        format_std_section("Fixtures", Fixtures, dim, Theme),
+        format_std_section("On the ground", Items, accent, Theme),
+        format_std_section("Present", Mobs, normal, Theme),
+        format_std_section("Also here", Players, accent, Theme)
+    ].
+
+format_exits(Exits) when map_size(Exits) =:= 0 ->
+    "none";
+format_exits(Exits) ->
+    Order = [north, south, east, west, up, down],
+    Present = [atom_to_list(D) || D <- Order, maps:is_key(D, Exits)],
+    Extra = [atom_to_list(D) || D <- lists:sort(maps:keys(Exits)), not lists:member(D, Order)],
+    string:join(Present ++ Extra, ", ").
+
+format_compact_list(_Label, [], _Theme) ->
+    [];
+format_compact_list(Label, List, Theme) ->
+    Joined = string:join([to_str(E) || E <- List], ", "),
+    [style(normal, [Label, ": ", Joined], Theme), "\r\n"].
+
+format_std_section(_Label, [], _Role, _Theme) ->
+    [];
+format_std_section(Label, List, Role, Theme) ->
+    Joined = string:join([to_str(E) || E <- List], ", "),
+    [style(Role, [Label, ": ", Joined], Theme), "\r\n"].
+
+to_str(B) when is_binary(B) -> binary_to_list(B);
+to_str(A) when is_atom(A) -> atom_to_list(A);
+to_str(L) when is_list(L) -> L.
+
+-spec uptime_badge(map(), opts()) -> iodata().
+uptime_badge(Stats, #{theme := Theme, mode := compact}) ->
+    UpStr = format_duration(maps:get(uptime_ms, Stats, 0)),
+    Upgrades = maps:get(law_upgrades, Stats, 0),
+    Restarts = maps:get(restarts, Stats, 0),
+    Sessions = maps:get(sessions, Stats, 0),
+    Procs = maps:get(process_count, Stats, erlang:system_info(process_count)),
+    [
+        style(accent, io_lib:format(
+            "UPTIME: ~s | LAWS_UPGRADED: ~p | CRASHES_SURVIVED: ~p | SESSIONS: ~p | PROCS: ~p",
+            [UpStr, Upgrades, Restarts, Sessions, Procs]), Theme),
+        "\r\n"
+    ];
+uptime_badge(Stats, #{theme := Theme, width := Width}) ->
+    UpStr = format_duration(maps:get(uptime_ms, Stats, 0)),
+    Upgrades = maps:get(law_upgrades, Stats, 0),
+    Restarts = maps:get(restarts, Stats, 0),
+    Sessions = maps:get(sessions, Stats, 0),
+    Procs = maps:get(process_count, Stats, erlang:system_info(process_count)),
+    RegionCounts = maps:get(region_restarts, Stats, #{}),
+    RegionLines = [
+        [style(dim, io_lib:format("  region ~-15s restarts: ~p", [R, C]), Theme), "\r\n"]
+        || {R, C} <- lists:sort(maps:to_list(RegionCounts))
+    ],
+    [
+        rule(Width, Theme),
+        style(title, "UPTIME BADGE", Theme), "\r\n",
+        style(accent, io_lib:format("  Node uptime:        ~s", [UpStr]), Theme), "\r\n",
+        style(normal, io_lib:format("  Law upgrades:       ~p absorbed live", [Upgrades]), Theme), "\r\n",
+        style(normal, io_lib:format("  Crashes survived:   ~p reconstructed by supervisors", [Restarts]), Theme), "\r\n",
+        style(normal, io_lib:format("  Active sessions:    ~p  |  BEAM processes: ~p", [Sessions, Procs]), Theme), "\r\n",
+        RegionLines,
+        rule(Width, Theme)
+    ].
+
+-spec loom_view(map(), opts()) -> iodata().
+loom_view(Data, #{theme := Theme, width := Width}) ->
+    Region = maps:get(region, Data),
+    Procs = maps:get(processes, Data, []),
+    Laws = maps:get(laws, Data, []),
+    ProcLines = [
+        [
+            style(normal,
+                io_lib:format("  ~-6s ~-20s ~-14s inc #~-3s q=~-2s",
+                    [Kind, Id, pid_to_list(Pid), integer_to_list(Inc), integer_to_list(QLen)]),
+                Theme),
+            "\r\n"
+        ]
+        || #{kind := Kind, id := Id, pid := Pid, incarnation := Inc, queue_len := QLen} <- Procs
+    ],
+    LawLines = [
+        [
+            style(accent,
+                io_lib:format("  ~-14s v~-3s (~p)", [Mod, integer_to_list(Vsn), Prof]),
+                Theme),
+            "\r\n"
+        ]
+        || #{module := Mod, vsn := Vsn, profile := Prof} <- Laws
+    ],
+    [
+        rule(Width, Theme),
+        style(title, io_lib:format("PROCESS SIGHT :: Region ~p", [Region]), Theme), "\r\n",
+        style(dim, "  Supervised BEAM processes in this region:", Theme), "\r\n",
+        ProcLines,
+        "\r\n",
+        style(dim, "  Active stateless law modules:", Theme), "\r\n",
+        LawLines,
+        rule(Width, Theme)
+    ].
+
+-spec format_duration(non_neg_integer()) -> string().
+format_duration(Ms) when Ms < 1000 ->
+    integer_to_list(Ms) ++ "ms";
+format_duration(Ms) ->
+    TotalSec = Ms div 1000,
+    Days = TotalSec div 86400,
+    Rem1 = TotalSec rem 86400,
+    Hours = Rem1 div 3600,
+    Rem2 = Rem1 rem 3600,
+    Mins = Rem2 div 60,
+    Secs = Rem2 rem 60,
+    Parts =
+        [{Days, "d"}, {Hours, "h"}, {Mins, "m"}, {Secs, "s"}],
+    NonZero = [integer_to_list(V) ++ U || {V, U} <- Parts, V > 0],
+    case NonZero of
+        [] -> "0s";
+        _ -> string:join(NonZero, " ")
+    end.

@@ -1,0 +1,405 @@
+-module(uptimerl_room).
+
+-behaviour(gen_server).
+
+-export([
+    start_link/1,
+    enter/3,
+    leave/2,
+    look/2,
+    say/3,
+    emote/3,
+    shout/3,
+    take_item/2,
+    drop_item/2,
+    add_item/2,
+    parapet_drop/3,
+    mob_enter/3,
+    mob_leave/2,
+    mobs_here/1,
+    exits/1,
+    info/1,
+    broadcast/2,
+    broadcast_except/3,
+    ambient_weather/2
+]).
+
+-export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2, code_change/3]).
+
+-spec start_link(map()) -> {ok, pid()} | {error, term()}.
+start_link(Spec) ->
+    gen_server:start_link(?MODULE, Spec, []).
+
+-spec enter(atom(), binary(), pid()) -> {ok, map()} | {error, term()}.
+enter(RoomId, PlayerName, SessionPid) ->
+    call_room(RoomId, {enter, PlayerName, SessionPid}).
+
+-spec leave(atom(), binary()) -> ok.
+leave(RoomId, PlayerName) ->
+    case uptimerl_registry:lookup_room(RoomId) of
+        {ok, Pid} -> gen_server:call(Pid, {leave, PlayerName});
+        error -> ok
+    end.
+
+-spec look(atom(), boolean()) -> {ok, map()} | {error, term()}.
+look(RoomId, HasLight) ->
+    call_room(RoomId, {look, HasLight}).
+
+-spec say(atom(), binary(), binary()) -> ok | {error, term()}.
+say(RoomId, PlayerName, Text) ->
+    call_room(RoomId, {say, PlayerName, Text}).
+
+-spec emote(atom(), binary(), binary()) -> ok | {error, term()}.
+emote(RoomId, PlayerName, Action) ->
+    call_room(RoomId, {emote, PlayerName, Action}).
+
+-spec shout(atom(), binary(), binary()) -> ok | {error, term()}.
+shout(RoomId, PlayerName, Text) ->
+    call_room(RoomId, {shout, PlayerName, Text}).
+
+-spec take_item(atom(), binary()) -> {ok, atom()} | {error, term()}.
+take_item(RoomId, Query) ->
+    call_room(RoomId, {take_item, Query}).
+
+-spec drop_item(atom(), atom()) -> ok | {error, term()}.
+drop_item(RoomId, ItemId) ->
+    call_room(RoomId, {drop_item, ItemId}).
+
+-spec add_item(atom(), atom()) -> ok | {error, term()}.
+add_item(RoomId, ItemId) ->
+    call_room(RoomId, {add_item, ItemId}).
+
+-spec parapet_drop(atom(), binary(), atom()) -> {ok, non_neg_integer(), atom()} | {error, term()}.
+parapet_drop(RoomId, PlayerName, ItemId) ->
+    call_room(RoomId, {parapet_drop, PlayerName, ItemId}).
+
+-spec mob_enter(atom(), atom(), binary()) -> ok.
+mob_enter(RoomId, MobId, MobName) ->
+    case uptimerl_registry:lookup_room(RoomId) of
+        {ok, Pid} -> gen_server:cast(Pid, {mob_enter, MobId, MobName});
+        error -> ok
+    end.
+
+-spec mob_leave(atom(), atom()) -> ok.
+mob_leave(RoomId, MobId) ->
+    case uptimerl_registry:lookup_room(RoomId) of
+        {ok, Pid} -> gen_server:cast(Pid, {mob_leave, MobId});
+        error -> ok
+    end.
+
+-spec mobs_here(atom()) -> [{atom(), binary()}].
+mobs_here(RoomId) ->
+    case call_room(RoomId, mobs_here) of
+        {ok, List} -> List;
+        {error, _} -> []
+    end.
+
+-spec exits(atom()) -> #{atom() => atom()}.
+exits(RoomId) ->
+    case call_room(RoomId, exits) of
+        {ok, Exits} -> Exits;
+        {error, _} -> #{}
+    end.
+
+-spec info(atom()) -> {ok, map()} | {error, term()}.
+info(RoomId) ->
+    call_room(RoomId, info).
+
+-spec broadcast(atom(), binary()) -> ok.
+broadcast(RoomId, Msg) ->
+    case uptimerl_registry:lookup_room(RoomId) of
+        {ok, Pid} -> gen_server:cast(Pid, {broadcast, normal, Msg});
+        error -> ok
+    end.
+
+-spec broadcast_except(atom(), binary(), binary()) -> ok.
+broadcast_except(RoomId, ExcludeName, Msg) ->
+    case uptimerl_registry:lookup_room(RoomId) of
+        {ok, Pid} -> gen_server:cast(Pid, {broadcast_except, ExcludeName, normal, Msg});
+        error -> ok
+    end.
+
+-spec ambient_weather(atom(), binary()) -> ok.
+ambient_weather(RoomId, Line) ->
+    case uptimerl_registry:lookup_room(RoomId) of
+        {ok, Pid} -> gen_server:cast(Pid, {ambient_weather, Line});
+        error -> ok
+    end.
+
+call_room(RoomId, Req) ->
+    case uptimerl_registry:lookup_room(RoomId) of
+        {ok, Pid} ->
+            try gen_server:call(Pid, Req)
+            catch exit:_ -> {error, room_restarting}
+            end;
+        error ->
+            {error, no_such_room}
+    end.
+
+init(Spec) ->
+    Id = maps:get(id, Spec),
+    Region = maps:get(region, Spec),
+    {ok, Incarnation, _Restarted} = uptimerl_registry:register_room(Id, Region, self()),
+    {ExistingPlayers, ExistingMobs} = uptimerl_registry:occupants_of_room(Id),
+    Monitors = maps:fold(
+        fun(Name, Pid, Acc) ->
+            MRef = erlang:monitor(process, Pid),
+            maps:put(MRef, Name, Acc)
+        end,
+        #{},
+        ExistingPlayers
+    ),
+    State = #{
+        schema_vsn => 1,
+        id => Id,
+        region => Region,
+        incarnation => Incarnation,
+        title => maps:get(title, Spec),
+        desc => maps:get(desc, Spec),
+        exits => maps:get(exits, Spec, #{}),
+        outdoor => maps:get(outdoor, Spec, false),
+        dark => maps:get(dark, Spec, false),
+        tags => maps:get(tags, Spec, []),
+        fixtures => maps:get(fixtures, Spec, []),
+        items => maps:get(items, Spec, []),
+        coords => maps:get(coords, Spec, {0, 0, 0}),
+        players => ExistingPlayers,
+        monitors => Monitors,
+        mobs => ExistingMobs
+    },
+    {ok, State}.
+
+handle_call({enter, Name, SessionPid}, _From, #{players := Players, monitors := Mons} = State) ->
+    notify_players(maps:remove(Name, Players), dim, <<Name/binary, " arrives.">>),
+    MRef = erlang:monitor(process, SessionPid),
+    NewPlayers = maps:put(Name, SessionPid, Players),
+    NewMons = maps:put(MRef, Name, Mons),
+    NewState0 = State#{players := NewPlayers, monitors := NewMons},
+    NewState = maybe_inc_visits(NewState0),
+    {reply, {ok, room_meta(NewState)}, NewState};
+
+handle_call({leave, Name}, _From, #{players := Players} = State) ->
+    NewPlayers = maps:remove(Name, Players),
+    notify_players(NewPlayers, dim, <<Name/binary, " leaves.">>),
+    {reply, ok, State#{players := NewPlayers}};
+
+handle_call({look, HasLight}, _From, State) ->
+    View = build_view(State, HasLight),
+    {reply, {ok, View}, State};
+
+handle_call({say, Speaker, Text}, _From, #{players := Players, tags := Tags} = State) ->
+    Formatted = law_speech:format_speech(Speaker, Text, Tags),
+    notify_players(Players, normal, Formatted),
+    {reply, ok, State};
+
+handle_call({emote, Speaker, Action}, _From, #{players := Players} = State) ->
+    Formatted = <<Speaker/binary, " ", Action/binary>>,
+    notify_players(Players, accent, Formatted),
+    {reply, ok, State};
+
+handle_call({shout, Speaker, Text}, _From, #{players := Players, exits := Exits, title := Title} = State) ->
+    Msg = <<Speaker/binary, " shouts: \"", Text/binary, "\"">>,
+    notify_players(Players, alert, Msg),
+    case erlang:apply(law_speech, shout_reaches_adjacent, []) of
+        true ->
+            AdjMsg = <<"From ", Title/binary, ", ", Speaker/binary, " shouts: \"", Text/binary, "\"">>,
+            lists:foreach(
+                fun(AdjId) -> broadcast(AdjId, AdjMsg) end,
+                maps:values(Exits)
+            );
+        false ->
+            ok
+    end,
+    {reply, ok, State};
+
+handle_call({take_item, Query}, _From, #{items := Items} = State) ->
+    case match_ground_item(Query, Items) of
+        {ok, ItemId, RestItems} ->
+            {reply, {ok, ItemId}, State#{items := RestItems}};
+        error ->
+            {reply, {error, not_found}, State}
+    end;
+
+handle_call({drop_item, ItemId}, _From, #{items := Items} = State) ->
+    {reply, ok, State#{items := [ItemId | Items]}};
+
+handle_call({add_item, ItemId}, _From, #{items := Items} = State) ->
+    {reply, ok, State#{items := [ItemId | Items]}};
+
+handle_call({parapet_drop, PlayerName, ItemId}, _From, #{tags := Tags, exits := Exits, players := Players} = State) ->
+    case lists:member(parapet, Tags) of
+        false ->
+            {reply, {error, no_parapet}, State};
+        true ->
+            Dest = maps:get(down, Exits, switchyard_gate),
+            {ok, #{name := ItemName, weight := Mass}} = uptimerl_world_data:item_spec(ItemId),
+            Impact = law_gravity:fall_damage(12, Mass),
+            ok = add_item(Dest, ItemId),
+            DropMsg = iolist_to_binary(io_lib:format(
+                "~s drops ~s over the parapet (gravity v~p: impact ~p).",
+                [PlayerName, ItemName, law_gravity:vsn(), Impact]
+            )),
+            notify_players(Players, accent, DropMsg),
+            LandMsg = iolist_to_binary(io_lib:format(
+                "A ~s plummets from the Relay Tower above and strikes the flagstones (impact ~p under gravity v~p)!",
+                [ItemName, Impact, law_gravity:vsn()]
+            )),
+            broadcast(Dest, LandMsg),
+            {reply, {ok, Impact, Dest}, State}
+    end;
+
+handle_call(mobs_here, _From, #{mobs := Mobs} = State) ->
+    {reply, {ok, maps:to_list(Mobs)}, State};
+
+handle_call(exits, _From, #{exits := Exits} = State) ->
+    {reply, {ok, Exits}, State};
+
+handle_call(info, _From, State) ->
+    {reply, {ok, room_meta(State)}, State}.
+
+handle_cast({mob_enter, MobId, MobName}, #{mobs := Mobs, players := Players} = State) ->
+    case maps:is_key(MobId, Mobs) of
+        true ->
+            {noreply, State};
+        false ->
+            notify_players(Players, dim, <<MobName/binary, " enters.">>),
+            {noreply, State#{mobs := maps:put(MobId, MobName, Mobs)}}
+    end;
+
+handle_cast({mob_leave, MobId}, #{mobs := Mobs, players := Players} = State) ->
+    case maps:take(MobId, Mobs) of
+        {MobName, Rest} ->
+            notify_players(Players, dim, <<MobName/binary, " departs.">>),
+            {noreply, State#{mobs := Rest}};
+        error ->
+            {noreply, State}
+    end;
+
+handle_cast({broadcast, Role, Msg}, #{players := Players} = State) ->
+    notify_players(Players, Role, Msg),
+    {noreply, State};
+
+handle_cast({broadcast_except, ExcludeName, Role, Msg}, #{players := Players} = State) ->
+    notify_players(maps:remove(ExcludeName, Players), Role, Msg),
+    {noreply, State};
+
+handle_cast({ambient_weather, Line}, #{outdoor := true, players := Players} = State) ->
+    notify_players(Players, dim, Line),
+    {noreply, State};
+handle_cast({ambient_weather, _Line}, State) ->
+    {noreply, State}.
+
+handle_info({'DOWN', MRef, process, _Pid, _Reason}, #{monitors := Mons, players := Players} = State) ->
+    case maps:take(MRef, Mons) of
+        {Name, RestMons} ->
+            NewPlayers = maps:remove(Name, Players),
+            {noreply, State#{monitors := RestMons, players := NewPlayers}};
+        error ->
+            {noreply, State}
+    end;
+handle_info(_Info, State) ->
+    {noreply, State}.
+
+terminate(_Reason, _State) ->
+    ok.
+
+%% Live stateful migration (schema v1 <-> v2) without dropping connected players
+code_change({down, _Vsn}, #{schema_vsn := 2} = State, _Extra) ->
+    State1 = maps:without([ambience, visit_count], State),
+    {ok, State1#{schema_vsn := 1}};
+code_change(_OldVsn, #{schema_vsn := 1} = State, v2) ->
+    {ok, State#{
+        schema_vsn => 2,
+        ambience => <<"steady phosphor hum">>,
+        visit_count => map_size(maps:get(players, State, #{}))
+    }};
+code_change(_OldVsn, #{schema_vsn := 2} = State, v1) ->
+    State1 = maps:without([ambience, visit_count], State),
+    {ok, State1#{schema_vsn := 1}};
+code_change(_OldVsn, State, _Extra) ->
+    {ok, State}.
+
+maybe_inc_visits(#{schema_vsn := 2, visit_count := C} = State) ->
+    State#{visit_count := C + 1};
+maybe_inc_visits(State) ->
+    State.
+
+room_meta(State) ->
+    Base = #{
+        id => maps:get(id, State),
+        region => maps:get(region, State),
+        title => maps:get(title, State),
+        exits => maps:get(exits, State),
+        tags => maps:get(tags, State),
+        fixtures => maps:get(fixtures, State),
+        coords => maps:get(coords, State),
+        incarnation => maps:get(incarnation, State),
+        schema_vsn => maps:get(schema_vsn, State),
+        player_count => map_size(maps:get(players, State))
+    },
+    case maps:get(schema_vsn, State) of
+        2 -> Base#{ambience => maps:get(ambience, State), visit_count => maps:get(visit_count, State)};
+        _ -> Base
+    end.
+
+build_view(State, HasLight) ->
+    IsDark = maps:get(dark, State, false) andalso (not HasLight),
+    Items =
+        case IsDark of
+            true -> [];
+            false -> [item_name(Id) || Id <- maps:get(items, State)]
+        end,
+    Weather =
+        case maps:get(outdoor, State, false) of
+            true -> law_weather:ambient_line();
+            false -> <<>>
+        end,
+    #{
+        id => maps:get(id, State),
+        region => maps:get(region, State),
+        title => maps:get(title, State),
+        desc => maps:get(desc, State),
+        exits => maps:get(exits, State),
+        fixtures => maps:get(fixtures, State),
+        items => Items,
+        mobs => lists:sort(maps:values(maps:get(mobs, State))),
+        players => lists:sort(maps:keys(maps:get(players, State))),
+        weather => Weather,
+        dark => IsDark,
+        incarnation => maps:get(incarnation, State)
+    }.
+
+item_name(ItemId) ->
+    case uptimerl_world_data:item_spec(ItemId) of
+        {ok, #{name := Name}} -> Name;
+        error -> atom_to_binary(ItemId, utf8)
+    end.
+
+match_ground_item(Query0, Items) ->
+    Query = string:lowercase(string:trim(Query0)),
+    match_ground_loop(Query, Items, []).
+
+match_ground_loop(_Query, [], _Seen) ->
+    error;
+match_ground_loop(Query, [ItemId | Rest], Seen) ->
+    case uptimerl_world_data:item_spec(ItemId) of
+        {ok, #{name := Name, keywords := Kws}} ->
+            LowName = string:lowercase(Name),
+            Match =
+                Query =:= LowName orelse
+                Query =:= atom_to_binary(ItemId, utf8) orelse
+                lists:member(Query, Kws) orelse
+                string:find(LowName, Query) =/= nomatch,
+            case Match of
+                true -> {ok, ItemId, lists:reverse(Seen) ++ Rest};
+                false -> match_ground_loop(Query, Rest, [ItemId | Seen])
+            end;
+        error ->
+            match_ground_loop(Query, Rest, [ItemId | Seen])
+    end.
+
+notify_players(Players, Role, Msg) ->
+    maps:foreach(
+        fun(_Name, Pid) -> Pid ! {world_msg, Role, Msg} end,
+        Players
+    ).

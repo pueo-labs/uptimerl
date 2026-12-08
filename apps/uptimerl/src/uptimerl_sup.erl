@@ -1,0 +1,52 @@
+-module(uptimerl_sup).
+
+-behaviour(supervisor).
+
+-export([start_link/0, init/1]).
+
+-spec start_link() -> {ok, pid()} | {error, term()}.
+start_link() ->
+    supervisor:start_link({local, ?MODULE}, ?MODULE, []).
+
+-spec init([]) -> {ok, {supervisor:sup_flags(), [supervisor:child_spec()]}}.
+init([]) ->
+    SupFlags = #{
+        strategy => rest_for_one,
+        intensity => 5,
+        period => 30
+    },
+    Children = [
+        worker(uptimerl_store),
+        worker(uptimerl_chronicle),
+        worker(uptimerl_registry),
+        worker(uptimerl_law_mgr),
+        #{
+            id => uptimerl_world_sup,
+            start => {uptimerl_world_sup, start_link, []},
+            restart => permanent,
+            shutdown => infinity,
+            type => supervisor,
+            modules => [uptimerl_world_sup]
+        },
+        worker(uptimerl_clock),
+        #{
+            id => uptimerl_session_sup,
+            start => {uptimerl_session_sup, start_link, []},
+            restart => permanent,
+            shutdown => infinity,
+            type => supervisor,
+            modules => [uptimerl_session_sup]
+        },
+        worker(uptimerl_listener)
+    ],
+    {ok, {SupFlags, Children}}.
+
+worker(Mod) ->
+    #{
+        id => Mod,
+        start => {Mod, start_link, []},
+        restart => permanent,
+        shutdown => 5000,
+        type => worker,
+        modules => [Mod]
+    }.

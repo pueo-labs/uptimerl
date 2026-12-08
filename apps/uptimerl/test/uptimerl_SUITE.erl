@@ -1,0 +1,532 @@
+-module(uptimerl_SUITE).
+
+-include_lib("common_test/include/ct.hrl").
+-include_lib("stdlib/include/assert.hrl").
+
+-export([
+    all/0,
+    init_per_suite/1,
+    end_per_suite/1,
+    init_per_testcase/2,
+    end_per_testcase/2
+]).
+
+-export([
+    t_loopback_bind_and_chat/1,
+    t_quit_is_not_restarted/1,
+    t_supervised_crash_and_counter/1,
+    t_live_law_upgrades_and_lingering_refusal/1,
+    t_stateful_code_change_keeps_sessions/1,
+    t_agent_plays_full_quests_over_telnet/1,
+    t_dets_persistence_honest_uptime/1,
+    t_room_crash_reattaches_occupants/1,
+    t_parapet_drop_and_live_combat/1,
+    t_max_sessions_enforced/1
+]).
+
+all() ->
+    [
+        t_loopback_bind_and_chat,
+        t_quit_is_not_restarted,
+        t_supervised_crash_and_counter,
+        t_live_law_upgrades_and_lingering_refusal,
+        t_stateful_code_change_keeps_sessions,
+        t_agent_plays_full_quests_over_telnet,
+        t_dets_persistence_honest_uptime,
+        t_room_crash_reattaches_occupants,
+        t_parapet_drop_and_live_combat,
+        t_max_sessions_enforced
+    ].
+
+init_per_suite(Config) ->
+    Config.
+
+end_per_suite(_Config) ->
+    ok.
+
+init_per_testcase(t_dets_persistence_honest_uptime, Config) ->
+    _ = application:stop(uptimerl),
+    Config;
+init_per_testcase(_TC, Config) ->
+    _ = application:stop(uptimerl),
+    _ = application:load(uptimerl),
+    application:set_env(uptimerl, listen_ip, {127, 0, 0, 1}),
+    application:set_env(uptimerl, listen_port, 0),
+    application:set_env(uptimerl, tick_ms, 60000),
+    application:set_env(uptimerl, persist_dir, undefined),
+    {ok, _} = application:ensure_all_started(uptimerl),
+    {ok, {{127, 0, 0, 1}, Port}} = uptimerl:listen_addr(),
+    [{port, Port} | Config].
+
+end_per_testcase(_TC, _Config) ->
+    _ = application:stop(uptimerl),
+    application:set_env(uptimerl, max_sessions, 128),
+    %% Restore base law modules from disk if shifted during test
+    lists:foreach(
+        fun(Mod) ->
+            _ = code:soft_purge(Mod),
+            _ = code:load_file(Mod)
+        end,
+        [law_gravity, law_economy, law_combat]
+    ),
+    ok.
+
+%% Wave 2: loopback bind, RFC 854/1073 NAWS, two-client chat, themes, ergonomics
+t_loopback_bind_and_chat(Config) ->
+    Port = proplists:get_value(port, Config),
+    {ok, {Ip, BoundPort}} = uptimerl:listen_addr(),
+    ?assertEqual({127, 0, 0, 1}, Ip),
+    ?assertEqual(Port, BoundPort),
+
+    {ok, S1} = connect_and_login(Port, <<"Alice">>),
+    {ok, S2} = connect_and_login(Port, <<"Bob">>),
+
+    %% Send RFC 1073 NAWS resize (100x30) + IAC NOP noise from Alice
+    ok = gen_tcp:send(S1, <<255, 250, 31, 0, 100, 0, 30, 255, 240, 255, 241, "status\r\n">>),
+    StatusOut = recv_until(S1, <<"Terminal: 100x30">>, 3000),
+    ?assertNotEqual(nomatch, binary:match(StatusOut, <<"Terminal: 100x30">>)),
+
+    %% Alice speaks, Bob hears
+    ok = send_cmd(S1, <<"say hello from 1993">>),
+    BobHeard = recv_until(S2, <<"hello from 1993">>, 3000),
+    ?assertNotEqual(nomatch, binary:match(BobHeard, <<"Alice says: \"hello from 1993\"">>)),
+
+    %% Theme switching: green uses green SGR, plain has zero ANSI
+    ok = send_cmd(S1, <<"theme green">>),
+    GreenOut = recv_until(S1, <<"green phosphor">>, 3000),
+    ?assertNotEqual(nomatch, binary:match(GreenOut, <<"\e[">>)),
+    ok = send_cmd(S1, <<"theme plain">>),
+    _ = recv_until(S1, <<"zero ANSI">>, 3000),
+    ok = send_cmd(S1, <<"who">>),
+    WhoOut = recv_until(S1, <<"Bob">>, 3000),
+    ?assertEqual(nomatch, binary:match(WhoOut, <<27>>)),
+
+    %% Typo suggestion
+    ok = send_cmd(S1, <<"exmine monolith">>),
+    TypoOut = recv_until(S1, <<"Did you mean">>, 3000),
+    ?assertNotEqual(nomatch, binary:match(TypoOut, <<"examine">>)),
+
+    %% Noticeboard post and read
+    ok = send_cmd(S1, <<"post First Run | The Loom holds">>),
+    _ = recv_until(S1, <<"Posted notice #2">>, 3000),
+    ok = send_cmd(S2, <<"read 2">>),
+    BoardOut = recv_until(S2, <<"The Loom holds">>, 3000),
+    ?assertNotEqual(nomatch, binary:match(BoardOut, <<"First Run">>)),
+
+    ok = quit_client(S1),
+    ok = quit_client(S2).
+
+%% Wave 2: quit exits normal and session is NEVER restarted
+t_quit_is_not_restarted(Config) ->
+    Port = proplists:get_value(port, Config),
+    {ok, Sock} = connect_and_login(Port, <<"Leaver">>),
+
+    [#{name := <<"Leaver">>, pid := SessPid}] = uptimerl_registry:who(),
+    MRef = erlang:monitor(process, SessPid),
+
+    ok = send_cmd(Sock, <<"quit">>),
+    _ = recv_until(Sock, <<"Goodbye">>, 3000),
+
+    receive
+        {'DOWN', MRef, process, SessPid, Reason} ->
+            ?assertEqual(normal, Reason)
+    after 3000 ->
+        ct:fail("session did not terminate on quit")
+    end,
+
+    timer:sleep(150),
+    ?assertEqual([], supervisor:which_children(uptimerl_session_sup)),
+    ?assertEqual([], uptimerl_registry:who()),
+    _ = gen_tcp:close(Sock).
+
+%% Wave 3: kill a mob 3 times; each restart announced, region survives, counter reads 3
+t_supervised_crash_and_counter(Config) ->
+    Port = proplists:get_value(port, Config),
+    {ok, Sock} = connect_and_login(Port, <<"Watcher">>),
+
+    %% Walk to tinker_workshop (south -> clockwork_alley, west -> tinker_workshop)
+    ok = send_cmd(Sock, <<"s; w">>),
+    _ = recv_until(Sock, <<"Tinker's Workshop">>, 3000),
+
+    %% Check map and loom (Process Sight)
+    ok = send_cmd(Sock, <<"map">>),
+    MapOut = recv_until(Sock, <<"[YOU]">>, 3000),
+    ?assertNotEqual(nomatch, binary:match(MapOut, <<"tinker_workshop">>)),
+
+    ok = send_cmd(Sock, <<"loom">>),
+    LoomOut = recv_until(Sock, <<"paradox_golem">>, 3000),
+    ?assertNotEqual(nomatch, binary:match(LoomOut, <<"PROCESS SIGHT">>)),
+
+    #{restarts := StartRestarts} = uptimerl_chronicle:stats(),
+    ?assertEqual(0, StartRestarts),
+
+    %% Crash #1 via in-world 'poke golem'
+    {ok, Pid1} = uptimerl_registry:lookup_mob(paradox_golem),
+    ok = send_cmd(Sock, <<"poke golem">>),
+    Ann1 = recv_until(Sock, <<"incarnation #2">>, 3000),
+    ?assertNotEqual(nomatch, binary:match(Ann1, <<"reconstructed by the Loom">>)),
+    Pid2 = wait_new_mob_pid(paradox_golem, Pid1, 20),
+    ?assertNotEqual(Pid1, Pid2),
+
+    %% Crash #2 via sysop uptimerl:poke_crash/1
+    ok = uptimerl:poke_crash(paradox_golem),
+    Ann2 = recv_until(Sock, <<"incarnation #3">>, 3000),
+    ?assertNotEqual(nomatch, binary:match(Ann2, <<"restarts: 2">>)),
+    Pid3 = wait_new_mob_pid(paradox_golem, Pid2, 20),
+    ?assertNotEqual(Pid2, Pid3),
+
+    %% Crash #3 via direct exit(Pid, crash)
+    exit(Pid3, crash),
+    Ann3 = recv_until(Sock, <<"incarnation #4">>, 3000),
+    ?assertNotEqual(nomatch, binary:match(Ann3, <<"restarts: 3">>)),
+    Pid4 = wait_new_mob_pid(paradox_golem, Pid3, 20),
+    ?assert(is_process_alive(Pid4)),
+
+    %% Verify chronicle counters and region survival
+    #{restarts := FinalRestarts, region_restarts := RegCounts} = uptimerl_chronicle:stats(),
+    ?assertEqual(3, FinalRestarts),
+    ?assertEqual(3, maps:get(foundry, RegCounts)),
+    ?assertEqual(0, maps:get(switchyard, RegCounts)),
+    ?assert(is_process_alive(whereis(uptimerl_region_sup_foundry))),
+
+    ok = quit_client(Sock).
+
+%% Wave 4: 3 consecutive live upgrades + lingering process refusal instead of kill
+t_live_law_upgrades_and_lingering_refusal(Config) ->
+    Port = proplists:get_value(port, Config),
+    {ok, Sock} = connect_and_login(Port, <<"Physicist">>),
+
+    %% 3 consecutive live upgrades of law_gravity with player connected
+    {ok, #{from := 1, to := 2, profile := low_g}} = uptimerl:shift_law(law_gravity, low_g),
+    Ann1 = recv_until(Sock, <<"version 2 (low_g)">>, 3000),
+    ?assertNotEqual(nomatch, binary:match(Ann1, <<"lighter">>)),
+
+    ok = send_cmd(Sock, <<"weigh blade">>),
+    LowW = recv_until(Sock, <<"law_gravity v2 low_g">>, 3000),
+    ?assertNotEqual(nomatch, binary:match(LowW, <<"apparent weight 2 stones">>)),
+
+    {ok, #{from := 2, to := 3, profile := heavy_g}} = uptimerl:shift_law(law_gravity, heavy_g),
+    Ann2 = recv_until(Sock, <<"version 3 (heavy_g)">>, 3000),
+    ?assertNotEqual(nomatch, binary:match(Ann2, <<"version 3">>)),
+
+    ok = send_cmd(Sock, <<"weigh blade">>),
+    HeavyW = recv_until(Sock, <<"law_gravity v3 heavy_g">>, 3000),
+    ?assertNotEqual(nomatch, binary:match(HeavyW, <<"apparent weight 10 stones">>)),
+
+    {ok, #{from := 3, to := 4, profile := normal}} = uptimerl:shift_law(law_gravity, normal),
+    _ = recv_until(Sock, <<"version 4 (normal)">>, 3000),
+    ?assertEqual(4, law_gravity:vsn()),
+
+    #{law_upgrades := Upgrades} = uptimerl_chronicle:stats(),
+    ?assertEqual(3, Upgrades),
+
+    %% Plant a lingering process in old code of a test law module and prove upgrade REFUSES
+    Mod = law_test_linger,
+    compile_and_load_linger_mod(Mod, 1),
+    Self = self(),
+    LingerPid = spawn(fun() ->
+        Self ! linger_ready,
+        Mod:hold()
+    end),
+    receive linger_ready -> ok after 2000 -> ct:fail("linger proc did not start") end,
+
+    %% Load v2 directly so v1 becomes OLD code while LingerPid stays in v1
+    compile_and_load_linger_mod(Mod, 2),
+    ?assertEqual(2, Mod:vsn()),
+    ?assert(is_process_alive(LingerPid)),
+
+    %% Now ask uptimerl:upgrade_law/1 to upgrade again: MUST REFUSE and NOT kill LingerPid!
+    {error, {lingering_processes, Pids}} = uptimerl:upgrade_law(Mod),
+    ?assert(lists:member(LingerPid, Pids)),
+    ?assert(is_process_alive(LingerPid)),
+
+    %% Clean up planted linger process
+    LingerPid ! stop,
+    timer:sleep(50),
+    ?assertNot(is_process_alive(LingerPid)),
+    true = code:soft_purge(Mod),
+    _ = code:delete(Mod),
+    _ = code:soft_purge(Mod),
+
+    ok = quit_client(Sock).
+
+%% Wave 5: live stateful code_change/3 on rooms with connected telnet sessions surviving
+t_stateful_code_change_keeps_sessions(Config) ->
+    Port = proplists:get_value(port, Config),
+    {ok, S1} = connect_and_login(Port, <<"MigratorA">>),
+    {ok, S2} = connect_and_login(Port, <<"MigratorB">>),
+
+    {ok, GatePid} = uptimerl_registry:lookup_room(switchyard_gate),
+    {ok, #{schema_vsn := 1}} = uptimerl_room:info(switchyard_gate),
+
+    %% Live OTP suspend -> code_change (v1 -> v2) -> resume while sessions stay connected!
+    ok = sys:suspend(GatePid),
+    ok = sys:change_code(GatePid, uptimerl_room, "0.1.0", v2),
+    ok = sys:resume(GatePid),
+
+    {ok, #{schema_vsn := 2, ambience := <<"steady phosphor hum">>}} = uptimerl_room:info(switchyard_gate),
+
+    %% Connected sessions survived without dropping and see v2 room state
+    ok = send_cmd(S1, <<"where">>),
+    WhereOut = recv_until(S1, <<"room schema v2">>, 3000),
+    ?assertNotEqual(nomatch, binary:match(WhereOut, <<"room schema v2">>)),
+
+    ok = send_cmd(S1, <<"say still connected after code_change">>),
+    Heard = recv_until(S2, <<"still connected after code_change">>, 3000),
+    ?assertNotEqual(nomatch, binary:match(Heard, <<"MigratorA">>)),
+
+    %% Downgrade back to v1 cleanly
+    ok = sys:suspend(GatePid),
+    ok = sys:change_code(GatePid, uptimerl_room, {down, "0.1.0"}, v1),
+    ok = sys:resume(GatePid),
+    {ok, #{schema_vsn := 1}} = uptimerl_room:info(switchyard_gate),
+
+    ok = quit_client(S1),
+    ok = quit_client(S2).
+
+%% Wave 5: scripted plain-text agent completes Tavern Quest, Witness the Seam, and Furnace Crown
+t_agent_plays_full_quests_over_telnet(Config) ->
+    Port = proplists:get_value(port, Config),
+    {ok, Sock} = connect_and_login(Port, <<"AgentZero">>),
+
+    %% Switch to plain compact mode and read help agents
+    ok = send_cmd(Sock, <<"theme plain; mode compact; help agents">>),
+    HelpOut = recv_until(Sock, <<"AGENTS GUIDE">>, 3000),
+    ?assertNotEqual(nomatch, binary:match(HelpOut, <<"Tavern Quest">>)),
+    ?assertEqual(nomatch, binary:match(HelpOut, <<27>>)),
+
+    %% Quest 1: Tavern Quest -> buy lantern, light it, fetch Resonant Coil from dark Sunken Cistern
+    ok = send_cmd(Sock, <<"w; talk mara; buy lantern; light lantern">>),
+    _ = recv_until(Sock, <<"light the brass lantern">>, 3000),
+
+    ok = send_cmd(Sock, <<"e; s; d">>),
+    CisternOut = recv_until(Sock, <<"resonant coil">>, 3000),
+    ?assertNotEqual(nomatch, binary:match(CisternOut, <<"Sunken Cistern">>)),
+
+    ok = send_cmd(Sock, <<"get coil; u; w; give coil vex">>),
+    KeyOut = recv_until(Sock, <<"Quest completed: tavern">>, 3000),
+    ?assertNotEqual(nomatch, binary:match(KeyOut, <<"harmonic key">>)),
+
+    %% Quest 2: Witness the Seam -> talk to Wren, poke golem in workshop, report to Wren
+    ok = send_cmd(Sock, <<"e; n; e; talk wren">>),
+    _ = recv_until(Sock, <<"Quest started: seam">>, 3000),
+
+    ok = send_cmd(Sock, <<"w; s; w; poke golem">>),
+    _ = recv_until(Sock, <<"reconstructed by the Loom">>, 3000),
+
+    ok = send_cmd(Sock, <<"e; n; e; talk wren">>),
+    ScrollOut = recv_until(Sock, <<"Quest completed: seam">>, 3000),
+    ?assertNotEqual(nomatch, binary:match(ScrollOut, <<"uptime scroll">>)),
+
+    %% Quest 3: Furnace Crown -> descend to Vaelith and appease with Harmonic Key
+    ok = send_cmd(Sock, <<"w; s; e; s; d; s; s">>),
+    _ = recv_until(Sock, <<"Furnace Crown">>, 3000),
+
+    ok = send_cmd(Sock, <<"give key vaelith">>),
+    CrownOut = recv_until(Sock, <<"Title earned: Keeper of the Loom">>, 3000),
+    ?assertNotEqual(nomatch, binary:match(CrownOut, <<"signet of uptime">>)),
+
+    %% Verify all 3 quests completed and exit cleanly
+    ok = send_cmd(Sock, <<"quests">>),
+    QOut = recv_until(Sock, <<"Vaelith):           completed">>, 3000),
+    ?assertNotEqual(nomatch, binary:match(QOut, <<"Tavern Quest): completed">>)),
+    ?assertNotEqual(nomatch, binary:match(QOut, <<"Archivist Wren):     completed">>)),
+    ?assertNotEqual(nomatch, binary:match(QOut, <<"Vaelith):           completed">>)),
+
+    ok = quit_client(Sock).
+
+%% Wave 5: optional DETS persistence keeps noticeboard across restart while uptime resets honestly
+t_dets_persistence_honest_uptime(Config) ->
+    PrivDir = proplists:get_value(priv_dir, Config),
+    PersistDir = filename:join(PrivDir, "persist_data"),
+    _ = application:load(uptimerl),
+    application:set_env(uptimerl, listen_ip, {127, 0, 0, 1}),
+    application:set_env(uptimerl, listen_port, 0),
+    application:set_env(uptimerl, tick_ms, 60000),
+    application:set_env(uptimerl, persist_dir, PersistDir),
+
+    {ok, _} = application:ensure_all_started(uptimerl),
+    {ok, PostId} = uptimerl_chronicle:post_board(<<"Archivist">>, <<"Persist Test">>, <<"Still here after host reboot">>),
+    timer:sleep(120),
+    #{uptime_ms := Up1} = uptimerl_chronicle:stats(),
+    ?assert(Up1 >= 100),
+
+    ok = application:stop(uptimerl),
+    {ok, _} = application:ensure_all_started(uptimerl),
+
+    {ok, #{title := <<"Persist Test">>, body := <<"Still here after host reboot">>}} =
+        uptimerl_chronicle:read_board(PostId),
+    #{uptime_ms := Up2} = uptimerl_chronicle:stats(),
+    ?assert(Up2 < Up1),
+    ok = application:stop(uptimerl).
+
+%% Bug-hunt regression: killing a room process re-attaches live players and mobs seamlessly
+t_room_crash_reattaches_occupants(Config) ->
+    Port = proplists:get_value(port, Config),
+    {ok, S1} = connect_and_login(Port, <<"OccupantA">>),
+    {ok, S2} = connect_and_login(Port, <<"OccupantB">>),
+
+    %% Both walk into hearth_tavern (where Barkeep Mara lives)
+    ok = send_cmd(S1, <<"w">>),
+    _ = recv_until(S1, <<"Hearth and Relay Tavern">>, 3000),
+    ok = send_cmd(S2, <<"w">>),
+    _ = recv_until(S2, <<"Hearth and Relay Tavern">>, 3000),
+
+    %% Kill hearth_tavern room process underneath live players and Mara!
+    {ok, RoomPid1} = uptimerl_registry:lookup_room(hearth_tavern),
+    exit(RoomPid1, crash),
+
+    Ann = recv_until(S1, <<"reconstructed by the Loom">>, 3000),
+    ?assertNotEqual(nomatch, binary:match(Ann, <<"hearth_tavern">>)),
+    RoomPid2 = wait_new_room_pid(hearth_tavern, RoomPid1, 20),
+    ?assertNotEqual(RoomPid1, RoomPid2),
+
+    %% Players and Mara are still seamlessly attached to the restarted room!
+    ok = send_cmd(S1, <<"look">>),
+    LookOut = recv_until(S1, <<"Barkeep Mara">>, 3000),
+    ?assertNotEqual(nomatch, binary:match(LookOut, <<"OccupantB">>)),
+
+    ok = send_cmd(S1, <<"say room restarted and we are still here">>),
+    Heard = recv_until(S2, <<"room restarted and we are still here">>, 3000),
+    ?assertNotEqual(nomatch, binary:match(Heard, <<"OccupantA">>)),
+
+    ok = quit_client(S1),
+    ok = quit_client(S2).
+
+%% Gameplay & laws: parapet drop under live gravity + live combat under law_combat
+t_parapet_drop_and_live_combat(Config) ->
+    Port = proplists:get_value(port, Config),
+    {ok, SGround} = connect_and_login(Port, <<"Spotter">>),
+    {ok, STower} = connect_and_login(Port, <<"Dropper">>),
+
+    %% Dropper climbs to relay_tower, grabs rations, shifts gravity to heavy_g, drops over parapet
+    ok = send_cmd(STower, <<"u; get rations">>),
+    _ = recv_until(STower, <<"copper rations">>, 3000),
+
+    {ok, #{to := 2, profile := heavy_g}} = uptimerl:shift_law(law_gravity, heavy_g),
+    _ = recv_until(STower, <<"version 2 (heavy_g)">>, 3000),
+
+    ok = send_cmd(STower, <<"drop rations parapet">>),
+    Landed = recv_until(SGround, <<"plummets from the Relay Tower">>, 3000),
+    ?assertNotEqual(nomatch, binary:match(Landed, <<"impact 24 under gravity v2">>)),
+
+    %% Live weather & exits QoL commands
+    ok = send_cmd(SGround, <<"weather; exits">>),
+    WxOut = recv_until(SGround, <<"Exits:">>, 3000),
+    ?assertNotEqual(nomatch, binary:match(WxOut, <<"Time phase:">>)),
+
+    %% Live combat: gear up with dagger, shift law_combat to brutal, strike Cinder Wisp
+    ok = send_cmd(SGround, <<"get dagger; equip dagger; s; e; s; d">>),
+    _ = recv_until(SGround, <<"Obsidian Span">>, 3000),
+
+    {ok, #{to := 2, profile := brutal}} = uptimerl:shift_law(law_combat, brutal),
+    _ = recv_until(SGround, <<"version 2 (brutal)">>, 3000),
+
+    ok = send_cmd(SGround, <<"attack wisp">>),
+    FightOut = recv_until(SGround, <<"law_combat v2">>, 3000),
+    ?assertNotEqual(nomatch, binary:match(FightOut, <<"Cinder Wisp">>)),
+
+    ok = quit_client(SGround),
+    ok = quit_client(STower).
+
+%% Security: max_sessions cap refuses excess connections cleanly
+t_max_sessions_enforced(Config) ->
+    Port = proplists:get_value(port, Config),
+    application:set_env(uptimerl, max_sessions, 1),
+    {ok, S1} = connect_and_login(Port, <<"OnlyOne">>),
+
+    {ok, S2} = gen_tcp:connect({127, 0, 0, 1}, Port, [binary, {packet, raw}, {active, false}], 3000),
+    FullOut = recv_until(S2, <<"Server full">>, 3000),
+    ?assertNotEqual(nomatch, binary:match(FullOut, <<"Server full">>)),
+    _ = gen_tcp:close(S2),
+
+    ok = quit_client(S1).
+
+%% Test helpers
+connect_and_login(Port, Name) ->
+    {ok, Sock} = gen_tcp:connect({127, 0, 0, 1}, Port, [binary, {packet, raw}, {active, false}], 3000),
+    _ = recv_until(Sock, <<"Enter your name">>, 3000),
+    ok = gen_tcp:send(Sock, <<Name/binary, "\r\n">>),
+    _ = recv_until(Sock, <<"> ">>, 3000),
+    {ok, Sock}.
+
+send_cmd(Sock, Cmd) ->
+    gen_tcp:send(Sock, <<Cmd/binary, "\r\n">>).
+
+quit_client(Sock) ->
+    ok = send_cmd(Sock, <<"quit">>),
+    _ = recv_until(Sock, <<"Goodbye">>, 3000),
+    _ = gen_tcp:close(Sock),
+    ok.
+
+recv_until(Sock, Needle, TimeoutMs) ->
+    Deadline = erlang:monotonic_time(millisecond) + TimeoutMs,
+    recv_loop(Sock, Needle, Deadline, <<>>).
+
+recv_loop(Sock, Needle, Deadline, Acc) ->
+    case binary:match(Acc, Needle) of
+        nomatch ->
+            Rem = Deadline - erlang:monotonic_time(millisecond),
+            case Rem =< 0 of
+                true ->
+                    ct:fail({timeout_waiting_for, Needle, got, Acc});
+                false ->
+                    case gen_tcp:recv(Sock, 0, min(Rem, 500)) of
+                        {ok, Chunk} ->
+                            recv_loop(Sock, Needle, Deadline, <<Acc/binary, Chunk/binary>>);
+                        {error, timeout} ->
+                            recv_loop(Sock, Needle, Deadline, Acc);
+                        {error, closed} ->
+                            Acc
+                    end
+            end;
+        _ ->
+            Acc
+    end.
+
+wait_new_mob_pid(MobId, OldPid, 0) ->
+    ct:fail({mob_did_not_restart, MobId, OldPid});
+wait_new_mob_pid(MobId, OldPid, Attempts) ->
+    case uptimerl_registry:lookup_mob(MobId) of
+        {ok, NewPid} when NewPid =/= OldPid ->
+            NewPid;
+        _ ->
+            timer:sleep(50),
+            wait_new_mob_pid(MobId, OldPid, Attempts - 1)
+    end.
+
+wait_new_room_pid(RoomId, OldPid, 0) ->
+    ct:fail({room_did_not_restart, RoomId, OldPid});
+wait_new_room_pid(RoomId, OldPid, Attempts) ->
+    case uptimerl_registry:lookup_room(RoomId) of
+        {ok, NewPid} when NewPid =/= OldPid ->
+            NewPid;
+        _ ->
+            timer:sleep(50),
+            wait_new_room_pid(RoomId, OldPid, Attempts - 1)
+    end.
+
+compile_and_load_linger_mod(Mod, Vsn) ->
+    Src = io_lib:format(
+        "-module(~p).\n"
+        "-export([vsn/0, profile/0, describe/0, announcement/0, hold/0]).\n"
+        "vsn() -> ~p.\n"
+        "profile() -> linger.\n"
+        "describe() -> <<\"test\">>.\n"
+        "announcement() -> <<\"test\">>.\n"
+        "hold() -> receive stop -> ok after 100 -> hold() end.\n",
+        [Mod, Vsn]
+    ),
+    {ok, Toks, _} = erl_scan:string(lists:flatten(Src)),
+    Forms = parse_forms(Toks, [], []),
+    {ok, Mod, Bin} = compile:forms(Forms, []),
+    {module, Mod} = code:load_binary(Mod, atom_to_list(Mod) ++ ".beam", Bin),
+    ok.
+
+parse_forms([], [], Acc) ->
+    lists:reverse(Acc);
+parse_forms([{dot, _} = Dot | Rest], Cur, Acc) ->
+    {ok, Form} = erl_parse:parse_form(lists:reverse([Dot | Cur])),
+    parse_forms(Rest, [], [Form | Acc]);
+parse_forms([Tok | Rest], Cur, Acc) ->
+    parse_forms(Rest, [Tok | Cur], Acc).

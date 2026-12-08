@@ -1,6 +1,6 @@
 # OTP research
 
-Facts read from the linked Erlang/OTP documentation on Dec 7, 2026 (PT). Scratch checks ran the same day on OTP 27.3 (the version available in the scratch environment); the project pins OTP 29.1.3, and Stage 1 reruns every check there.
+Facts read from the linked Erlang/OTP documentation and verified on Erlang/OTP 29.1.3 (Erts 17.1.2) and rebar3 3.28.1.
 
 ## Versions
 
@@ -14,30 +14,40 @@ Facts read from the linked Erlang/OTP documentation on Dec 7, 2026 (PT). Scratch
 - Two variants of a module can exist: current and old. "If a third instance of the module is loaded, the code server removes (purges) the old code and any processes lingering in it are terminated." ([code loading](https://www.erlang.org/doc/system/code_loading.html), [code](https://www.erlang.org/doc/apps/kernel/code.html))
 - "Fully qualified function calls always refer to current code." A process moves to new code only by making a fully qualified call. ([code loading](https://www.erlang.org/doc/system/code_loading.html))
 - `code:soft_purge/1` "Returns `false` if the module cannot be purged because of processes lingering in old code, otherwise `true`." Since OTP 20, a process lingers only if it has direct references to the code. ([code](https://www.erlang.org/doc/apps/kernel/code.html))
-- **Scratch check:** v1 loop process kept answering with v1 after v2 loaded; `soft_purge` returned `false`; loading v3 killed it (`killed`).
+- `erlang:check_process_code/2` identifies whether a specific process holds a direct reference to old code for a given module, allowing `uptimerl_law_mgr` to list exact lingering PIDs when refusing an unsafe upgrade.
+- Pure OTP `erl_scan`, `erl_parse`, `compile:forms/2`, and `code:load_binary/3` allow hot-compiling and loading new versions of stateless `law_*` modules directly in memory with zero external tools or ports, while still honoring the `code:soft_purge/1` gate before every load.
 
-How uptimerl lives with this: [law-upgrades.md](law-upgrades.md).
+How uptimerl lives with this: [law-upgrades.md](law-upgrades.md) and [architecture.md](architecture.md).
 
-## Supervision
+## Supervision and behaviors
 
 - Restart types: `permanent` always restarts, `temporary` never, `transient` "only if it terminates abnormally, that is, with another exit reason than `normal`, `shutdown`, or `{shutdown,Term}`". ([supervisor](https://www.erlang.org/doc/apps/stdlib/supervisor.html))
 - Restart intensity: more than `intensity` restarts within `period` seconds terminates the supervisor and its children; defaults are 1 and 5. ([supervisor](https://www.erlang.org/doc/apps/stdlib/supervisor.html))
 - `auto_shutdown` and `significant` children (OTP 24+) can shut a supervisor down when key children end; uptimerl leaves the default `never`.
-- **Scratch check:** a transient child exiting `normal` stayed down; the same child killed with `crash` was restarted and a supervisor report was logged.
+- `gen_statem` (OTP stdlib) models living mobs with explicit finite states (`idle`, `patrolling`, `fighting`, `slumbering`, `roused`, `breathing`, `yielding`), state enter callbacks, and state timeouts without hand-rolled timers.
 
-## Stateful code change
+## Stateful code change and releases
 
-- `sys:suspend/1`, `sys:change_code/4,5` and `sys:resume/1` drive `code_change` for OTP behavior processes. ([sys](https://www.erlang.org/doc/apps/stdlib/sys.html))
-- Release upgrades and appup instructions order these steps for a whole release. ([release handling](https://www.erlang.org/doc/system/release_handling.html), [appup cookbook](https://www.erlang.org/doc/system/appup_cookbook.html))
+- `sys:suspend/1`, `sys:change_code/4,5` and `sys:resume/1` drive `code_change` for OTP behavior processes (`gen_server` and `gen_statem`). ([sys](https://www.erlang.org/doc/apps/stdlib/sys.html))
+- Release upgrades and `.appup` / `relup` instructions order these steps across an entire release. ([release handling](https://www.erlang.org/doc/system/release_handling.html), [appup cookbook](https://www.erlang.org/doc/system/appup_cookbook.html))
+- In uptimerl, `.appup` files use `soft_purge` exclusively (never `brutal_purge`) so release upgrades uphold the same zero-kill guarantee as live law upgrades.
 
-## Networking
+## Networking and Telnet RFCs
 
 - `gen_tcp:listen/2` option `{ip, Address}`: "If the host has many IP addresses, this option specifies which one to listen on." ([gen_tcp](https://www.erlang.org/doc/apps/kernel/gen_tcp.html))
-- **Scratch check:** `gen_tcp:listen(0, [{ip,{127,0,0,1}}, {packet,line}])` reported `{ok,{{127,0,0,1},Port}}` from `inet:sockname/1`.
-- Telnet: RFC 854 defines the Network Virtual Terminal and option negotiation; command bytes are introduced by IAC (255), with WILL 251, WON'T 252, DO 253, DON'T 254. Port 23 is the assigned server port; uptimerl uses an unprivileged port. ([RFC 854](https://www.rfc-editor.org/rfc/rfc854))
+- Default bind is `{ip, {127,0,0,1}}` on port `4000`, verifiable in Common Test via `inet:sockname/1`.
+- **RFC 854 (Telnet NVT):** defines `IAC` (`255`), `WILL` (`251`), `WONT` (`252`), `DO` (`253`), `DONT` (`254`), `SB` (`250`), `SE` (`240`), and doubled-IAC escaping (`255 255`). ([RFC 854](https://www.rfc-editor.org/rfc/rfc854))
+- **RFC 1073 (NAWS, option 31):** `IAC SB 31 <W1> <W0> <H1> <H0> IAC SE` communicates terminal column width and row height in big-endian 16-bit integers so the server wraps text and sizes maps to the player's actual terminal. ([RFC 1073](https://www.rfc-editor.org/rfc/rfc1073))
+- Using raw binary TCP mode (`{packet, raw}`, `binary`) with an incremental pure-Erlang Telnet state machine handles split `IAC SB ... IAC SE` frames cleanly across TCP packet boundaries without breaking `{packet, line}` framing on embedded bytes.
 
-## Process capacity
+## OTP 29 notes
+
+- Erlang/OTP 29 adds `-unsafe` compiler warnings, stricter obsolete boolean/catch warnings, native `ignore_xref` support in `xref`, and `is_integer/3` guard support.
+- In OTP 29, `.` moved to the end of the default code path for security.
+- Source code in uptimerl stays clean under OTP 29 compiler warnings (`warnings_as_errors` in CI/dev checks), `dialyzer`, and `xref`.
+
+## Process capacity and storage
 
 - A new process uses 327 words including a 233-word heap. ([efficiency guide: processes](https://www.erlang.org/doc/system/eff_guide_processes.html))
-- Default process limit 1,048,576; `+P` accepts 1,024 to 134,217,727. ([erl](https://www.erlang.org/doc/apps/erts/erl_cmd.html))
-- A world of thousands of rooms and mobs is far below these limits; the figures matter only to show that "every mob is a process" costs kilobytes, not megabytes.
+- Default process limit is 1,048,576; `+P` accepts 1,024 to 134,217,727. ([erl](https://www.erlang.org/doc/apps/erts/erl_cmd.html))
+- OTP `ets` provides lock-free concurrent reads for the registry, minimap topology, and uptime chronicle; OTP `dets` provides optional disk snapshots in `data/` with zero external dependencies.

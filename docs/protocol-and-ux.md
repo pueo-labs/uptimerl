@@ -1,0 +1,64 @@
+# Protocol and Terminal UX
+
+uptimerl speaks classic plain-text telnet on one TCP socket, then layers thoughtful modern ergonomics on top without breaking plain clients or creating a separate agent protocol.
+
+## Telnet transport
+
+- **RFC 854 (Telnet NVT):** every session runs an incremental byte-level Telnet parser (`uptimerl_telnet`) that strips and responds politely to `IAC` (`255`) commands:
+  - 2-byte commands (`IAC NOP`, `IAC GA`, etc.) are consumed cleanly.
+  - 3-byte option negotiations (`WILL`/`WONT`/`DO`/`DONT`) are handled safely; unknown options receive polite `WONT`/`DONT` refusals so clients do not stall waiting for negotiation.
+  - Subnegotiations (`IAC SB ... IAC SE`) are parsed with proper doubled-`IAC` (`255 255`) unescaping.
+  - Line endings accept `\r\n`, `\n`, or `\r\0` (standard NVT CR-NUL).
+- **RFC 1073 (NAWS, option 31):** on connect, the server offers `IAC DO NAWS` (`255 253 31`). Clients that support NAWS reply with `IAC SB 31 <W1> <W0> <H1> <H0> IAC SE`, updating the session's live terminal width and height. Clients that ignore NAWS (such as `nc` or minimal scripts) silently default to `80x24`.
+- **Word wrapping:** prose descriptions wrap cleanly to the session's current column width (clamped to `40..120` columns).
+
+## Phosphor palettes and modes
+
+Principles rule: optional ANSI color is strictly limited to green or amber on black; plain text always works; no neon, no magenta.
+
+| Theme | Command | ANSI palette |
+|---|---|---|
+| Plain | `theme plain` | Zero ANSI escape codes. Pure 7-bit ASCII text. Safe for logs, screen readers, and automated agents. |
+| Green phosphor | `theme green` | Classic P1/P31 monochrome terminal palette: normal green (`32`), bright green (`92`), dim green (`2;32`), bold (`1;32`). |
+| Amber phosphor | `theme amber` | Classic P3 monochrome terminal palette: normal amber (`33`), bright amber (`93`), dim amber (`2;33`), bold (`1;33`). |
+
+Display modes:
+
+- `mode standard` (default): framed room headers, aligned exit bars, atmospheric descriptions.
+- `mode compact`: strips decorative ASCII borders and emits crisp, single-line tagged output (`ROOM: ...`, `EXITS: ...`, `MOBS: ...`, `ITEMS: ...`) while staying 100% human-readable plain text. Anyone (human or agent) can toggle it with `mode compact`.
+
+## Modern command ergonomics in a retro shell
+
+- **Short aliases built in:**
+  - Movement: `n`, `s`, `e`, `w`, `u`, `d` (full names `north`..`down` also work).
+  - Common actions: `l` (`look`), `i` (`inventory`), `ex` (`examine`), `g` (`get`), `eq` (`equip`), `'` (`say`), `:` (`emote`), `?` (`help`), `q` (`quit`).
+- **Command chaining:** separate commands with `;` on one line (for example `e; look; read codex`), capped at 8 chained commands per line.
+- **History:** `history` lists recent commands; `!!` repeats the previous command.
+- **Custom player aliases:** `alias <name> <expansion>`, `unalias <name>`, and `alias` to list your personal aliases.
+- **Typo suggestions:** unknown commands are compared against the command table using pure-Erlang Levenshtein edit distance (threshold <= 2):
+  ```text
+  Unknown command "exmine". Did you mean: examine?
+  ```
+- **Dynamic ASCII minimap (`map`):** generated live from the current room processes' exit graphs in the player's region, marking `[YOU]` at the player's current room and showing exits cleanly. If a room exit is patched live, `map` reflects it immediately.
+- **Process Sight (`loom`):** inspects the live OTP supervision subtree of your current region, showing each room and mob process's logical name, live Erlang PID, incarnation count, restart count, and message queue length, plus all active law versions.
+
+## Command reference
+
+| Category | Commands |
+|---|---|
+| Navigation | `look` (`l`), `north`/`south`/`east`/`west`/`up`/`down` (`n/s/e/w/u/d`), `map`, `where` |
+| Social | `say <text>` (`'`), `emote <action>` (`:`), `shout <text>`, `who`, `board`, `post <title> \| <body>`, `read <id\|codex\|monolith\|plaque>` |
+| Items and gear | `inventory` (`i`), `get <item>` (`g`), `drop <item> [parapet]`, `examine <target>` (`ex`), `equip <item>` (`eq`), `unequip <slot>`, `use <item>`, `light <item>`, `extinguish <item>`, `weigh <item>` |
+| NPCs and quests | `talk <mob>`, `give <item> <mob>`, `list`, `buy <item>`, `sell <item>`, `quests`, `poke <target>`, `ring bell`, `rest` |
+| Combat | `attack <mob>`, `flee`, `status` |
+| World and OTP | `uptime`, `chronicle`, `laws`, `inspect <law>`, `loom` |
+| Ergonomics | `theme <plain\|green\|amber>`, `mode <standard\|compact>`, `alias`, `unalias`, `history`, `!!`, `help [topic]`, `quit` |
+
+## Plain-text grammar for agents (`help agents`)
+
+Humans and agents share the exact same telnet socket and commands. Typing `help agents` prints a compact, deterministic guide inside the world itself:
+
+- Connect via TCP to `127.0.0.1:4000`, enter a name (1-20 alphanumeric/underscore/hyphen characters) on the first prompt, and wait for the `> ` prompt.
+- Optional: send `theme plain` and `mode compact` for borderless ASCII output.
+- One command per line (terminated by `\n` or `\r\n`), or semicolon-chained up to 8 commands.
+- Inspect exits with `look`, check active goals with `quests`, inspect available actions with `help`, and exit cleanly with `quit` (which closes the session normally and is never restarted).

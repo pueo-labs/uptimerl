@@ -1,0 +1,44 @@
+-module(uptimerl_region_sup).
+
+-behaviour(supervisor).
+
+-export([start_link/1, init/1]).
+
+-spec start_link(map()) -> {ok, pid()} | {error, term()}.
+start_link(#{id := RegionId} = RegionSpec) ->
+    SupName = region_sup_name(RegionId),
+    supervisor:start_link({local, SupName}, ?MODULE, RegionSpec).
+
+-spec init(map()) -> {ok, {supervisor:sup_flags(), [supervisor:child_spec()]}}.
+init(#{id := RegionId, intensity := Intensity, period := Period}) ->
+    SupFlags = #{
+        strategy => one_for_one,
+        intensity => Intensity,
+        period => Period
+    },
+    RoomChildren = [
+        #{
+            id => {room, maps:get(id, Spec)},
+            start => {uptimerl_room, start_link, [Spec]},
+            restart => permanent,
+            shutdown => 5000,
+            type => worker,
+            modules => [uptimerl_room]
+        }
+        || Spec <- uptimerl_world_data:rooms_in_region(RegionId)
+    ],
+    MobChildren = [
+        #{
+            id => {mob, maps:get(id, Spec)},
+            start => {uptimerl_mob, start_link, [Spec]},
+            restart => permanent,
+            shutdown => 5000,
+            type => worker,
+            modules => [uptimerl_mob]
+        }
+        || Spec <- uptimerl_world_data:mobs_in_region(RegionId)
+    ],
+    {ok, {SupFlags, RoomChildren ++ MobChildren}}.
+
+region_sup_name(RegionId) ->
+    list_to_atom("uptimerl_region_sup_" ++ atom_to_list(RegionId)).

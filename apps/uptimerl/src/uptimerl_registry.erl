@@ -1,0 +1,310 @@
+-module(uptimerl_registry).
+
+-behaviour(gen_server).
+
+-export([
+    start_link/0,
+    register_room/3,
+    register_mob/5,
+    update_mob_room/2,
+    register_session/3,
+    update_session_room/2,
+    unregister_session/1,
+    lookup_room/1,
+    lookup_mob/1,
+    all_rooms/0,
+    all_mobs/0,
+    who/0,
+    occupants_of_room/1,
+    region_processes/1,
+    broadcast_all/1,
+    broadcast_room/2,
+    broadcast_region/2,
+    notify_all_sessions/1
+]).
+
+-export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2, code_change/3]).
+
+-define(TAB, uptimerl_registry_ets).
+
+-spec start_link() -> {ok, pid()} | {error, term()}.
+start_link() ->
+    gen_server:start_link({local, ?MODULE}, ?MODULE, [], []).
+
+-spec register_room(atom(), atom(), pid()) -> {ok, pos_integer(), boolean()}.
+register_room(RoomId, Region, Pid) ->
+    gen_server:call(?MODULE, {register_room, RoomId, Region, Pid}).
+
+-spec register_mob(atom(), binary(), atom(), atom(), pid()) -> {ok, pos_integer(), boolean()}.
+register_mob(MobId, Name, Region, RoomId, Pid) ->
+    gen_server:call(?MODULE, {register_mob, MobId, Name, Region, RoomId, Pid}).
+
+-spec update_mob_room(atom(), atom()) -> ok.
+update_mob_room(MobId, RoomId) ->
+    gen_server:call(?MODULE, {update_mob_room, MobId, RoomId}).
+
+-spec register_session(binary(), atom(), pid()) -> ok | {error, name_taken}.
+register_session(Name, RoomId, Pid) ->
+    gen_server:call(?MODULE, {register_session, Name, RoomId, Pid}).
+
+-spec update_session_room(binary(), atom()) -> ok.
+update_session_room(Name, RoomId) ->
+    gen_server:call(?MODULE, {update_session_room, Name, RoomId}).
+
+-spec unregister_session(binary()) -> ok.
+unregister_session(Name) ->
+    gen_server:call(?MODULE, {unregister_session, Name}).
+
+-spec lookup_room(atom()) -> {ok, pid()} | error.
+lookup_room(RoomId) ->
+    case ets:lookup(?TAB, {room, RoomId}) of
+        [{{room, RoomId}, #{pid := Pid}}] -> {ok, Pid};
+        [] -> error
+    end.
+
+-spec lookup_mob(atom()) -> {ok, pid()} | error.
+lookup_mob(MobId) ->
+    case ets:lookup(?TAB, {mob, MobId}) of
+        [{{mob, MobId}, #{pid := Pid}}] -> {ok, Pid};
+        [] -> error
+    end.
+
+-spec all_rooms() -> [{atom(), pid(), atom()}].
+all_rooms() ->
+    ets:foldl(
+        fun
+            ({{room, Id}, #{pid := Pid, region := Reg}}, Acc) -> [{Id, Pid, Reg} | Acc];
+            (_, Acc) -> Acc
+        end,
+        [],
+        ?TAB
+    ).
+
+-spec all_mobs() -> [{atom(), pid(), atom()}].
+all_mobs() ->
+    ets:foldl(
+        fun
+            ({{mob, Id}, #{pid := Pid, region := Reg}}, Acc) -> [{Id, Pid, Reg} | Acc];
+            (_, Acc) -> Acc
+        end,
+        [],
+        ?TAB
+    ).
+
+-spec who() -> [#{name := binary(), room := atom(), pid := pid()}].
+who() ->
+    List = ets:foldl(
+        fun
+            ({{session, _Key}, Info}, Acc) -> [Info | Acc];
+            (_, Acc) -> Acc
+        end,
+        [],
+        ?TAB
+    ),
+    lists:sort(fun(A, B) -> maps:get(name, A) =< maps:get(name, B) end, List).
+
+-spec occupants_of_room(atom()) -> {#{binary() => pid()}, #{atom() => binary()}}.
+occupants_of_room(RoomId) ->
+    ets:foldl(
+        fun
+            ({{session, _Key}, #{name := Name, room := R, pid := Pid}}, {Players, Mobs}) when R =:= RoomId ->
+                {maps:put(Name, Pid, Players), Mobs};
+            ({{mob, MobId}, #{name := Name, room := R}}, {Players, Mobs}) when R =:= RoomId ->
+                {Players, maps:put(MobId, Name, Mobs)};
+            (_, Acc) ->
+                Acc
+        end,
+        {#{}, #{}},
+        ?TAB
+    ).
+
+-spec region_processes(atom()) -> [map()].
+region_processes(Region) ->
+    Entries = ets:foldl(
+        fun
+            ({{room, Id}, #{pid := Pid, region := Reg}}, Acc) when Reg =:= Region ->
+                [proc_summary(room, Id, Pid) | Acc];
+            ({{mob, Id}, #{pid := Pid, region := Reg}}, Acc) when Reg =:= Region ->
+                [proc_summary(mob, Id, Pid) | Acc];
+            (_, Acc) ->
+                Acc
+        end,
+        [],
+        ?TAB
+    ),
+    lists:sort(fun(A, B) -> {maps:get(kind, A), maps:get(id, A)} =< {maps:get(kind, B), maps:get(id, B)} end, Entries).
+
+proc_summary(Kind, Id, Pid) ->
+    QLen =
+        case erlang:process_info(Pid, message_queue_len) of
+            {message_queue_len, Q} -> Q;
+            undefined -> 0
+        end,
+    Inc = uptimerl_chronicle:incarnation(Kind, Id),
+    #{kind => Kind, id => Id, pid => Pid, incarnation => Inc, queue_len => QLen}.
+
+-spec broadcast_all(binary()) -> ok.
+broadcast_all(Msg) ->
+    lists:foreach(
+        fun(#{pid := Pid}) -> Pid ! {world_msg, alert, Msg} end,
+        who()
+    ),
+    ok.
+
+-spec notify_all_sessions(term()) -> ok.
+notify_all_sessions(Event) ->
+    lists:foreach(
+        fun(#{pid := Pid}) -> Pid ! Event end,
+        who()
+    ),
+    ok.
+
+-spec broadcast_room(atom(), binary()) -> ok.
+broadcast_room(RoomId, Msg) ->
+    lists:foreach(
+        fun(#{pid := Pid, room := R}) when R =:= RoomId ->
+                Pid ! {world_msg, alert, Msg};
+           (_) ->
+                ok
+        end,
+        who()
+    ),
+    ok.
+
+-spec broadcast_region(atom(), binary()) -> ok.
+broadcast_region(Region, Msg) ->
+    RegionRooms = [Id || {Id, _Pid, Reg} <- all_rooms(), Reg =:= Region],
+    lists:foreach(
+        fun(#{pid := Pid, room := R}) ->
+            case lists:member(R, RegionRooms) of
+                true -> Pid ! {world_msg, accent, Msg};
+                false -> ok
+            end
+        end,
+        who()
+    ),
+    ok.
+
+init([]) ->
+    _ = ets:new(?TAB, [named_table, set, protected, {read_concurrency, true}]),
+    {ok, #{monitors => #{}}}.
+
+handle_call({register_room, RoomId, Region, Pid}, _From, #{monitors := Mons} = State) ->
+    MRef = erlang:monitor(process, Pid),
+    ets:insert(?TAB, {{room, RoomId}, #{pid => Pid, region => Region}}),
+    {ok, Inc, Restarted} = uptimerl_chronicle:record_entity_start(room, RoomId, Region),
+    case Restarted of
+        true ->
+            #{restarts := Total} = uptimerl_chronicle:stats(),
+            Msg = iolist_to_binary(io_lib:format(
+                "A seam of phosphor light ripples across the walls. Room ~p has been reconstructed by the Loom [incarnation #~p, restarts: ~p].",
+                [RoomId, Inc, Total]
+            )),
+            broadcast_region(Region, Msg),
+            notify_all_sessions({seam_witnessed, room, RoomId, Inc});
+        false ->
+            ok
+    end,
+    NewMons = maps:put(MRef, {room, RoomId, Region, Pid}, Mons),
+    {reply, {ok, Inc, Restarted}, State#{monitors := NewMons}};
+
+handle_call({register_mob, MobId, Name, Region, RoomId, Pid}, _From, #{monitors := Mons} = State) ->
+    MRef = erlang:monitor(process, Pid),
+    ets:insert(?TAB, {{mob, MobId}, #{pid => Pid, name => Name, region => Region, room => RoomId}}),
+    {ok, Inc, Restarted} = uptimerl_chronicle:record_entity_start(mob, MobId, Region),
+    case Restarted of
+        true ->
+            #{restarts := Total} = uptimerl_chronicle:stats(),
+            Msg = iolist_to_binary(io_lib:format(
+                "A seam of phosphor static tears the air! ~s shatters and is reconstructed by the Loom [incarnation #~p, restarts: ~p].",
+                [Name, Inc, Total]
+            )),
+            broadcast_room(RoomId, Msg),
+            notify_all_sessions({seam_witnessed, mob, MobId, Inc});
+        false ->
+            ok
+    end,
+    NewMons = maps:put(MRef, {mob, MobId, Region, Pid}, Mons),
+    {reply, {ok, Inc, Restarted}, State#{monitors := NewMons}};
+
+handle_call({update_mob_room, MobId, RoomId}, _From, State) ->
+    case ets:lookup(?TAB, {mob, MobId}) of
+        [{{mob, MobId}, Info}] ->
+            ets:insert(?TAB, {{mob, MobId}, Info#{room := RoomId}});
+        [] ->
+            ok
+    end,
+    {reply, ok, State};
+
+handle_call({register_session, Name, RoomId, Pid}, _From, #{monitors := Mons} = State) ->
+    Key = string:lowercase(Name),
+    case ets:lookup(?TAB, {session, Key}) of
+        [{_, _}] ->
+            {reply, {error, name_taken}, State};
+        [] ->
+            MRef = erlang:monitor(process, Pid),
+            ets:insert(?TAB, {{session, Key}, #{name => Name, room => RoomId, pid => Pid}}),
+            NewMons = maps:put(MRef, {session, Key, Name, Pid}, Mons),
+            {reply, ok, State#{monitors := NewMons}}
+    end;
+
+handle_call({update_session_room, Name, RoomId}, _From, State) ->
+    Key = string:lowercase(Name),
+    case ets:lookup(?TAB, {session, Key}) of
+        [{{session, Key}, Info}] ->
+            ets:insert(?TAB, {{session, Key}, Info#{room := RoomId}});
+        [] ->
+            ok
+    end,
+    {reply, ok, State};
+
+handle_call({unregister_session, Name}, _From, State) ->
+    Key = string:lowercase(Name),
+    ets:delete(?TAB, {session, Key}),
+    {reply, ok, State}.
+
+handle_cast(_Msg, State) ->
+    {noreply, State}.
+
+handle_info({'DOWN', MRef, process, Pid, Reason}, #{monitors := Mons} = State) ->
+    case maps:take(MRef, Mons) of
+        {{room, RoomId, Region, Pid}, RestMons} ->
+            case ets:lookup(?TAB, {room, RoomId}) of
+                [{{room, RoomId}, #{pid := Pid}}] -> ets:delete(?TAB, {room, RoomId});
+                _ -> ok
+            end,
+            record_if_abnormal(room, RoomId, Region, Reason),
+            {noreply, State#{monitors := RestMons}};
+        {{mob, MobId, Region, Pid}, RestMons} ->
+            case ets:lookup(?TAB, {mob, MobId}) of
+                [{{mob, MobId}, #{pid := Pid}}] -> ets:delete(?TAB, {mob, MobId});
+                _ -> ok
+            end,
+            record_if_abnormal(mob, MobId, Region, Reason),
+            {noreply, State#{monitors := RestMons}};
+        {{session, Key, _Name, Pid}, RestMons} ->
+            case ets:lookup(?TAB, {session, Key}) of
+                [{{session, Key}, #{pid := Pid}}] -> ets:delete(?TAB, {session, Key});
+                _ -> ok
+            end,
+            {noreply, State#{monitors := RestMons}};
+        error ->
+            {noreply, State}
+    end;
+handle_info(_Info, State) ->
+    {noreply, State}.
+
+terminate(_Reason, _State) ->
+    ok.
+
+code_change(_OldVsn, State, _Extra) ->
+    {ok, State}.
+
+record_if_abnormal(_Kind, _Id, _Region, normal) ->
+    ok;
+record_if_abnormal(_Kind, _Id, _Region, shutdown) ->
+    ok;
+record_if_abnormal(_Kind, _Id, _Region, {shutdown, _}) ->
+    ok;
+record_if_abnormal(Kind, Id, Region, _Reason) ->
+    ok = uptimerl_chronicle:record_entity_crash(Kind, Id, Region).

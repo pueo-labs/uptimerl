@@ -1,0 +1,16 @@
+{"0.1.0",
+ [
+  {"0.0.9", [
+    {update, uptimerl_room, {advanced, v2}, soft_purge, soft_purge, []},
+    {update, uptimerl_mob, {advanced, v2}, soft_purge, soft_purge, []},
+    {update, uptimerl_session, {advanced, v2}, soft_purge, soft_purge, []}
+  ]}
+ ],
+ [
+  {"0.0.9", [
+    {update, uptimerl_room, {advanced, v1}, soft_purge, soft_purge, []},
+    {update, uptimerl_mob, {advanced, v1}, soft_purge, soft_purge, []},
+    {update, uptimerl_session, {advanced, v1}, soft_purge, soft_purge, []}
+  ]}
+ ]
+}.

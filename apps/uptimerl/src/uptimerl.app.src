@@ -1,0 +1,31 @@
+{application, uptimerl, [
+    {description, "A telnet MUD in 100% Erlang/OTP that never reboots"},
+    {vsn, "0.1.0"},
+    {registered, [
+        uptimerl_sup,
+        uptimerl_chronicle,
+        uptimerl_store,
+        uptimerl_registry,
+        uptimerl_law_mgr,
+        uptimerl_world_sup,
+        uptimerl_clock,
+        uptimerl_session_sup,
+        uptimerl_listener
+    ]},
+    {mod, {uptimerl_app, []}},
+    {applications, [
+        kernel,
+        stdlib,
+        sasl,
+        compiler
+    ]},
+    {env, [
+        {listen_ip, {127, 0, 0, 1}},
+        {listen_port, 4000},
+        {tick_ms, 15000},
+        {persist_dir, undefined}
+    ]},
+    {modules, []},
+    {licenses, ["Apache-2.0"]},
+    {links, []}
+]}.

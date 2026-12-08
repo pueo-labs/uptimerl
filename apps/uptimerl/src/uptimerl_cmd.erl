@@ -1,0 +1,316 @@
+-module(uptimerl_cmd).
+
+-include("uptimerl.hrl").
+
+-export([
+    split_chain/1,
+    parse/2,
+    suggest/1,
+    known_verbs/0,
+    levenshtein/2
+]).
+
+-export_type([command/0]).
+
+-type command() ::
+    empty
+    | {look, binary()}
+    | {move, north | south | east | west | up | down}
+    | map
+    | where
+    | exits
+    | weather
+    | {say, binary()}
+    | {emote, binary()}
+    | {shout, binary()}
+    | who
+    | uptime
+    | chronicle
+    | laws
+    | {inspect, binary()}
+    | loom
+    | inventory
+    | status
+    | quests
+    | {get, binary()}
+    | {drop, binary(), ground | parapet}
+    | {examine, binary()}
+    | {equip, binary()}
+    | {unequip, binary()}
+    | {use, binary()}
+    | {light, binary()}
+    | {extinguish, binary()}
+    | {weigh, binary()}
+    | {talk, binary()}
+    | {give, binary(), binary()}
+    | list_shop
+    | {buy, binary()}
+    | {sell, binary()}
+    | {attack, binary()}
+    | flee
+    | {poke, binary()}
+    | {ring, binary()}
+    | rest
+    | board
+    | {post, binary(), binary()}
+    | {read, binary()}
+    | {theme, binary()}
+    | {mode, binary()}
+    | {alias_list}
+    | {alias_set, binary(), binary()}
+    | {unalias, binary()}
+    | history
+    | repeat_last
+    | {help, binary()}
+    | quit
+    | {unknown, binary(), [binary()]}.
+
+-spec split_chain(binary()) -> [binary()].
+split_chain(Line) ->
+    Parts = binary:split(Line, <<";">>, [global]),
+    Trimmed = [string:trim(P) || P <- Parts],
+    NonEmpty = [P || P <- Trimmed, P =/= <<>>],
+    lists:sublist(NonEmpty, ?MAX_CHAIN_CMDS).
+
+-spec parse(binary(), #{binary() => binary()}) -> command().
+parse(RawLine, Aliases) ->
+    Trimmed = string:trim(RawLine),
+    case Trimmed of
+        <<>> ->
+            empty;
+        <<"!!">> ->
+            repeat_last;
+        <<"'", Rest/binary>> ->
+            {say, string:trim(Rest)};
+        <<":", Rest/binary>> ->
+            {emote, string:trim(Rest)};
+        <<"?", Rest/binary>> ->
+            {help, string:trim(Rest)};
+        _ ->
+            {Verb0, Arg0} = split_first_word(Trimmed),
+            VerbLow = string:lowercase(Verb0),
+            case maps:find(VerbLow, Aliases) of
+                {ok, Expansion} ->
+                    Expanded =
+                        case Arg0 of
+                            <<>> -> Expansion;
+                            _ -> <<Expansion/binary, " ", Arg0/binary>>
+                        end,
+                    parse_direct(Expanded);
+                error ->
+                    parse_direct(Trimmed)
+            end
+    end.
+
+parse_direct(Trimmed) ->
+    {Verb0, Arg} = split_first_word(Trimmed),
+    Verb = string:lowercase(Verb0),
+    dispatch(Verb, Arg).
+
+dispatch(<<"n">>, <<>>) -> {move, north};
+dispatch(<<"north">>, <<>>) -> {move, north};
+dispatch(<<"s">>, <<>>) -> {move, south};
+dispatch(<<"south">>, <<>>) -> {move, south};
+dispatch(<<"e">>, <<>>) -> {move, east};
+dispatch(<<"east">>, <<>>) -> {move, east};
+dispatch(<<"w">>, <<>>) -> {move, west};
+dispatch(<<"west">>, <<>>) -> {move, west};
+dispatch(<<"u">>, <<>>) -> {move, up};
+dispatch(<<"up">>, <<>>) -> {move, up};
+dispatch(<<"d">>, <<>>) -> {move, down};
+dispatch(<<"down">>, <<>>) -> {move, down};
+dispatch(<<"go">>, Dir) ->
+    case string:lowercase(Dir) of
+        <<"n">> -> {move, north};
+        <<"north">> -> {move, north};
+        <<"s">> -> {move, south};
+        <<"south">> -> {move, south};
+        <<"e">> -> {move, east};
+        <<"east">> -> {move, east};
+        <<"w">> -> {move, west};
+        <<"west">> -> {move, west};
+        <<"u">> -> {move, up};
+        <<"up">> -> {move, up};
+        <<"d">> -> {move, down};
+        <<"down">> -> {move, down};
+        _ -> {unknown, <<"go ", Dir/binary>>, suggest(Dir)}
+    end;
+dispatch(<<"l">>, Arg) -> {look, Arg};
+dispatch(<<"look">>, Arg) -> {look, Arg};
+dispatch(<<"map">>, _) -> map;
+dispatch(<<"where">>, _) -> where;
+dispatch(<<"exits">>, _) -> exits;
+dispatch(<<"weather">>, _) -> weather;
+dispatch(<<"time">>, _) -> weather;
+dispatch(<<"commands">>, Arg) -> {help, string:lowercase(Arg)};
+dispatch(<<"say">>, Arg) -> {say, Arg};
+dispatch(<<"emote">>, Arg) -> {emote, Arg};
+dispatch(<<"me">>, Arg) -> {emote, Arg};
+dispatch(<<"shout">>, Arg) -> {shout, Arg};
+dispatch(<<"yell">>, Arg) -> {shout, Arg};
+dispatch(<<"who">>, _) -> who;
+dispatch(<<"uptime">>, _) -> uptime;
+dispatch(<<"chronicle">>, _) -> chronicle;
+dispatch(<<"laws">>, _) -> laws;
+dispatch(<<"inspect">>, Arg) -> {inspect, Arg};
+dispatch(<<"loom">>, _) -> loom;
+dispatch(<<"sense">>, _) -> loom;
+dispatch(<<"i">>, _) -> inventory;
+dispatch(<<"inv">>, _) -> inventory;
+dispatch(<<"inventory">>, _) -> inventory;
+dispatch(<<"status">>, _) -> status;
+dispatch(<<"stat">>, _) -> status;
+dispatch(<<"score">>, _) -> status;
+dispatch(<<"quests">>, _) -> quests;
+dispatch(<<"quest">>, _) -> quests;
+dispatch(<<"g">>, Arg) -> {get, Arg};
+dispatch(<<"get">>, Arg) -> {get, Arg};
+dispatch(<<"take">>, Arg) -> {get, Arg};
+dispatch(<<"drop">>, Arg) -> parse_drop(Arg);
+dispatch(<<"ex">>, Arg) -> {examine, Arg};
+dispatch(<<"exam">>, Arg) -> {examine, Arg};
+dispatch(<<"examine">>, Arg) -> {examine, Arg};
+dispatch(<<"eq">>, Arg) -> {equip, Arg};
+dispatch(<<"equip">>, Arg) -> {equip, Arg};
+dispatch(<<"wear">>, Arg) -> {equip, Arg};
+dispatch(<<"wield">>, Arg) -> {equip, Arg};
+dispatch(<<"unequip">>, Arg) -> {unequip, Arg};
+dispatch(<<"remove">>, Arg) -> {unequip, Arg};
+dispatch(<<"use">>, Arg) -> {use, Arg};
+dispatch(<<"drink">>, Arg) -> {use, Arg};
+dispatch(<<"eat">>, Arg) -> {use, Arg};
+dispatch(<<"refill">>, Arg) -> {use, Arg};
+dispatch(<<"light">>, Arg) -> {light, Arg};
+dispatch(<<"extinguish">>, Arg) -> {extinguish, Arg};
+dispatch(<<"douse">>, Arg) -> {extinguish, Arg};
+dispatch(<<"weigh">>, Arg) -> {weigh, Arg};
+dispatch(<<"talk">>, Arg) -> {talk, Arg};
+dispatch(<<"speak">>, Arg) -> {talk, Arg};
+dispatch(<<"ask">>, Arg) -> {talk, Arg};
+dispatch(<<"give">>, Arg) -> parse_give(Arg);
+dispatch(<<"list">>, _) -> list_shop;
+dispatch(<<"shop">>, _) -> list_shop;
+dispatch(<<"buy">>, Arg) -> {buy, Arg};
+dispatch(<<"sell">>, Arg) -> {sell, Arg};
+dispatch(<<"attack">>, Arg) -> {attack, Arg};
+dispatch(<<"hit">>, Arg) -> {attack, Arg};
+dispatch(<<"kill">>, Arg) -> {attack, Arg};
+dispatch(<<"flee">>, _) -> flee;
+dispatch(<<"run">>, _) -> flee;
+dispatch(<<"poke">>, Arg) -> {poke, Arg};
+dispatch(<<"ring">>, Arg) -> {ring, Arg};
+dispatch(<<"rest">>, _) -> rest;
+dispatch(<<"board">>, _) -> board;
+dispatch(<<"post">>, Arg) -> parse_post(Arg);
+dispatch(<<"read">>, Arg) -> {read, Arg};
+dispatch(<<"theme">>, Arg) -> {theme, string:lowercase(Arg)};
+dispatch(<<"mode">>, Arg) -> {mode, string:lowercase(Arg)};
+dispatch(<<"alias">>, <<>>) -> {alias_list};
+dispatch(<<"alias">>, Arg) ->
+    {Name, Exp} = split_first_word(Arg),
+    case Exp of
+        <<>> -> {alias_list};
+        _ -> {alias_set, string:lowercase(Name), Exp}
+    end;
+dispatch(<<"unalias">>, Arg) -> {unalias, string:lowercase(Arg)};
+dispatch(<<"history">>, _) -> history;
+dispatch(<<"help">>, Arg) -> {help, string:lowercase(Arg)};
+dispatch(<<"q">>, _) -> quit;
+dispatch(<<"quit">>, _) -> quit;
+dispatch(<<"exit">>, _) -> quit;
+dispatch(<<"bye">>, _) -> quit;
+dispatch(Verb, _Arg) ->
+    {unknown, Verb, suggest(Verb)}.
+
+parse_drop(Arg) ->
+    Tokens = [T || T <- binary:split(Arg, <<" ">>, [global]), T =/= <<>>],
+    case lists:reverse(Tokens) of
+        [<<"parapet">> | RestRev] when RestRev =/= [] ->
+            Item = join_spaces(lists:reverse(RestRev)),
+            {drop, Item, parapet};
+        _ ->
+            {drop, Arg, ground}
+    end.
+
+parse_give(Arg) ->
+    Tokens = [T || T <- binary:split(Arg, <<" ">>, [global]), T =/= <<>>],
+    case lists:reverse(Tokens) of
+        [Target | ItemRev] when ItemRev =/= [] ->
+            Cleaned =
+                case ItemRev of
+                    [<<"to">> | Rest] when Rest =/= [] -> lists:reverse(Rest);
+                    _ -> lists:reverse(ItemRev)
+                end,
+            {give, join_spaces(Cleaned), Target};
+        _ ->
+            {give, Arg, <<>>}
+    end.
+
+parse_post(Arg) ->
+    case binary:split(Arg, <<"|">>) of
+        [Title, Body] ->
+            {post, string:trim(Title), string:trim(Body)};
+        [Only] ->
+            {post, string:trim(Only), <<>>}
+    end.
+
+join_spaces(List) ->
+    iolist_to_binary(lists:join(<<" ">>, List)).
+
+split_first_word(Bin) ->
+    case binary:split(Bin, <<" ">>) of
+        [W] -> {W, <<>>};
+        [W, Rest] -> {W, string:trim(Rest)}
+    end.
+
+-spec known_verbs() -> [binary()].
+known_verbs() ->
+    [
+        <<"look">>, <<"north">>, <<"south">>, <<"east">>, <<"west">>, <<"up">>, <<"down">>,
+        <<"map">>, <<"where">>, <<"exits">>, <<"weather">>, <<"time">>,
+        <<"say">>, <<"emote">>, <<"shout">>, <<"who">>,
+        <<"uptime">>, <<"chronicle">>, <<"laws">>, <<"inspect">>, <<"loom">>,
+        <<"inventory">>, <<"status">>, <<"quests">>, <<"get">>, <<"drop">>,
+        <<"examine">>, <<"equip">>, <<"unequip">>, <<"use">>, <<"light">>,
+        <<"extinguish">>, <<"weigh">>, <<"talk">>, <<"give">>, <<"list">>,
+        <<"buy">>, <<"sell">>, <<"attack">>, <<"flee">>, <<"poke">>, <<"ring">>,
+        <<"rest">>, <<"board">>, <<"post">>, <<"read">>, <<"theme">>, <<"mode">>,
+        <<"alias">>, <<"unalias">>, <<"history">>, <<"help">>, <<"quit">>
+    ].
+
+-spec suggest(binary()) -> [binary()].
+suggest(<<>>) ->
+    [];
+suggest(Input) ->
+    Low = string:lowercase(Input),
+    Scored = [
+        {levenshtein(Low, Verb), Verb}
+        || Verb <- known_verbs()
+    ],
+    Close = [{D, V} || {D, V} <- Scored, D > 0, D =< 2],
+    Sorted = lists:sort(Close),
+    [V || {_, V} <- lists:sublist(Sorted, 3)].
+
+-spec levenshtein(binary(), binary()) -> non_neg_integer().
+levenshtein(A, B) ->
+    LA = binary_to_list(A),
+    LB = binary_to_list(B),
+    Row0 = lists:seq(0, length(LB)),
+    lev_rows(LA, LB, 1, Row0).
+
+lev_rows([], _LB, _I, Row) ->
+    lists:last(Row);
+lev_rows([Ca | RestA], LB, I, PrevRow) ->
+    NextRow = lev_cols(Ca, LB, PrevRow, [I]),
+    lev_rows(RestA, LB, I + 1, NextRow).
+
+lev_cols(_Ca, [], _PrevRow, Acc) ->
+    lists:reverse(Acc);
+lev_cols(Ca, [Cb | RestB], [Diag, Up | RestPrev], [Left | _] = Acc) ->
+    Cost =
+        case Ca =:= Cb of
+            true -> 0;
+            false -> 1
+        end,
+    Cell = min(min(Up + 1, Left + 1), Diag + Cost),
+    lev_cols(Ca, RestB, [Up | RestPrev], [Cell | Acc]).

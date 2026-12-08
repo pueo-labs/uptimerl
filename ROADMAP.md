@@ -1,54 +1,71 @@
 # Roadmap
 
-Small stages, in order, each with an exit criterion that can be run. This is a plan, not a promise. All stages follow the language rule in the [README](README.md).
+Built in disciplined waves, each with runnable exit criteria. Every wave strictly follows the language rule in [README.md](README.md) and the repository gates in [AGENTS.md](AGENTS.md).
 
-**CI.** No workflow is committed at the docs stage. When CI arrives it runs on the owner's private self-hosted runners with user-space installs only (Erlang/OTP and rebar3 installed under the runner user, no root, no system packages).
+**CI.** When CI is configured, it runs on the owner's private self-hosted runners with user-space installs only (Erlang/OTP and rebar3 installed under the runner user, no root, no system packages).
 
-## Stage 0: docs and research (this commit)
+## Wave 0: Docs, architecture, and world design
 
-**Exit:** the owner has reviewed the docs.
+- Research OTP 29.1.3 code loading, supervision, `gen_statem`, `code_change/3`, RFC 854, and RFC 1073 (NAWS).
+- Document the complete system in [docs/architecture.md](docs/architecture.md), [docs/world-design.md](docs/world-design.md), [docs/protocol-and-ux.md](docs/protocol-and-ux.md), [docs/law-upgrades.md](docs/law-upgrades.md), [docs/research.md](docs/research.md), and [docs/prior-art.md](docs/prior-art.md).
 
-## Stage 1: language-rule auditor
+**Exit:** all design docs are consistent, clear, and aligned with [PRINCIPLES.md](PRINCIPLES.md).
 
-- The first code milestone: an escript, in Erlang, that fails the build if `apps/` contains anything other than `.erl`, `.hrl`, `.app.src` and documented config, if `rebar.config` declares any dependency, or if source calls `erlang:load_nif`, `open_port`, `os:cmd` or `code:purge`, or captures a `fun law_*` value. It also checks that the listener default is `{ip, {127,0,0,1}}`.
-- rebar3 project skeleton, EUnit, Common Test, dialyzer and xref wired up.
+## Wave 1: Project skeleton and AST language-rule auditor
 
-**Exit:** the auditor passes on the tree and fails on four planted violations.
+- Set up `rebar.config`, `apps/uptimerl/src/uptimerl.app.src`, `config/sys.config`, and `config/vm.args` with zero dependencies.
+- Build `tools/audit/audit.escript` in pure Erlang using `erl_scan`/`erl_parse` AST inspection to fail the build if:
+  1. `apps/` contains unauthorized file types (anything outside `.erl`, `.hrl`, `.app.src`, `.appup.src`, and documented config).
+  2. `rebar.config` declares any dependency (`deps` non-empty).
+  3. Product source calls `erlang:load_nif`, `open_port`, `os:cmd`, or `code:purge`.
+  4. Product source captures a `fun law_...` value.
+  5. The listener default IP is not `{127,0,0,1}`.
+- Wire up EUnit, Common Test, dialyzer, and xref.
 
-## Stage 2: one room, one telnet session (first playable)
+**Exit:** the auditor passes on the repository tree and fails on all planted violations in automated tests; `rebar3 compile`, `eunit`, `ct`, `dialyzer`, and `xref` succeed.
 
-- `gen_tcp` listener on `127.0.0.1:4000` with `{packet, line}`, telnet IAC negotiation bytes stripped and ignored ([RFC 854](https://www.rfc-editor.org/rfc/rfc854)), one session process per connection.
-- Commands: `look`, `say`, `who`, `quit`, `uptime`.
-- `quit` exits `normal`; Common Test proves the session is not restarted.
+## Wave 2: Telnet engine, phosphor UX, and first playable room
 
-**Exit:** two telnet clients chat in one room; the CT suite passes; a connection from a non-loopback address is impossible with default settings (CT checks the socket's bound address).
+- Single `gen_tcp` listener bound to `{ip, {127,0,0,1}}` on port `4000` (configurable, loopback default).
+- Incremental RFC 854 + RFC 1073 (NAWS) Telnet byte parser (`uptimerl_telnet`) stripping IAC negotiations cleanly and updating live terminal width/height.
+- `transient` `uptimerl_session` processes under `uptimerl_session_sup`; `quit` exits `normal` and is never restarted.
+- Phosphor renderer (`uptimerl_render`) supporting `theme plain`, `theme green`, `theme amber`, `mode standard`, `mode compact`, and NAWS-aware word wrapping.
+- Modern command engine (`uptimerl_cmd`): short aliases, `;` chaining, command history (`history`, `!!`), custom player aliases (`alias`/`unalias`), and Levenshtein typo suggestions.
+- Core commands: `look`, `say`, `emote`, `who`, `uptime`, `theme`, `mode`, `help`, `quit`.
 
-## Stage 3: the world under supervision
+**Exit:** two telnet clients chat in one room; `quit` exits `normal` and is proven not restarted; CT verifies the listening socket is bound to `{127,0,0,1}` and NAWS negotiation updates terminal width.
 
-- Rooms and mobs as supervised processes; crash announcements and the restart counter.
-- Explicit restart intensity per region.
+## Wave 3: The Kiln and the Loom under supervision
 
-**Exit:** a CT test kills a mob 3 times; each restart is announced, the region survives, the counter reads 3.
+- `uptimerl_chronicle` tracking node uptime, global and per-region restart counters, incarnation counts, law upgrade ledger, event chronicle, and community noticeboard.
+- `uptimerl_world_sup` supervising three isolated `uptimerl_region_sup` trees (`switchyard`, `foundry`, `cinder_vaults`) with explicit restart intensities.
+- All 12 rooms of The Kiln and the Loom running as supervised `uptimerl_room` processes with exits, lighting, fixtures (`monolith`, `codex`, `bell`, `hearth`, `scales`, `parapet`, `plaque`), and noticeboard (`board`, `post`, `read`).
+- Dynamic topology minimap (`map`) and Process Sight (`loom`) showing live PIDs, incarnations, queue depth, and law versions.
+- Living `gen_statem` mobs (`mara`, `wren`, `vex`, `brass_automaton`, `paradox_golem`, `cinder_wisp`, `vaelith`) with patrols, dialogue, reactions, and watchable crash recovery (`poke golem` and `uptimerl:poke_crash/1`).
 
-## Stage 4: live laws
+**Exit:** a CT test kills a mob 3 times; each restart is announced in-world with incrementing incarnation numbers, the region survives, and the chronicle restart counter reads 3.
 
-- `law_gravity`, `law_weather` and the `uptimerl:upgrade_law/1` command following [docs/law-upgrades.md](docs/law-upgrades.md).
+## Wave 4: Six live laws, items, trade, combat, and zero-kill upgrades
 
-**Exit:** a CT test performs three consecutive upgrades of the same law with players connected; no process dies; a planted lingering process makes the second upgrade refuse instead of kill.
+- Six stateless `law_*` modules: `law_gravity`, `law_weather`, `law_combat`, `law_economy`, `law_speech`, `law_time`.
+- `uptimerl_law_mgr` implementing `uptimerl:upgrade_law/1` and `uptimerl:shift_law/2` (pure OTP `compile:forms/2` + `code:load_binary/3`), strictly gating every upgrade on `code:soft_purge/1` and returning lingering PIDs instead of killing.
+- `uptimerl_clock` driving world ticks via `law_time` and `law_weather`, burning lantern oil, moving patrolling mobs, and shifting ambient conditions.
+- Full item, inventory, equipment, lighting (`light`/`extinguish`), parapet gravity drops (`drop <item> parapet`), scales (`weigh <item>`), shop trading (`list`/`buy`/`sell`), and live combat (`attack`/`flee`/`status`).
 
-## Stage 5: stateful upgrades
+**Exit:** a CT test performs 3 consecutive upgrades of the same law with players connected (no process dies, announcements arrive, new physics take effect immediately), and proves a planted lingering process causes the upgrade to refuse safely with its PID instead of killing it.
 
-- `code_change/3` on rooms; a release with an appup that changes room state shape live.
+## Wave 5: Stateful upgrades, quests, persistence, and agents welcome
 
-**Exit:** a CT test upgrades the release with sessions connected and every session survives.
+- Versioned room, mob, and session state with `code_change/3` migrations (`1 <-> 2`) and `uptimerl.appup.src` using `soft_purge` only, plus `relx` release configuration.
+- Complete 3-quest arc playable by humans and automated agents: *The Barkeep's Delivery* (Tavern Quest -> Harmonic Key), *Witness the Seam* (Uptime Scroll), and *The Furnace Crown* (defeat or appease Vaelith for the Signet of Uptime).
+- Optional DETS snapshot persistence (`uptimerl_store`) for noticeboard posts and player journals across host restarts, while resetting the uptime badge honestly to zero on node boot.
+- Complete `help agents` plain-text grammar inside the game.
 
-## Stage 6: agents welcome
+**Exit:**
+- A CT test runs a live stateful `code_change/3` migration on active rooms with telnet sessions connected; every session survives without dropping and sees the upgraded room state.
+- A scripted telnet agent test client connects over raw TCP, reads `help agents`, completes the Tavern and Loom quests end-to-end, and exits cleanly with `quit`.
 
-- A short "how to play" text that an agent can read on connect (`help agents`), describing the plain-text grammar. No special endpoints.
+## Wave 6: Operational hardening and LAN/TLS recipe
 
-**Exit:** a scripted text client (test harness, not product) plays through the tavern quest over telnet.
-
-## Later
-
-- Optional persistence of world state across host restarts, with the uptime badge resetting honestly.
-- LAN and internet opt-in documentation with a TLS-terminating proxy recipe outside the product.
+- Full verification pass: `audit.escript`, `rebar3 compile`, `rebar3 eunit`, `rebar3 ct`, `rebar3 dialyzer`, `rebar3 xref`, and live telnet smoke session.
+- Document optional LAN/internet binding with explicit cleartext warning and an external TLS-terminating proxy recipe (`docs/operations.md`).

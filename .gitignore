@@ -1,0 +1,21 @@
+# rebar3 and Erlang build output
+/_build/
+/_checkouts/
+*.beam
+*.plt
+erl_crash.dump
+rebar3.crashdump
+/logs/
+/ct_logs/
+
+# Local world state and scratch
+/data/
+/.agents/
+*.log
+*.tmp
+
+# Editors and OS
+.DS_Store
+.vscode/
+.idea/
+*.swp

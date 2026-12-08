@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 440" width="860" height="440" role="img" aria-label="uptimerl P3 amber phosphor telnet session showing Uptime Badge, live topology minimap, and clean quit">
+  <defs>
+    <linearGradient id="bg-amber" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#171006"/>
+      <stop offset="100%" stop-color="#0b0803"/>
+    </linearGradient>
+    <pattern id="scanlines-amber" width="4" height="4" patternUnits="userSpaceOnUse">
+      <rect width="4" height="2" fill="#000000" fill-opacity="0.14"/>
+    </pattern>
+  </defs>
+
+  <rect x="0" y="0" width="860" height="440" rx="10" fill="url(#bg-amber)" stroke="#5c3e10" stroke-width="2"/>
+  <rect x="2" y="2" width="856" height="32" rx="8" fill="#211608"/>
+  <line x1="2" y1="34" x2="858" y2="34" stroke="#5c3e10" stroke-width="1"/>
+  <circle cx="20" cy="18" r="5" fill="#7a5112"/>
+  <circle cx="36" cy="18" r="5" fill="#a87018"/>
+  <circle cx="52" cy="18" r="5" fill="#e09a24"/>
+  <text x="430" y="22" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" fill="#e6a83c">telnet 127.0.0.1 4000  |  theme amber (P3 phosphor)</text>
+
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" xml:space="preserve">
+    <text x="20" y="58" fill="#ffd26b" font-weight="bold">[vigor 30/30] &gt; theme amber; uptime</text>
+    <text x="20" y="76" fill="#ffbe3b">Theme set to amber phosphor (P3).</text>
+    <text x="20" y="96" fill="#8f631c">------------------------------------------------------------------------</text>
+    <text x="20" y="114" fill="#ffd26b" font-weight="bold">UPTIME BADGE</text>
+    <text x="20" y="132" fill="#ffbe3b">  Node uptime:        2s</text>
+    <text x="20" y="150" fill="#e09c24">  Law upgrades:       1 absorbed live</text>
+    <text x="20" y="168" fill="#e09c24">  Crashes survived:   1 reconstructed by supervisors</text>
+    <text x="20" y="186" fill="#e09c24">  Active sessions:    1  |  BEAM processes: 84</text>
+    <text x="20" y="204" fill="#9c6f22">  region cinder_vaults   restarts: 0</text>
+    <text x="20" y="222" fill="#9c6f22">  region foundry         restarts: 1</text>
+    <text x="20" y="240" fill="#9c6f22">  region switchyard      restarts: 0</text>
+    <text x="20" y="258" fill="#8f631c">------------------------------------------------------------------------</text>
+    <text x="20" y="282" fill="#ffd26b" font-weight="bold">[vigor 30/30] &gt; map</text>
+    <text x="20" y="302" fill="#ffd26b" font-weight="bold">LIVE TOPOLOGY MAP :: foundry</text>
+    <text x="20" y="320" fill="#9c6f22">  (generated live from active room processes)</text>
+    <text x="20" y="338" fill="#e09c24">        clockwork_alley    (Clockwork Alley) :: down-&gt;sunken_cistern, east-&gt;market_arcade</text>
+    <text x="20" y="356" fill="#e09c24">        market_arcade      (The Amber Arcade) :: south-&gt;ash_stair, west-&gt;clockwork_alley</text>
+    <text x="20" y="374" fill="#e09c24">        sunken_cistern     (The Sunken Cistern) :: up-&gt;clockwork_alley</text>
+    <text x="20" y="392" fill="#ffd26b" font-weight="bold">  [YOU] tinker_workshop    (The Tinker's Workshop) :: east-&gt;clockwork_alley</text>
+    <text x="20" y="418" fill="#ffd26b" font-weight="bold">[vigor 30/30] &gt; quit</text>
+  </g>
+  <rect x="2" y="34" width="856" height="404" rx="8" fill="url(#scanlines-amber)" pointer-events="none"/>
+</svg>

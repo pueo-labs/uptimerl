@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 560" width="860" height="560" role="img" aria-label="uptimerl P1 green phosphor telnet session showing banner, Process Sight, live Paradox Golem supervisor reconstruction, and live law_gravity v2 hot upgrade">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0a140c"/>
+      <stop offset="100%" stop-color="#050b06"/>
+    </linearGradient>
+    <pattern id="scanlines" width="4" height="4" patternUnits="userSpaceOnUse">
+      <rect width="4" height="2" fill="#000000" fill-opacity="0.14"/>
+    </pattern>
+  </defs>
+
+  <rect x="0" y="0" width="860" height="560" rx="10" fill="url(#bg)" stroke="#1d4d27" stroke-width="2"/>
+  <rect x="2" y="2" width="856" height="32" rx="8" fill="#0e1f12"/>
+  <line x1="2" y1="34" x2="858" y2="34" stroke="#1d4d27" stroke-width="1"/>
+  <circle cx="20" cy="18" r="5" fill="#1f6f31"/>
+  <circle cx="36" cy="18" r="5" fill="#2b8c42"/>
+  <circle cx="52" cy="18" r="5" fill="#39b857"/>
+  <text x="430" y="22" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" fill="#5fd97c">telnet 127.0.0.1 4000  |  theme green (P1 phosphor)</text>
+
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" xml:space="preserve">
+    <text x="20" y="58" fill="#287a3b">------------------------------------------------------------------------</text>
+    <text x="20" y="76" fill="#7dff9d" font-weight="bold">  U P T I M E R L  ::  The Kiln and the Loom</text>
+    <text x="20" y="94" fill="#2b8a42">  100% Erlang/OTP  |  Hot-patched live  |  Never reboots</text>
+    <text x="20" y="112" fill="#4ee674">  Node uptime: 200ms  |  Laws upgraded: 0  |  Restarts survived: 0</text>
+    <text x="20" y="130" fill="#287a3b">------------------------------------------------------------------------</text>
+    <text x="20" y="152" fill="#7dff9d" font-weight="bold">[vigor 30/30] &gt; s; w; loom</text>
+    <text x="20" y="174" fill="#7dff9d" font-weight="bold">The Tinker's Workshop  [foundry | room #1]</text>
+    <text x="20" y="192" fill="#35c459">In the corner ticks an unsteady Paradox Golem bolted to a rubber mat;</text>
+    <text x="20" y="210" fill="#35c459">a warning sign reads: DO NOT POKE UNLESS STUDYING SUPERVISION.</text>
+    <text x="20" y="228" fill="#4ee674">Present: Paradox Golem, Tinkerer Vex   |   Exits: east</text>
+    <text x="20" y="250" fill="#287a3b">------------------------------------------------------------------------</text>
+    <text x="20" y="268" fill="#7dff9d" font-weight="bold">PROCESS SIGHT :: Region foundry</text>
+    <text x="20" y="286" fill="#35c459">  mob    brass_automaton      &lt;0.110.0&gt;      inc #1   q=0</text>
+    <text x="20" y="304" fill="#35c459">  mob    paradox_golem        &lt;0.111.0&gt;      inc #1   q=0</text>
+    <text x="20" y="322" fill="#35c459">  room   tinker_workshop      &lt;0.106.0&gt;      inc #1   q=0</text>
+    <text x="20" y="340" fill="#4ee674">  law_gravity v1 (normal)   law_weather v1 (clear)   law_combat v1 (classic)</text>
+    <text x="20" y="358" fill="#287a3b">------------------------------------------------------------------------</text>
+    <text x="20" y="382" fill="#7dff9d" font-weight="bold">[vigor 30/30] &gt; poke golem</text>
+    <text x="20" y="400" fill="#5df584" font-weight="bold">The Paradox Golem sparks violently: 'COMPUTING 1 DIV 0...'</text>
+    <text x="20" y="418" fill="#7dff9d" font-weight="bold">A seam of phosphor static tears the air! Paradox Golem shatters and is</text>
+    <text x="20" y="436" fill="#7dff9d" font-weight="bold">reconstructed by the Loom [incarnation #2, restarts: 1].</text>
+    <text x="20" y="460" fill="#2b8a42">%% sysop runs: uptimerl:shift_law(law_gravity, low_g).</text>
+    <text x="20" y="478" fill="#7dff9d" font-weight="bold">The air feels lighter and dust rises off the floor. Gravity is now version 2 (low_g).</text>
+    <text x="20" y="496" fill="#4ee674">Tinkerer Vex grabs a floating wrench: 'Whoa! Gravity v2 (low_g) just kicked in!'</text>
+    <text x="20" y="524" fill="#7dff9d" font-weight="bold">[vigor 30/30] &gt; _</text>
+  </g>
+  <rect x="2" y="34" width="856" height="524" rx="8" fill="url(#scanlines)" pointer-events="none"/>
+</svg>

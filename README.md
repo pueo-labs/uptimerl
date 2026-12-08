@@ -10,6 +10,14 @@
 > mfw the dragon crashed and the supervisor just put it back
 ```
 
+## Live terminal previews
+
+Captured from a live local telnet session against `127.0.0.1:4000` (optional P1 green or P3 amber phosphor palettes; `theme plain` emits zero ANSI escape sequences):
+
+![uptimerl P1 green phosphor session showing Process Sight, live Paradox Golem supervisor reconstruction, and live law_gravity v2 hot upgrade](docs/assets/terminal-green.svg)
+
+![uptimerl P3 amber phosphor session showing the Uptime Badge and live room topology minimap](docs/assets/terminal-amber.svg)
+
 ## Why Erlang
 
 Erlang was "originally developed at the Ericsson Computer Science Laboratory" and "battle tested in a number of Ericsson products for building robust fault-tolerant distributed applications, for example AXD301 (ATM switch)" ([erlang.org/about](https://www.erlang.org/about)). In switching, a reboot means dropped calls. Erlang's answer was not to prevent every failure but to contain it: millions of small isolated processes, supervisors that restart the ones that crash, and code that can be replaced while the system runs. OTP documents all three ([supervisor](https://www.erlang.org/doc/apps/stdlib/supervisor.html), [code loading](https://www.erlang.org/doc/system/code_loading.html), [release handling](https://www.erlang.org/doc/system/release_handling.html)).

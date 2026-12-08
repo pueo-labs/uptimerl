@@ -15,10 +15,10 @@ jobs:
       REBAR3_VERSION: "3.28.1"
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Cache Erlang/OTP, rebar3, and Dialyzer PLT
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cache/uptimerl-tools

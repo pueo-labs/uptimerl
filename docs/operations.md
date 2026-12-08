@@ -30,7 +30,7 @@ Connect using the included pure-Erlang quantum-resistant telnet client (or `open
 escript tools/client/pqtelnet.escript 127.0.0.1 4000 --pq-only
 ```
 
-Inside the game, `status`, `who`, and `hud on` show the live negotiated link (`TLSv1.3 | x25519mlkem768 (post-quantum hybrid) | aes_256_gcm`).
+Inside the game, `status`, `who`, and `hud on` show the live negotiated link (`TLSv1.3 | x25519mlkem768 (post-quantum hybrid) | aes_256_gcm` when the host's OpenSSL provides ML-KEM 3.5+, or `TLSv1.3 | x25519` on older OpenSSL 3.0 hosts). In strict `{transport, pq_tls}` mode, startup fails closed with `{pq_groups_unavailable, ...}` if the host OpenSSL lacks ML-KEM rather than silently downgrading to classical key exchange.
 
 ### Optional LAN or internet binding
 

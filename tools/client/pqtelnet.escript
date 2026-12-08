@@ -11,10 +11,18 @@
 main(Args) ->
     {Host, Port, PqOnly} = parse_args(Args),
     {ok, _} = application:ensure_all_started(ssl),
+    Avail = ssl:groups(default),
+    PqGroups = [G || G <- Avail, string:find(atom_to_list(G), "mlkem") =/= nomatch],
     Groups =
-        case PqOnly of
-            true -> [x25519mlkem768];
-            false -> [x25519mlkem768, x25519, secp256r1]
+        case {PqOnly, PqGroups} of
+            {true, []} ->
+                io:format(standard_error, "Error: local OpenSSL/OTP build does not advertise ML-KEM groups (available: ~p).~n", [Avail]),
+                halt(2);
+            {true, Pqs} ->
+                Pqs;
+            {false, _} ->
+                Pref = [G || G <- [x25519mlkem768, x25519, secp256r1], lists:member(G, Avail)],
+                case Pref of [] -> Avail; _ -> Pref end
         end,
     Opts = [
         binary,

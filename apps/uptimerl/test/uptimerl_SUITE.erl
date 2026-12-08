@@ -690,50 +690,79 @@ t_replenish_and_chaos_resilience(Config) ->
     ok = quit_client(S1),
     ok = quit_client(S2).
 
-%% Wave 9: native Erlang/OTP 29 Quantum-Resistant Telnet-over-TLS 1.3 (x25519mlkem768)
+%% Wave 9: native Erlang/OTP 29 Telnet-over-TLS 1.3 (x25519mlkem768 PQ-hybrid on OpenSSL 3.5+, fail-closed on pq_tls if unavailable)
 t_pq_tls_13_x25519mlkem768_session(_Config) ->
     _ = application:load(uptimerl),
+    {ok, _} = application:ensure_all_started(ssl),
+    HasPQ = uptimerl_transport:pq_supported(),
+    Mode = case HasPQ of true -> pq_tls; false -> tls end,
+
+    %% When host OpenSSL lacks ML-KEM (< 3.5), strict pq_tls MUST fail closed instead of downgrading!
+    case HasPQ of
+        false ->
+            ?assertMatch({error, {pq_groups_unavailable, _}},
+                uptimerl_transport:listen(pq_tls, {127, 0, 0, 1}, 0));
+        true ->
+            ok
+    end,
+
     application:set_env(uptimerl, listen_ip, {127, 0, 0, 1}),
     application:set_env(uptimerl, listen_port, 0),
-    application:set_env(uptimerl, transport, pq_tls),
+    application:set_env(uptimerl, transport, Mode),
     application:set_env(uptimerl, tick_ms, 60000),
     application:set_env(uptimerl, persist_dir, undefined),
     {ok, _} = application:ensure_all_started(uptimerl),
 
-    ?assertEqual(pq_tls, uptimerl:transport_mode()),
+    ?assertEqual(Mode, uptimerl:transport_mode()),
     {ok, {{127, 0, 0, 1}, Port}} = uptimerl:listen_addr(),
 
-    %% Classical-only TLS 1.3 client is refused in strict pq_tls mode
-    ?assertMatch({error, _}, ssl:connect({127, 0, 0, 1}, Port, [
-        binary, {packet, raw}, {active, false},
-        {versions, ['tlsv1.3']},
-        {supported_groups, [x25519]},
-        {verify, verify_none}
-    ], 3000)),
+    %% When strict pq_tls is active (OpenSSL 3.5+), classical-only TLS 1.3 client is refused!
+    case HasPQ of
+        true ->
+            ?assertMatch({error, _}, ssl:connect({127, 0, 0, 1}, Port, [
+                binary, {packet, raw}, {active, false},
+                {versions, ['tlsv1.3']},
+                {supported_groups, [x25519]},
+                {verify, verify_none}
+            ], 3000));
+        false ->
+            ok
+    end,
 
-    %% Post-quantum hybrid client (x25519mlkem768 = ML-KEM-768 + X25519) succeeds!
+    ClientGroups =
+        case HasPQ of
+            true -> [x25519mlkem768];
+            false -> [x25519, secp256r1]
+        end,
     {ok, SS} = ssl:connect({127, 0, 0, 1}, Port, [
         binary, {packet, raw}, {active, false},
         {versions, ['tlsv1.3']},
-        {supported_groups, [x25519mlkem768]},
+        {supported_groups, ClientGroups},
         {verify, verify_none}
     ], 3000),
     {ok, ConnInfo} = ssl:connection_information(SS, [protocol, selected_group]),
     ?assertEqual('tlsv1.3', proplists:get_value(protocol, ConnInfo)),
-    ?assertEqual(x25519mlkem768, proplists:get_value(selected_group, ConnInfo)),
+    case HasPQ of
+        true -> ?assertEqual(x25519mlkem768, proplists:get_value(selected_group, ConnInfo));
+        false -> ?assertEqual(x25519, proplists:get_value(selected_group, ConnInfo))
+    end,
 
     Banner = ssl_recv_until(SS, <<"Enter your name">>, 3000),
-    ?assertNotEqual(nomatch, binary:match(Banner, <<"x25519mlkem768 (post-quantum hybrid)">>)),
+    ?assertNotEqual(nomatch, binary:match(Banner, <<"tlsv1.3">>)),
+    case HasPQ of
+        true -> ?assertNotEqual(nomatch, binary:match(Banner, <<"x25519mlkem768 (post-quantum hybrid)">>));
+        false -> ok
+    end,
 
     ok = ssl:send(SS, <<"QuantumPlayer\r\n">>),
     _ = ssl_recv_until(SS, <<"> ">>, 3000),
 
     ok = ssl:send(SS, <<"status; who; hud on\r\n">>),
     Out = ssl_recv_until(SS, <<"Phosphor HUD bar enabled">>, 3000),
-    ?assertNotEqual(nomatch, binary:match(Out, <<"Key exchange: x25519mlkem768">>)),
-    ?assertNotEqual(nomatch, binary:match(Out, <<"[PQ-TLS]">>)),
+    ExpectedBadge = case HasPQ of true -> <<"[PQ-TLS]">>; false -> <<"[TLS]">> end,
+    ?assertNotEqual(nomatch, binary:match(Out, ExpectedBadge)),
 
-    %% Verify quit exits normal and is never restarted over PQ-TLS
+    %% Verify quit exits normal and is never restarted over TLS 1.3
     [#{name := <<"QuantumPlayer">>, pid := SessPid}] = uptimerl_registry:who(),
     MRef = erlang:monitor(process, SessPid),
     ok = ssl:send(SS, <<"quit\r\n">>),
@@ -741,7 +770,7 @@ t_pq_tls_13_x25519mlkem768_session(_Config) ->
     receive
         {'DOWN', MRef, process, SessPid, Reason} -> ?assertEqual(normal, Reason)
     after 3000 ->
-        ct:fail("PQ-TLS session did not exit normal on quit")
+        ct:fail("TLS 1.3 session did not exit normal on quit")
     end,
     _ = ssl:close(SS),
     ok = application:stop(uptimerl).

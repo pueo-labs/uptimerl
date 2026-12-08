@@ -2,6 +2,8 @@
 
 -export([
     mode/0,
+    pq_supported/0,
+    available_pq_groups/0,
     listen/3,
     accept/2,
     handshake/2,
@@ -34,6 +36,14 @@ mode() ->
         _ -> tcp
     end.
 
+-spec available_pq_groups() -> [atom()].
+available_pq_groups() ->
+    [G || G <- ssl:groups(default), is_pq_group(G)].
+
+-spec pq_supported() -> boolean().
+pq_supported() ->
+    available_pq_groups() =/= [].
+
 -spec listen(mode(), inet:ip_address(), inet:port_number()) -> {ok, socket()} | {error, term()}.
 listen(tcp, Ip, Port) ->
     Opts = [
@@ -45,12 +55,20 @@ listen(tcp, Ip, Port) ->
         {nodelay, true}
     ],
     gen_tcp:listen(Port, Opts);
-listen(Mode, Ip, Port) when Mode =:= tls; Mode =:= pq_tls ->
-    Groups =
-        case Mode of
-            pq_tls -> [x25519mlkem768];
-            tls -> [x25519mlkem768, x25519, secp256r1]
-        end,
+listen(pq_tls, Ip, Port) ->
+    case available_pq_groups() of
+        [] ->
+            {error, {pq_groups_unavailable, ssl:groups(default)}};
+        PqGroups ->
+            listen_tls_with_groups(Ip, Port, PqGroups)
+    end;
+listen(tls, Ip, Port) ->
+    Avail = ssl:groups(default),
+    Preferred = [G || G <- [x25519mlkem768, x25519, secp256r1], lists:member(G, Avail)],
+    Groups = case Preferred of [] -> Avail; _ -> Preferred end,
+    listen_tls_with_groups(Ip, Port, Groups).
+
+listen_tls_with_groups(Ip, Port, Groups) ->
     CertOpts = uptimerl_cert:server_tls_opts(),
     Opts = [
         binary,

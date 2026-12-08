@@ -24,7 +24,12 @@
     t_max_sessions_enforced/1,
     t_dynamic_room_spawn_and_loom_sanctum/1,
     t_social_tell_follow_and_player_give/1,
-    t_crafting_compare_deeds_and_keeper_attune/1
+    t_crafting_compare_deeds_and_keeper_attune/1,
+    t_lore_fixtures_hint_and_hall/1,
+    t_tactical_combat_and_dragon_breath/1,
+    t_replenish_and_chaos_resilience/1,
+    t_pq_tls_13_x25519mlkem768_session/1,
+    t_hud_brief_notes_library_and_events/1
 ]).
 
 all() ->
@@ -41,7 +46,12 @@ all() ->
         t_max_sessions_enforced,
         t_dynamic_room_spawn_and_loom_sanctum,
         t_social_tell_follow_and_player_give,
-        t_crafting_compare_deeds_and_keeper_attune
+        t_crafting_compare_deeds_and_keeper_attune,
+        t_lore_fixtures_hint_and_hall,
+        t_tactical_combat_and_dragon_breath,
+        t_replenish_and_chaos_resilience,
+        t_pq_tls_13_x25519mlkem768_session,
+        t_hud_brief_notes_library_and_events
     ].
 
 init_per_suite(Config) ->
@@ -53,11 +63,15 @@ end_per_suite(_Config) ->
 init_per_testcase(t_dets_persistence_honest_uptime, Config) ->
     _ = application:stop(uptimerl),
     Config;
+init_per_testcase(t_pq_tls_13_x25519mlkem768_session, Config) ->
+    _ = application:stop(uptimerl),
+    Config;
 init_per_testcase(_TC, Config) ->
     _ = application:stop(uptimerl),
     _ = application:load(uptimerl),
     application:set_env(uptimerl, listen_ip, {127, 0, 0, 1}),
     application:set_env(uptimerl, listen_port, 0),
+    application:set_env(uptimerl, transport, tcp),
     application:set_env(uptimerl, tick_ms, 60000),
     application:set_env(uptimerl, persist_dir, undefined),
     {ok, _} = application:ensure_all_started(uptimerl),
@@ -67,13 +81,14 @@ init_per_testcase(_TC, Config) ->
 end_per_testcase(_TC, _Config) ->
     _ = application:stop(uptimerl),
     application:set_env(uptimerl, max_sessions, 128),
+    application:set_env(uptimerl, transport, tcp),
     %% Restore base law modules from disk if shifted during test
     lists:foreach(
         fun(Mod) ->
             _ = code:soft_purge(Mod),
             _ = code:load_file(Mod)
         end,
-        [law_gravity, law_economy, law_combat]
+        [law_gravity, law_economy, law_combat, law_speech]
     ),
     ok.
 
@@ -584,6 +599,194 @@ t_crafting_compare_deeds_and_keeper_attune(Config) ->
 
     ok = quit_client(Sock).
 
+%% Wave 8: deep NPC topic lore, interactive room fixtures, context hints, and Hall of Keepers
+t_lore_fixtures_hint_and_hall(Config) ->
+    Port = proplists:get_value(port, Config),
+    {ok, Sock} = connect_and_login(Port, <<"Scholar">>),
+
+    %% Context-aware hint suggests Hearth Tavern first
+    ok = send_cmd(Sock, <<"hint">>),
+    Hint1 = recv_until(Sock, <<"Hearth Tavern">>, 3000),
+    ?assertNotEqual(nomatch, binary:match(Hint1, <<"Hint:">>)),
+
+    %% Examine fixtures in Hearth Tavern (bell, hearth) and ask Mara about prices
+    ok = send_cmd(Sock, <<"w; ex bell; ex hearth; ask mara about prices">>),
+    TavOut = recv_until(Sock, <<"law_economy">>, 3000),
+    ?assertNotEqual(nomatch, binary:match(TavOut, <<"Switchyard relay bell">>)),
+    ?assertNotEqual(nomatch, binary:match(TavOut, <<"cedar embers">>)),
+
+    %% Visit Law Hall and ask Wren about purge & unknown topic
+    ok = send_cmd(Sock, <<"e; e; ask wren about purge; ask wren about unknown">>),
+    WrenOut = recv_until(Sock, <<"Try asking about:">>, 3000),
+    ?assertNotEqual(nomatch, binary:match(WrenOut, <<"code:soft_purge">>)),
+
+    %% Trigger a golem crash and law upgrade, then verify Hall of Keepers ledger
+    ok = uptimerl:poke_crash(paradox_golem),
+    timer:sleep(120),
+    {ok, _} = uptimerl:shift_law(law_gravity, low_g),
+    _ = recv_until(Sock, <<"version 2 (low_g)">>, 3000),
+
+    ok = send_cmd(Sock, <<"hall">>),
+    HallOut = recv_until(Sock, <<"v1 -> v2 (low_g)">>, 3000),
+    ?assertNotEqual(nomatch, binary:match(HallOut, <<"HALL OF KEEPERS">>)),
+    ?assertNotEqual(nomatch, binary:match(HallOut, <<"paradox_golem">>)),
+
+    ok = quit_client(Sock).
+
+%% Wave 8: tactical combat (feint, dragon breath telegraph, and brace halving breath damage)
+t_tactical_combat_and_dragon_breath(Config) ->
+    Port = proplists:get_value(port, Config),
+    {ok, Sock} = connect_and_login(Port, <<"Knight">>),
+
+    %% Grab brass vest (ash_stair) and relay blade (ember_antechamber), enter dragon_lair
+    ok = send_cmd(Sock, <<"s; e; s; get vest; equip vest">>),
+    _ = recv_until(Sock, <<"Equipped brass vest">>, 3000),
+    ok = send_cmd(Sock, <<"d; s; get blade; equip blade; s">>),
+    _ = recv_until(Sock, <<"Furnace Crown">>, 3000),
+
+    %% Turn 1: feint exposes Vaelith and triggers her breathing state telegraph!
+    ok = send_cmd(Sock, <<"feint vaelith">>),
+    FeintOut = recv_until(Sock, <<"brace' or 'flee">>, 3000),
+    ?assertNotEqual(nomatch, binary:match(FeintOut, <<"Target exposed (+4 next attack)">>)),
+
+    %% Turn 2: brace + attack halves Vaelith's phosphor breath!
+    ok = send_cmd(Sock, <<"brace; attack vaelith">>),
+    BraceOut = recv_until(Sock, <<"(braced: halved!)">>, 3000),
+    ?assertNotEqual(nomatch, binary:match(BraceOut, <<"unleashes phosphor breath">>)),
+
+    ok = quit_client(Sock).
+
+%% Wave 8: seed-item replenishment + chaos resilience (room crash + mob crash + 2 live law shifts)
+t_replenish_and_chaos_resilience(Config) ->
+    Port = proplists:get_value(port, Config),
+    {ok, S1} = connect_and_login(Port, <<"ChaosA">>),
+    {ok, S2} = connect_and_login(Port, <<"ChaosB">>),
+
+    %% Take copper dagger, trigger replenish, verify a fresh copper dagger spawns for future players
+    ok = send_cmd(S1, <<"get dagger">>),
+    _ = recv_until(S1, <<"You pick up copper dagger">>, 3000),
+    ok = uptimerl_clock:replenish_now(),
+    RepOut = recv_until(S2, <<"fresh copper dagger">>, 3000),
+    ?assertNotEqual(nomatch, binary:match(RepOut, <<"Loom's stores">>)),
+
+    %% Chaos burst: kill room + kill mob + shift 2 laws concurrently while S1 & S2 stay connected
+    {ok, GatePid} = uptimerl_registry:lookup_room(switchyard_gate),
+    exit(GatePid, chaos_crash),
+    ok = uptimerl:poke_crash(paradox_golem),
+    {ok, _} = uptimerl:shift_law(law_gravity, low_g),
+    {ok, _} = uptimerl:shift_law(law_speech, cavern_echo),
+
+    _ = wait_new_room_pid(switchyard_gate, GatePid, 20),
+
+    %% Dynamic low_g ambience shows up in look, and both sessions survive and chat with cavern_echo!
+    ok = send_cmd(S1, <<"look">>),
+    LookOut = recv_until(S1, <<"dust motes drift">>, 3000),
+    ?assertNotEqual(nomatch, binary:match(LookOut, <<"The Brass Gate">>)),
+
+    ok = send_cmd(S1, <<"say chaos survived">>),
+    EchoOut = recv_until(S2, <<"(... chaos survived ...)">>, 3000),
+    ?assertNotEqual(nomatch, binary:match(EchoOut, <<"ChaosA echoes">>)),
+
+    ok = quit_client(S1),
+    ok = quit_client(S2).
+
+%% Wave 9: native Erlang/OTP 29 Quantum-Resistant Telnet-over-TLS 1.3 (x25519mlkem768)
+t_pq_tls_13_x25519mlkem768_session(_Config) ->
+    _ = application:load(uptimerl),
+    application:set_env(uptimerl, listen_ip, {127, 0, 0, 1}),
+    application:set_env(uptimerl, listen_port, 0),
+    application:set_env(uptimerl, transport, pq_tls),
+    application:set_env(uptimerl, tick_ms, 60000),
+    application:set_env(uptimerl, persist_dir, undefined),
+    {ok, _} = application:ensure_all_started(uptimerl),
+
+    ?assertEqual(pq_tls, uptimerl:transport_mode()),
+    {ok, {{127, 0, 0, 1}, Port}} = uptimerl:listen_addr(),
+
+    %% Classical-only TLS 1.3 client is refused in strict pq_tls mode
+    ?assertMatch({error, _}, ssl:connect({127, 0, 0, 1}, Port, [
+        binary, {packet, raw}, {active, false},
+        {versions, ['tlsv1.3']},
+        {supported_groups, [x25519]},
+        {verify, verify_none}
+    ], 3000)),
+
+    %% Post-quantum hybrid client (x25519mlkem768 = ML-KEM-768 + X25519) succeeds!
+    {ok, SS} = ssl:connect({127, 0, 0, 1}, Port, [
+        binary, {packet, raw}, {active, false},
+        {versions, ['tlsv1.3']},
+        {supported_groups, [x25519mlkem768]},
+        {verify, verify_none}
+    ], 3000),
+    {ok, ConnInfo} = ssl:connection_information(SS, [protocol, selected_group]),
+    ?assertEqual('tlsv1.3', proplists:get_value(protocol, ConnInfo)),
+    ?assertEqual(x25519mlkem768, proplists:get_value(selected_group, ConnInfo)),
+
+    Banner = ssl_recv_until(SS, <<"Enter your name">>, 3000),
+    ?assertNotEqual(nomatch, binary:match(Banner, <<"x25519mlkem768 (post-quantum hybrid)">>)),
+
+    ok = ssl:send(SS, <<"QuantumPlayer\r\n">>),
+    _ = ssl_recv_until(SS, <<"> ">>, 3000),
+
+    ok = ssl:send(SS, <<"status; who; hud on\r\n">>),
+    Out = ssl_recv_until(SS, <<"Phosphor HUD bar enabled">>, 3000),
+    ?assertNotEqual(nomatch, binary:match(Out, <<"Key exchange: x25519mlkem768">>)),
+    ?assertNotEqual(nomatch, binary:match(Out, <<"[PQ-TLS]">>)),
+
+    %% Verify quit exits normal and is never restarted over PQ-TLS
+    [#{name := <<"QuantumPlayer">>, pid := SessPid}] = uptimerl_registry:who(),
+    MRef = erlang:monitor(process, SessPid),
+    ok = ssl:send(SS, <<"quit\r\n">>),
+    _ = ssl_recv_until(SS, <<"Goodbye">>, 3000),
+    receive
+        {'DOWN', MRef, process, SessPid, Reason} -> ?assertEqual(normal, Reason)
+    after 3000 ->
+        ct:fail("PQ-TLS session did not exit normal on quit")
+    end,
+    _ = ssl:close(SS),
+    ok = application:stop(uptimerl).
+
+%% Wave 9: HUD bar, brief travel mode, Law Hall lore volumes, personal notes, and living world events
+t_hud_brief_notes_library_and_events(Config) ->
+    Port = proplists:get_value(port, Config),
+    {ok, Sock} = connect_and_login(Port, <<"Chronicler">>),
+
+    %% Toggle HUD on and verify HUD bar appears on prompt
+    ok = send_cmd(Sock, <<"hud on">>),
+    HudOut = recv_until(Sock, <<"g:v1">>, 3000),
+    ?assertNotEqual(nomatch, binary:match(HudOut, <<"[switchyard_gate | hp 30/30">>)),
+
+    %% Read Law Hall archive volumes
+    ok = send_cmd(Sock, <<"library; read volume 1; read volume 2; read volume 3">>),
+    LibOut = recv_until(Sock, <<"Field Notes on the Furnace Dragon">>, 3000),
+    ?assertNotEqual(nomatch, binary:match(LibOut, <<"On the Switch That Refused to Sleep">>)),
+    ?assertNotEqual(nomatch, binary:match(LibOut, <<"The Law of Two Versions">>)),
+
+    %% Explorer notes
+    ok = send_cmd(Sock, <<"note check valve in cistern; notes">>),
+    NoteOut = recv_until(Sock, <<"EXPLORER NOTES">>, 3000),
+    ?assertNotEqual(nomatch, binary:match(NoteOut, <<"check valve in cistern">>)),
+    ok = send_cmd(Sock, <<"note clear; notes">>),
+    ClearOut = recv_until(Sock, <<"notebook is empty">>, 3000),
+    ?assertNotEqual(nomatch, binary:match(ClearOut, <<"Cleared your explorer notebook">>)),
+
+    %% Auto-brief mode on revisited room
+    ok = send_cmd(Sock, <<"brief on; w; e">>),
+    BriefOut = recv_until(Sock, <<"The Brass Gate  [exits:">>, 3000),
+    ?assertNotEqual(nomatch, binary:match(BriefOut, <<"Auto-brief mode enabled">>)),
+
+    %% Living world micro-events
+    ok = uptimerl:trigger_event(relay_chime),
+    ChimeOut = recv_until(Sock, <<"harmonic relay chime">>, 3000),
+    ?assertNotEqual(nomatch, binary:match(ChimeOut, <<"+3 vigor">>)),
+    ok = uptimerl:trigger_event(static_surge),
+    ok = uptimerl:trigger_event(dragon_rumble),
+    #{room_count := RC, mob_count := MC} = uptimerl:inspect_world(),
+    ?assert(RC >= 12),
+    ?assert(MC >= 7),
+
+    ok = quit_client(Sock).
+
 %% Test helpers
 connect_and_login(Port, Name) ->
     {ok, Sock} = gen_tcp:connect({127, 0, 0, 1}, Port, [binary, {packet, raw}, {active, false}], 3000),
@@ -618,6 +821,31 @@ recv_loop(Sock, Needle, Deadline, Acc) ->
                             recv_loop(Sock, Needle, Deadline, <<Acc/binary, Chunk/binary>>);
                         {error, timeout} ->
                             recv_loop(Sock, Needle, Deadline, Acc);
+                        {error, closed} ->
+                            Acc
+                    end
+            end;
+        _ ->
+            Acc
+    end.
+
+ssl_recv_until(Sock, Needle, TimeoutMs) ->
+    Deadline = erlang:monotonic_time(millisecond) + TimeoutMs,
+    ssl_recv_loop(Sock, Needle, Deadline, <<>>).
+
+ssl_recv_loop(Sock, Needle, Deadline, Acc) ->
+    case binary:match(Acc, Needle) of
+        nomatch ->
+            Rem = Deadline - erlang:monotonic_time(millisecond),
+            case Rem =< 0 of
+                true ->
+                    ct:fail({timeout_waiting_for_ssl, Needle, got, Acc});
+                false ->
+                    case ssl:recv(Sock, 0, min(Rem, 500)) of
+                        {ok, Chunk} ->
+                            ssl_recv_loop(Sock, Needle, Deadline, <<Acc/binary, Chunk/binary>>);
+                        {error, timeout} ->
+                            ssl_recv_loop(Sock, Needle, Deadline, Acc);
                         {error, closed} ->
                             Acc
                     end

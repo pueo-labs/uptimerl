@@ -1,32 +1,32 @@
-{"0.2.0",
+{"0.4.0",
  [
-  {"0.1.0", [
+  {"0.3.0", [
+    {add_module, uptimerl_cert},
+    {add_module, uptimerl_transport},
     {load_module, uptimerl_world_data, soft_purge, soft_purge, []},
-    {load_module, uptimerl_telnet, soft_purge, soft_purge, []},
-    {load_module, uptimerl_render, soft_purge, soft_purge, []},
     {load_module, uptimerl_cmd, soft_purge, soft_purge, []},
-    {load_module, uptimerl_map, soft_purge, soft_purge, []},
+    {load_module, uptimerl_render, soft_purge, soft_purge, []},
     {load_module, uptimerl, soft_purge, soft_purge, []},
     {update, uptimerl_registry, soft_purge, soft_purge, []},
-    {update, uptimerl_region_sup, supervisor},
-    {update, uptimerl_room, {advanced, v2}, soft_purge, soft_purge, []},
-    {update, uptimerl_mob, {advanced, v2}, soft_purge, soft_purge, []},
+    {update, uptimerl_clock, soft_purge, soft_purge, []},
+    {update, uptimerl_listener, soft_purge, soft_purge, []},
+    {update, uptimerl_session_sup, supervisor},
     {update, uptimerl_session, {advanced, v2}, soft_purge, soft_purge, []}
   ]}
  ],
  [
-  {"0.1.0", [
+  {"0.3.0", [
     {update, uptimerl_session, {advanced, v1}, soft_purge, soft_purge, []},
-    {update, uptimerl_mob, {advanced, v1}, soft_purge, soft_purge, []},
-    {update, uptimerl_room, {advanced, v1}, soft_purge, soft_purge, []},
-    {update, uptimerl_region_sup, supervisor},
+    {update, uptimerl_session_sup, supervisor},
+    {update, uptimerl_listener, soft_purge, soft_purge, []},
+    {update, uptimerl_clock, soft_purge, soft_purge, []},
     {update, uptimerl_registry, soft_purge, soft_purge, []},
     {load_module, uptimerl, soft_purge, soft_purge, []},
-    {load_module, uptimerl_map, soft_purge, soft_purge, []},
-    {load_module, uptimerl_cmd, soft_purge, soft_purge, []},
     {load_module, uptimerl_render, soft_purge, soft_purge, []},
-    {load_module, uptimerl_telnet, soft_purge, soft_purge, []},
-    {load_module, uptimerl_world_data, soft_purge, soft_purge, []}
+    {load_module, uptimerl_cmd, soft_purge, soft_purge, []},
+    {load_module, uptimerl_world_data, soft_purge, soft_purge, []},
+    {delete_module, uptimerl_transport},
+    {delete_module, uptimerl_cert}
   ]}
  ]
 }.

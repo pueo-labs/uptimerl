@@ -80,3 +80,17 @@ Built in disciplined waves, each with runnable exit criteria. Every wave strictl
 - Release `0.2.0` with a full `0.1.0 -> 0.2.0` `soft_purge`-only `.appup.src`.
 
 **Exit:** all 11 EUnit tests and 13 Common Test suites pass locally and in CI on `ubuntu-latest`, with zero warnings from `audit.escript`, `compile`, `xref`, and `dialyzer`.
+
+## Wave 8: Deep lore, tactical combat, replenishment, and chaos hardening (v0.3.0)
+
+- Deep NPC topic folklore (`ask <mob> <topic>`), interactive lore for every fixture across all 13 rooms, and dynamic room ambience reacting to live `law_time`, `law_weather`, `law_gravity`, and `law_speech`.
+- Perpetual world replenishment: rooms automatically restore missing seed items on world clock ticks so a never-rebooting server never runs dry for new players.
+- Tactical boss combat: Vaelith's telegraphed `breathing` state, `feint <mob>` (+4 exposed bonus), `brace` (halves incoming damage and dragon breath), plus silent abnormal mob exits for punchier Loom reconstruction announcements.
+- Context-aware `hint` onboarding, Hall of Keepers world ledger (`hall`), persisted custom aliases, and follow encumbrance checks.
+
+## Wave 9: Quantum-resistant Telnet for 2026+ and best-of-all-time terminal UX (v0.4.0)
+
+- Native Erlang/OTP 29 Post-Quantum Hybrid Telnet-over-TLS 1.3 (`uptimerl_transport`, `uptimerl_cert`) prioritizing **`x25519mlkem768`** (ML-KEM-768 + X25519), supporting `tcp` (default), `tls` (PQ-preferred TLS 1.3), and `pq_tls` (strict PQ-only TLS 1.3) on the single listening socket, with zero-setup pure-Erlang ECDSA P-256 certificates (`public_key`) or operator-supplied `certfile`/`keyfile`, plus `tools/client/pqtelnet.escript`.
+- Boxed CRT welcome cards, toggleable phosphor HUD bar (`hud on|off`), auto-brief travel mode (`brief on|off`), 3 readable Law Hall archive volumes (`library`, `read volume 1..3`), persistent explorer notebooks (`note`, `notes`), enhanced `who` with transport security badges (`[PQ-TLS]` / `[TLS]` / `[TCP]`), and living world micro-events (`relay_chime`, `static_surge`, `dragon_rumble`).
+
+**Exit:** 15 EUnit tests and 18 Common Test suites pass locally and in CI (proving live `x25519mlkem768` TLS 1.3 handshakes, strict refusal of classical-only clients in `pq_tls` mode, chaos resilience, tactical combat, replenishment, and full UX), with 0 warnings from `audit.escript`, `compile`, `xref`, and `dialyzer`.

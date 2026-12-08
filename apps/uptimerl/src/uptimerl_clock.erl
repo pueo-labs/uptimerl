@@ -2,7 +2,7 @@
 
 -behaviour(gen_server).
 
--export([start_link/0, tick_now/0, current_phase/0]).
+-export([start_link/0, tick_now/0, replenish_now/0, trigger_event/1, current_phase/0]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2, code_change/3]).
 
 -spec start_link() -> {ok, pid()} | {error, term()}.
@@ -12,6 +12,14 @@ start_link() ->
 -spec tick_now() -> ok.
 tick_now() ->
     gen_server:call(?MODULE, tick_now).
+
+-spec replenish_now() -> ok.
+replenish_now() ->
+    gen_server:call(?MODULE, replenish_now).
+
+-spec trigger_event(relay_chime | static_surge | dragon_rumble) -> ok | {error, unknown_event}.
+trigger_event(Event) ->
+    gen_server:call(?MODULE, {trigger_event, Event}).
 
 -spec current_phase() -> atom().
 current_phase() ->
@@ -25,6 +33,12 @@ init([]) ->
 handle_call(tick_now, _From, State) ->
     NewState = do_tick(State),
     {reply, ok, NewState};
+handle_call(replenish_now, _From, State) ->
+    do_replenish(),
+    {reply, ok, State};
+handle_call({trigger_event, Event}, _From, State) ->
+    Reply = fire_world_event(Event),
+    {reply, Reply, State};
 handle_call(current_phase, _From, #{tick := Tick} = State) ->
     {reply, law_time:phase(Tick), State}.
 
@@ -68,4 +82,43 @@ do_tick(#{tick := Tick0} = State) ->
         _ ->
             ok
     end,
+    case Tick rem 4 of
+        0 -> do_replenish();
+        _ -> ok
+    end,
+    case Tick rem 6 of
+        0 ->
+            Events = [relay_chime, static_surge, dragon_rumble],
+            Pick = lists:nth(((Tick div 6) rem length(Events)) + 1, Events),
+            _ = fire_world_event(Pick),
+            ok;
+        _ ->
+            ok
+    end,
     State#{tick := Tick}.
+
+fire_world_event(relay_chime) ->
+    Msg = <<"A warm harmonic relay chime ripples across the Switchyard! Travelers feel renewed (+3 vigor).">>,
+    ok = uptimerl_registry:broadcast_region(switchyard, Msg),
+    ok = uptimerl_registry:notify_all_sessions({region_heal, switchyard, 3}),
+    ok = uptimerl_chronicle:record_event(<<"World event: Switchyard harmonic relay chime restored travelers.">>),
+    ok;
+fire_world_event(static_surge) ->
+    Msg = <<"A phosphor static surge arcs down Clockwork Alley, crystallizing a stray ember shard on the cobblestones!">>,
+    _ = uptimerl_room:add_item(clockwork_alley, ember_shard),
+    ok = uptimerl_registry:broadcast_region(foundry, Msg),
+    ok = uptimerl_chronicle:record_event(<<"World event: Foundry static surge dropped an ember shard in Clockwork Alley.">>),
+    ok;
+fire_world_event(dragon_rumble) ->
+    Msg = <<"A deep furnace tremor rolls up from the Furnace Crown as Vaelith shifts on her coils of brass.">>,
+    ok = uptimerl_registry:broadcast_region(cinder_vaults, Msg),
+    ok = uptimerl_chronicle:record_event(<<"World event: Furnace tremor echoed through the Cinder Vaults.">>),
+    ok;
+fire_world_event(_) ->
+    {error, unknown_event}.
+
+do_replenish() ->
+    lists:foreach(
+        fun({RoomId, _Pid, _Reg}) -> uptimerl_room:replenish(RoomId) end,
+        uptimerl_registry:all_rooms()
+    ).

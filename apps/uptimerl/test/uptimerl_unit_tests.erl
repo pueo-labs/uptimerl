@@ -59,6 +59,51 @@ cmd_v020_verbs_test() ->
     ?assertEqual(deeds, uptimerl_cmd:parse(<<"deeds">>, #{})),
     ?assertEqual({compare, <<"wrench">>}, uptimerl_cmd:parse(<<"compare wrench">>, #{})).
 
+cmd_v030_verbs_test() ->
+    ?assertEqual({ask, <<"mara">>, <<"about lantern">>}, uptimerl_cmd:parse(<<"ask mara about lantern">>, #{})),
+    ?assertEqual({talk, <<"mara">>}, uptimerl_cmd:parse(<<"ask mara">>, #{})),
+    ?assertEqual(brace, uptimerl_cmd:parse(<<"brace">>, #{})),
+    ?assertEqual({feint, <<"vaelith">>}, uptimerl_cmd:parse(<<"feint vaelith">>, #{})),
+    ?assertEqual(hint, uptimerl_cmd:parse(<<"hint">>, #{})),
+    ?assertEqual(hall, uptimerl_cmd:parse(<<"hall">>, #{})).
+
+lore_topics_and_fixtures_test() ->
+    {ok, PurgeLore} = uptimerl_world_data:ask_npc(wren, <<"about purge">>),
+    ?assertNotEqual(nomatch, binary:match(PurgeLore, <<"soft_purge">>)),
+    {unknown_topic, Topics} = uptimerl_world_data:ask_npc(wren, <<"pizza">>),
+    ?assert(lists:member(<<"loom">>, Topics)),
+    %% Verify every fixture in every room (excluding dedicated command fixtures) has lore
+    Dedicated = [<<"monolith">>, <<"board">>, <<"codex">>, <<"workbench">>, <<"observatory">>],
+    AllRooms = [uptimerl_world_data:loom_sanctum_spec() | uptimerl_world_data:rooms()],
+    AllFixtures = lists:usort(lists:flatmap(fun(R) -> maps:get(fixtures, R, []) end, AllRooms)),
+    lists:foreach(
+        fun(F) ->
+            case lists:member(F, Dedicated) of
+                true -> ok;
+                false -> ?assertMatch({ok, _}, uptimerl_world_data:fixture_desc(F))
+            end
+        end,
+        AllFixtures
+    ).
+
+cmd_v040_verbs_test() ->
+    ?assertEqual(library, uptimerl_cmd:parse(<<"library">>, #{})),
+    ?assertEqual({read, <<"volume 2">>}, uptimerl_cmd:parse(<<"read volume 2">>, #{})),
+    ?assertEqual({note_add, <<"valve in cistern">>}, uptimerl_cmd:parse(<<"note valve in cistern">>, #{})),
+    ?assertEqual(notes, uptimerl_cmd:parse(<<"notes">>, #{})),
+    ?assertEqual(note_clear, uptimerl_cmd:parse(<<"note clear">>, #{})),
+    ?assertEqual({hud, <<"on">>}, uptimerl_cmd:parse(<<"hud on">>, #{})),
+    ?assertEqual({brief, <<"on">>}, uptimerl_cmd:parse(<<"brief on">>, #{})).
+
+volumes_and_ephemeral_cert_test() ->
+    ?assertEqual(3, length(uptimerl_world_data:volumes())),
+    {ok, #{title := V2Title}} = uptimerl_world_data:read_volume(2),
+    ?assertNotEqual(nomatch, binary:match(V2Title, <<"Two Versions">>)),
+    CertOpts = uptimerl_cert:server_tls_opts(),
+    ?assert(is_list(CertOpts)),
+    ?assertNotEqual(false, lists:keyfind(cert, 1, CertOpts)),
+    ?assertNotEqual(false, lists:keyfind(key, 1, CertOpts)).
+
 render_phosphor_palettes_respect_color_rule_test() ->
     Plain = iolist_to_binary(uptimerl_render:style(title, <<"Hello">>, plain)),
     ?assertEqual(<<"Hello">>, Plain),

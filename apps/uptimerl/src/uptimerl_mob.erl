@@ -5,10 +5,12 @@
 -export([
     start_link/1,
     talk/3,
+    ask/2,
     give/3,
     shop_list/1,
     buy_from/2,
     attack/4,
+    attack/5,
     poke/2,
     poke_crash/1,
     tick/1,
@@ -26,6 +28,7 @@
     fighting/3,
     slumbering/3,
     roused/3,
+    breathing/3,
     yielding/3
 ]).
 
@@ -62,6 +65,10 @@ matches_mob(MobId, MobName, Query) ->
 talk(MobId, PlayerName, QuestCtx) ->
     call_mob(MobId, {talk, PlayerName, QuestCtx}).
 
+-spec ask(atom(), binary()) -> {ok, binary()} | {unknown_topic, [binary()]} | {error, term()}.
+ask(MobId, Topic) ->
+    call_mob(MobId, {ask, Topic}).
+
 -spec give(atom(), binary(), atom()) -> {ok, binary(), map()} | {error, term()}.
 give(MobId, PlayerName, ItemId) ->
     call_mob(MobId, {give, PlayerName, ItemId}).
@@ -76,7 +83,11 @@ buy_from(MobId, Query) ->
 
 -spec attack(atom(), binary(), non_neg_integer(), non_neg_integer()) -> {ok, map()} | {error, term()}.
 attack(MobId, PlayerName, AttackPower, Armor) ->
-    call_mob(MobId, {attack, PlayerName, AttackPower, Armor}).
+    attack(MobId, PlayerName, AttackPower, Armor, #{}).
+
+-spec attack(atom(), binary(), non_neg_integer(), non_neg_integer(), map()) -> {ok, map()} | {error, term()}.
+attack(MobId, PlayerName, AttackPower, Armor, Opts) ->
+    call_mob(MobId, {attack, PlayerName, AttackPower, Armor, Opts}).
 
 -spec poke(atom(), binary()) -> {ok, binary()} | {error, term()}.
 poke(MobId, PlayerName) ->
@@ -121,8 +132,11 @@ init(Spec) ->
     Name = maps:get(name, Spec),
     Region = maps:get(region, Spec),
     Home = maps:get(home, Spec),
-    {ok, Incarnation, _Restarted} = uptimerl_registry:register_mob(Id, Name, Region, Home, self()),
-    ok = uptimerl_room:mob_enter(Home, Id, Name),
+    {ok, Incarnation, Restarted} = uptimerl_registry:register_mob(Id, Name, Region, Home, self()),
+    case Restarted of
+        true -> ok = uptimerl_room:mob_enter_silent(Home, Id, Name);
+        false -> ok = uptimerl_room:mob_enter(Home, Id, Name)
+    end,
     InitState =
         case maps:get(role, Spec) of
             dragon -> slumbering;
@@ -149,6 +163,7 @@ init(Spec) ->
         greeting => maps:get(greeting, Spec),
         desc => maps:get(desc, Spec),
         incarnation => Incarnation,
+        exposed => false,
         turn => 0
     },
     {ok, InitState, Data}.
@@ -191,6 +206,13 @@ roused(enter, _OldState, _Data) ->
 roused(EventType, EventContent, Data) ->
     handle_common(roused, EventType, EventContent, Data).
 
+breathing(enter, _OldState, #{room := Room} = _Data) ->
+    ok = uptimerl_room:broadcast(Room,
+        <<"Vaelith inhales a blinding lungful of green-amber phosphor fire! ('brace' or 'flee'!)">>),
+    keep_state_and_data;
+breathing(EventType, EventContent, Data) ->
+    handle_common(breathing, EventType, EventContent, Data).
+
 yielding(enter, _OldState, _Data) ->
     keep_state_and_data;
 yielding({call, From}, {talk, _PlayerName, _QuestCtx}, #{incarnation := Inc} = Data) ->
@@ -219,6 +241,10 @@ handle_common(StateName, {call, From}, info, Data) ->
 handle_common(_StateName, {call, From}, {talk, PlayerName, QuestCtx}, Data) ->
     {Reply, NextData} = handle_talk(PlayerName, QuestCtx, Data),
     {keep_state, NextData, [{reply, From, Reply}]};
+
+handle_common(_StateName, {call, From}, {ask, Topic}, #{id := Id} = Data) ->
+    Reply = uptimerl_world_data:ask_npc(Id, Topic),
+    {keep_state, Data, [{reply, From, Reply}]};
 
 handle_common(_StateName, {call, From}, {give, PlayerName, ItemId}, #{role := tinker, room := Room} = Data) ->
     case ItemId of
@@ -281,8 +307,8 @@ handle_common(_StateName, {call, From}, {buy, Query}, #{shop := ShopItems} = Dat
             {keep_state, Data, [{reply, From, {error, unknown_item}}]}
     end;
 
-handle_common(_StateName, {call, From}, {attack, PlayerName, AttackPower, PlayerArmor}, Data) ->
-    handle_attack(From, PlayerName, AttackPower, PlayerArmor, Data);
+handle_common(StateName, {call, From}, {attack, PlayerName, AttackPower, PlayerArmor, Opts}, Data) ->
+    handle_attack(StateName, From, PlayerName, AttackPower, PlayerArmor, Opts, Data);
 
 handle_common(_StateName, {call, From}, {poke, PlayerName}, #{role := golem, room := Room}) ->
     ok = uptimerl_room:broadcast(Room,
@@ -308,8 +334,14 @@ handle_common(_StateName, info, {law_upgraded, Mod, NewVsn, Profile}, Data) ->
 handle_common(_StateName, _EventType, _EventContent, Data) ->
     {keep_state, Data}.
 
-terminate(_Reason, _StateName, #{id := Id, room := Room}) ->
+terminate(normal, _StateName, #{id := Id, room := Room}) ->
     ok = uptimerl_room:mob_leave(Room, Id),
+    ok;
+terminate(shutdown, _StateName, #{id := Id, room := Room}) ->
+    ok = uptimerl_room:mob_leave(Room, Id),
+    ok;
+terminate(_AbnormalReason, _StateName, #{id := Id, room := Room}) ->
+    ok = uptimerl_room:mob_leave_silent(Room, Id),
     ok.
 
 code_change({down, _Vsn}, StateName, #{schema_vsn := 2} = Data, _Extra) ->
@@ -350,7 +382,7 @@ handle_talk(_PlayerName, _QuestCtx, #{role := dragon, incarnation := Inc} = Data
 handle_talk(_PlayerName, _QuestCtx, Data) ->
     {{ok, maps:get(greeting, Data), #{}}, Data}.
 
-handle_attack(From, PlayerName, AttackPower, PlayerArmor, Data) ->
+handle_attack(StateName, From, PlayerName, AttackPower, PlayerArmor, Opts, Data) ->
     #{
         name := Name,
         room := Room,
@@ -360,11 +392,17 @@ handle_attack(From, PlayerName, AttackPower, PlayerArmor, Data) ->
         role := Role,
         loot := Loot,
         turn := Turn0,
+        exposed := WasExposed,
         incarnation := Inc
     } = Data,
     Turn = Turn0 + 1,
-    Roll = (erlang:unique_integer([positive]) rem 20) + 1,
-    {Outcome, Dmg} = law_combat:resolve_strike(AttackPower, MobArmor, Roll, Turn),
+    IsFeint = maps:get(feint, Opts, false),
+    IsBraced = maps:get(braced, Opts, false),
+    BonusAtk = case WasExposed of true -> 4; false -> 0 end,
+    Roll0 = (erlang:unique_integer([positive]) rem 20) + 1,
+    Roll = case IsFeint of true -> max(1, Roll0); false -> Roll0 end,
+    {Outcome, Dmg0} = law_combat:resolve_strike(AttackPower + BonusAtk, MobArmor, Roll, Turn),
+    Dmg = case IsFeint of true -> max(1, Dmg0 - 1); false -> Dmg0 end,
     NewHp = max(0, Hp - Dmg),
     case NewHp of
         0 ->
@@ -399,18 +437,37 @@ handle_attack(From, PlayerName, AttackPower, PlayerArmor, Data) ->
             %% Exit abnormally so the supervisor visibly reconstructs the mob!
             {stop, {defeated_by, PlayerName}, Data#{hp := 0}};
         _ ->
-            RetaliationDmg =
-                case Role of
-                    dragon when (Turn rem 2) =:= 0 ->
-                        law_combat:dragon_breath_damage(PlayerArmor);
+            {RawRetDmg, RetKind} =
+                case {Role, StateName} of
+                    {dragon, breathing} ->
+                        {law_combat:dragon_breath_damage(PlayerArmor), <<"unleashes phosphor breath">>};
                     _ ->
                         RetRoll = (erlang:unique_integer([positive]) rem 20) + 1,
                         {_ROut, RDmg} = law_combat:resolve_strike(MobAtk, PlayerArmor, RetRoll, Turn),
-                        RDmg
+                        {RDmg, <<"counters">>}
+                end,
+            RetaliationDmg =
+                case IsBraced of
+                    true -> max(1, RawRetDmg div 2);
+                    false -> RawRetDmg
+                end,
+            BraceNote =
+                case IsBraced of
+                    true -> <<" (braced: halved!)">>;
+                    false -> <<>>
+                end,
+            FeintNote =
+                case IsFeint of
+                    true -> <<" Target exposed (+4 next attack)!">>;
+                    false -> <<>>
                 end,
             Msg = iolist_to_binary(io_lib:format(
-                "You strike ~s (~p, ~p dmg; ~p/~p HP left). ~s counters for ~p dmg! [law_combat v~p]",
-                [Name, Outcome, Dmg, NewHp, maps:get(max_hp, Data), Name, RetaliationDmg, law_combat:vsn()]
+                "You ~s ~s (~p, ~p dmg; ~p/~p HP left).~s ~s ~s for ~p dmg!~s [law_combat v~p]",
+                [
+                    case IsFeint of true -> "feint against"; false -> "strike" end,
+                    Name, Outcome, Dmg, NewHp, maps:get(max_hp, Data),
+                    FeintNote, Name, RetKind, RetaliationDmg, BraceNote, law_combat:vsn()
+                ]
             )),
             Reply = {ok, #{
                 message => Msg,
@@ -420,11 +477,13 @@ handle_attack(From, PlayerName, AttackPower, PlayerArmor, Data) ->
                 rewards => #{}
             }},
             NextState =
-                case Role of
-                    dragon -> roused;
+                case {Role, StateName} of
+                    {dragon, breathing} -> roused;
+                    {dragon, _} when (Turn rem 2) =:= 1 -> breathing;
+                    {dragon, _} -> roused;
                     _ -> fighting
                 end,
-            {next_state, NextState, Data#{hp := NewHp, turn := Turn}, [{reply, From, Reply}]}
+            {next_state, NextState, Data#{hp := NewHp, turn := Turn, exposed := IsFeint}, [{reply, From, Reply}]}
     end.
 
 next_patrol_room(Cur, Route) ->

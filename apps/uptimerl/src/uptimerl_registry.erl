@@ -8,7 +8,9 @@
     register_mob/5,
     update_mob_room/2,
     register_session/3,
+    register_session/4,
     update_session_room/2,
+    update_session_meta/2,
     unregister_session/1,
     lookup_room/1,
     lookup_mob/1,
@@ -46,11 +48,19 @@ update_mob_room(MobId, RoomId) ->
 
 -spec register_session(binary(), atom(), pid()) -> ok | {error, name_taken}.
 register_session(Name, RoomId, Pid) ->
-    gen_server:call(?MODULE, {register_session, Name, RoomId, Pid}).
+    register_session(Name, RoomId, Pid, #{}).
+
+-spec register_session(binary(), atom(), pid(), map()) -> ok | {error, name_taken}.
+register_session(Name, RoomId, Pid, Meta) ->
+    gen_server:call(?MODULE, {register_session, Name, RoomId, Pid, Meta}).
 
 -spec update_session_room(binary(), atom()) -> ok.
 update_session_room(Name, RoomId) ->
     gen_server:call(?MODULE, {update_session_room, Name, RoomId}).
+
+-spec update_session_meta(binary(), map()) -> ok.
+update_session_meta(Name, Meta) ->
+    gen_server:call(?MODULE, {update_session_meta, Name, Meta}).
 
 -spec unregister_session(binary()) -> ok.
 unregister_session(Name) ->
@@ -58,24 +68,39 @@ unregister_session(Name) ->
 
 -spec lookup_room(atom()) -> {ok, pid()} | error.
 lookup_room(RoomId) ->
-    case ets:lookup(?TAB, {room, RoomId}) of
-        [{{room, RoomId}, #{pid := Pid}}] -> {ok, Pid};
-        [] -> error
+    case ets:whereis(?TAB) of
+        undefined ->
+            error;
+        _ ->
+            case ets:lookup(?TAB, {room, RoomId}) of
+                [{{room, RoomId}, #{pid := Pid}}] -> {ok, Pid};
+                [] -> error
+            end
     end.
 
 -spec lookup_mob(atom()) -> {ok, pid()} | error.
 lookup_mob(MobId) ->
-    case ets:lookup(?TAB, {mob, MobId}) of
-        [{{mob, MobId}, #{pid := Pid}}] -> {ok, Pid};
-        [] -> error
+    case ets:whereis(?TAB) of
+        undefined ->
+            error;
+        _ ->
+            case ets:lookup(?TAB, {mob, MobId}) of
+                [{{mob, MobId}, #{pid := Pid}}] -> {ok, Pid};
+                [] -> error
+            end
     end.
 
 -spec lookup_session(binary()) -> {ok, #{name := binary(), room := atom(), pid := pid()}} | error.
 lookup_session(Name) ->
-    Key = string:lowercase(string:trim(Name)),
-    case ets:lookup(?TAB, {session, Key}) of
-        [{{session, Key}, Info}] -> {ok, Info};
-        [] -> error
+    case ets:whereis(?TAB) of
+        undefined ->
+            error;
+        _ ->
+            Key = string:lowercase(string:trim(Name)),
+            case ets:lookup(?TAB, {session, Key}) of
+                [{{session, Key}, Info}] -> {ok, Info};
+                [] -> error
+            end
     end.
 
 -spec all_rooms() -> [{atom(), pid(), atom()}].
@@ -245,14 +270,15 @@ handle_call({update_mob_room, MobId, RoomId}, _From, State) ->
     end,
     {reply, ok, State};
 
-handle_call({register_session, Name, RoomId, Pid}, _From, #{monitors := Mons} = State) ->
+handle_call({register_session, Name, RoomId, Pid, Meta}, _From, #{monitors := Mons} = State) ->
     Key = string:lowercase(Name),
     case ets:lookup(?TAB, {session, Key}) of
         [{_, _}] ->
             {reply, {error, name_taken}, State};
         [] ->
             MRef = erlang:monitor(process, Pid),
-            ets:insert(?TAB, {{session, Key}, #{name => Name, room => RoomId, pid => Pid}}),
+            Entry = Meta#{name => Name, room => RoomId, pid => Pid},
+            ets:insert(?TAB, {{session, Key}, Entry}),
             NewMons = maps:put(MRef, {session, Key, Name, Pid}, Mons),
             {reply, ok, State#{monitors := NewMons}}
     end;
@@ -262,6 +288,16 @@ handle_call({update_session_room, Name, RoomId}, _From, State) ->
     case ets:lookup(?TAB, {session, Key}) of
         [{{session, Key}, Info}] ->
             ets:insert(?TAB, {{session, Key}, Info#{room := RoomId}});
+        [] ->
+            ok
+    end,
+    {reply, ok, State};
+
+handle_call({update_session_meta, Name, Meta}, _From, State) ->
+    Key = string:lowercase(Name),
+    case ets:lookup(?TAB, {session, Key}) of
+        [{{session, Key}, Info}] ->
+            ets:insert(?TAB, {{session, Key}, maps:merge(Info, Meta)});
         [] ->
             ok
     end,

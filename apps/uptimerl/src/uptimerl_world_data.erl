@@ -14,6 +14,12 @@
     find_item_id/1,
     recipes/0,
     find_recipe/1,
+    npc_topics/1,
+    ask_npc/2,
+    fixture_desc/1,
+    dynamic_ambience/2,
+    volumes/0,
+    read_volume/1,
     help_text/1
 ]).
 
@@ -322,7 +328,7 @@ mobs() ->
             patrol => [],
             role => dragon,
             hostile => false,
-            max_hp => 42,
+            max_hp => 65,
             attack => 9,
             armor => 3,
             loot => signet_of_uptime,
@@ -561,6 +567,182 @@ find_recipe(Query0) ->
         [] -> error
     end.
 
+-spec npc_topics(atom()) -> [binary()].
+npc_topics(mara) -> [<<"lantern">>, <<"coil">>, <<"tavern">>, <<"prices">>, <<"bell">>];
+npc_topics(wren) -> [<<"loom">>, <<"laws">>, <<"versions">>, <<"purge">>, <<"dragon">>];
+npc_topics(vex) -> [<<"golem">>, <<"key">>, <<"craft">>, <<"foundry">>, <<"valve">>];
+npc_topics(brass_automaton) -> [<<"weather">>, <<"patrol">>, <<"foundry">>];
+npc_topics(paradox_golem) -> [<<"zero">>, <<"loom">>, <<"poke">>];
+npc_topics(vaelith) -> [<<"kiln">>, <<"uptime">>, <<"old code">>, <<"key">>, <<"combat">>];
+npc_topics(_) -> [].
+
+-spec ask_npc(atom(), binary()) -> {ok, binary()} | {unknown_topic, [binary()]}.
+ask_npc(MobId, Topic0) ->
+    Topic = clean_topic(Topic0),
+    case lookup_topic(MobId, Topic) of
+        {ok, Reply} -> {ok, Reply};
+        error -> {unknown_topic, npc_topics(MobId)}
+    end.
+
+clean_topic(Bin0) ->
+    Bin1 = string:lowercase(string:trim(Bin0)),
+    case Bin1 of
+        <<"about ", Rest/binary>> -> string:trim(Rest);
+        _ -> Bin1
+    end.
+
+lookup_topic(mara, <<"lantern">>) ->
+    {ok, <<"Mara taps a brass lamp: 'The Sunken Cistern below Clockwork Alley is pitch black. Buy a brass lantern, light it, and keep a flask of lamp oil handy when law_time speeds up.'">>};
+lookup_topic(mara, <<"coil">>) ->
+    {ok, <<"Mara lowers her voice: 'A Resonant Coil washed into the Sunken Cistern last cycle. Tinkerer Vex can turn it into a Harmonic Key that even Vaelith respects.'">>};
+lookup_topic(mara, <<"tavern">>) ->
+    {ok, <<"Mara grins: 'The Hearth and Relay has not closed its doors since the first relay clicked shut. Rest by the hearth any time to recover full vigor.'">>};
+lookup_topic(mara, <<"prices">>) ->
+    {ok, iolist_to_binary(io_lib:format(
+        "Mara points at the chalkboard: 'Prices follow law_economy v~p (~p). If a sysop shifts us to boom, buy up oil while it is cheap!'",
+        [law_economy:vsn(), law_economy:profile()]))};
+lookup_topic(mara, <<"bell">>) ->
+    {ok, <<"Mara winks: 'Ring the Tavern Bell whenever a friend arrives or a law upgrades cleanly. Everyone across the Switchyard hears it chime.'">>};
+lookup_topic(wren, <<"loom">>) ->
+    {ok, <<"Archivist Wren traces a diagram in the dust: 'The Loom is the supervision tree holding every region, room, and creature. When something breaks, its region supervisor rebuilds it visibly and logs the seam.'">>};
+lookup_topic(wren, <<"laws">>) ->
+    {ok, <<"Archivist Wren gestures to the six pedestals: 'Gravity, weather, combat, economy, speech, and time are stateless Erlang modules. We hot-load new versions without dropping a single telnet connection.'">>};
+lookup_topic(wren, <<"versions">>) ->
+    {ok, <<"Archivist Wren raises two fingers: 'Current and old. The BEAM keeps at most two versions of any module. That is why every law module stays pure and stateless, and why we never store law funs.'">>};
+lookup_topic(wren, <<"purge">>) ->
+    {ok, <<"Archivist Wren shudders: 'Never call code:purge, traveler. A brutal purge terminates lingering processes. Here we call only code:soft_purge and refuse safely if anything still lingers in old code.'">>};
+lookup_topic(wren, <<"dragon">>) ->
+    {ok, <<"Archivist Wren adjusts her spectacles: 'Vaelith has slept in the Furnace Crown since the first node boot. She respects both a well-forged Harmonic Key and a fearless warrior who knows when to brace.'">>};
+lookup_topic(vex, <<"golem">>) ->
+    {ok, <<"Tinkerer Vex chuckles: 'Wired the Paradox Golem to raise badarith whenever poked! Watching the Foundry supervisor stitch it back together is the best proof that fault isolation works.'">>};
+lookup_topic(vex, <<"key">>) ->
+    {ok, <<"Tinkerer Vex holds up a brass tuning fork: 'Bring me a Resonant Coil from the Sunken Cistern and I will lathe a Harmonic Key on the spot.'">>};
+lookup_topic(vex, <<"craft">>) ->
+    {ok, <<"Tinkerer Vex pats the workbench: 'Type recipes to see what we can forge here: phosphor tonics, resonance spanners, and overcharged 40-oil lanterns.'">>};
+lookup_topic(vex, <<"foundry">>) ->
+    {ok, <<"Tinkerer Vex nods: 'The Foundry runs under its own region supervisor with a restart budget of 8 in 30 seconds. Even if my workshop sparks, the Switchyard never feels a tremor.'">>};
+lookup_topic(vex, <<"valve">>) ->
+    {ok, <<"Tinkerer Vex lowers his voice: 'There is an old Whispering Valve bolted into the northern masonry of the Sunken Cistern. Rumor says turning it spins up a hidden room live under the Foundry supervisor.'">>};
+lookup_topic(brass_automaton, <<"weather">>) ->
+    {ok, iolist_to_binary(io_lib:format(
+        "Brass Automaton clicks: 'Atmospheric module law_weather v~p reports ~p. Visibility penalty: ~p.'",
+        [law_weather:vsn(), law_weather:condition(), law_weather:visibility_penalty()]))};
+lookup_topic(brass_automaton, <<"patrol">>) ->
+    {ok, <<"Brass Automaton replies: 'Patrol loop: clockwork_alley <-> market_arcade on world clock ticks. Status: nominal.'">>};
+lookup_topic(brass_automaton, <<"foundry">>) ->
+    {ok, <<"Brass Automaton hums: 'Foundry conduits pressurized. All four surface and subterranean rooms accounted for.'">>};
+lookup_topic(paradox_golem, <<"zero">>) ->
+    {ok, <<"Paradox Golem rattles: 'NUMERATOR 1. DENOMINATOR 0. AWAITING POKE TO TRIGGER BADARITH.'">>};
+lookup_topic(paradox_golem, <<"loom">>) ->
+    {ok, <<"Paradox Golem clicks: 'EVERY SHATTER INCREMENTS MY INCARNATION NUMBER. NOTHING RETURNS SILENTLY.'">>};
+lookup_topic(paradox_golem, <<"poke">>) ->
+    {ok, <<"Paradox Golem vibrates eagerly: 'TYPE POKE GOLEM. WITNESS THE SEAM.'">>};
+lookup_topic(vaelith, <<"kiln">>) ->
+    {ok, <<"Vaelith rumbles softly: 'The Furnace Crown was built on the chassis of an ancient telephone switch, never meant to power down. I keep the embers steady.'">>};
+lookup_topic(vaelith, <<"uptime">>) ->
+    {ok, <<"Vaelith blinks one amber eye: 'Uptime is the only honest high score. Any fool can reboot a dungeon; enduring every patch live is the real art.'">>};
+lookup_topic(vaelith, <<"old code">>) ->
+    {ok, <<"Vaelith exhales a thin ribbon of green sparks: 'Beyond the Obsidian Span lies the Chasm of Old Code, where superseded module versions drift until soft-purged away.'">>};
+lookup_topic(vaelith, <<"key">>) ->
+    {ok, <<"Vaelith inclines her horned brow: 'Present a Harmonic Key forged from the Cistern coil and I will yield the Signet of Uptime in peace, granting you power to attune laws in the Law Hall.'">>};
+lookup_topic(vaelith, <<"combat">>) ->
+    {ok, iolist_to_binary(io_lib:format(
+        "Vaelith bares brass fangs: 'Combat runs on law_combat v~p (~p). Watch my breath when I inhale, traveler: brace or flee, and use feint to find gaps in my scales.'",
+        [law_combat:vsn(), law_combat:profile()]))};
+lookup_topic(_, _) ->
+    error.
+
+-spec fixture_desc(binary()) -> {ok, binary()} | error.
+fixture_desc(<<"bell">>) ->
+    {ok, <<"A cast-brass Switchyard relay bell hanging above Mara's counter. Type 'ring bell' to chime it across the entire Switchyard.">>};
+fixture_desc(<<"hearth">>) ->
+    {ok, <<"A hooded brick hearth burning cedar embers with a steady amber glow. Type 'rest' here to restore your vigor to full.">>};
+fixture_desc(<<"parapet">>) ->
+    {ok, iolist_to_binary(io_lib:format(
+        "A weathered stone parapet 12 spans above the Brass Gate. Under law_gravity v~p (~p, ~.2fx), anything you 'drop <item> parapet' tumbles straight down to the plaza below.",
+        [law_gravity:vsn(), law_gravity:profile(), law_gravity:multiplier()]))};
+fixture_desc(<<"grate">>) ->
+    {ok, <<"A heavy slotted iron grate set into the cobblestones of Clockwork Alley. Cool damp air and faint echoes rise from the Sunken Cistern down below.">>};
+fixture_desc(<<"scales">>) ->
+    {ok, iolist_to_binary(io_lib:format(
+        "Twin brass pans calibrated directly against law_gravity v~p (~p, carry limit ~p stones). Type 'weigh <item>' to measure any item's apparent weight.",
+        [law_gravity:vsn(), law_gravity:profile(), law_gravity:max_carry()]))};
+fixture_desc(<<"kiln">>) ->
+    {ok, iolist_to_binary(io_lib:format(
+        "Concentric copper cooling coils ringing the Furnace Crown. The vents glow in sync with law_combat v~p (~p) and the steady pulse of the BEAM.",
+        [law_combat:vsn(), law_combat:profile()]))};
+fixture_desc(<<"plaque">>) ->
+    {ok, <<"Brass Plaque: 'Ahead rests Vaelith, Old Dragon of the Kiln. Bring a Harmonic Key for peace, or draw steel and remember to brace when she inhales.'">>};
+fixture_desc(<<"valve">>) ->
+    case uptimerl_registry:lookup_room(loom_sanctum) of
+        {ok, _} ->
+            {ok, <<"The Whispering Valve stands cranked open, its bronze gears locked. A clear passage leads north into the newly spawned Loom Sanctum.">>};
+        error ->
+            {ok, <<"Whispering Valve: a corroded brass handwheel bolted into the northern cistern wall, humming with an unstarted child spec behind the stone. Try 'turn valve'.">>}
+    end;
+fixture_desc(_) ->
+    error.
+
+-spec dynamic_ambience(boolean(), [atom()]) -> binary().
+dynamic_ambience(Outdoor, Tags) ->
+    Phase =
+        case whereis(uptimerl_clock) of
+            undefined -> day;
+            _ -> uptimerl_clock:current_phase()
+        end,
+    Grav = erlang:apply(law_gravity, profile, []),
+    Speech = erlang:apply(law_speech, profile, []),
+    Parts = lists:filter(fun(B) -> B =/= <<>> end, [
+        case Outdoor of
+            true -> law_weather:ambient_line();
+            false -> <<>>
+        end,
+        phase_flavor(Outdoor, Phase),
+        gravity_flavor(Grav),
+        case lists:member(echo, Tags) andalso Speech =:= cavern_echo of
+            true -> <<"Every footstep rings twice off the resonant stone.">>;
+            false -> <<>>
+        end
+    ]),
+    iolist_to_binary(lists:join(<<" ">>, Parts)).
+
+phase_flavor(true, dawn) -> <<"Pale green dawn creeps over the copper rooftops.">>;
+phase_flavor(true, day) -> <<>>;
+phase_flavor(true, dusk) -> <<"Warm amber twilight stretches long shadows across the stone.">>;
+phase_flavor(true, night) -> <<"Night settles over the Switchyard; phosphor lamps halo the dark.">>;
+phase_flavor(false, _) -> <<>>.
+
+gravity_flavor(low_g) -> <<"Loose dust motes drift lazily upward in the buoyant air.">>;
+gravity_flavor(heavy_g) -> <<"Heavy gravity presses down with a palpable, iron hush.">>;
+gravity_flavor(_) -> <<>>.
+
+-spec volumes() -> [#{id := pos_integer(), title := binary(), body := binary()}].
+volumes() ->
+    [
+        #{
+            id => 1,
+            title => <<"On the Switch That Refused to Sleep">>,
+            body => <<"Long before the Hearth was lit, the builders forged a telephone switch meant to route voices without ever powering down. When a line broke, only that line was stitched back; the rest of the exchange never blinked. The Switchyard stands on that same vow: let faults fail loudly, isolate every region, and keep the uptime clock climbing.">>
+        },
+        #{
+            id => 2,
+            title => <<"The Law of Two Versions">>,
+            body => <<"The BEAM holds at most two instances of any module: current and old. Fully qualified calls always step into current code; local calls stay where they began. If a third version loads while any soul lingers in old code, the old code is brutally purged and the lingerer perishes. That is why every law in the Law Hall is stateless, why no process stores a law fun, and why every upgrade checks soft_purge first and refuses rather than kills.">>
+        },
+        #{
+            id => 3,
+            title => <<"Field Notes on the Furnace Dragon">>,
+            body => <<"First entry, Archivist Wren: Today a bold traveler struck Vaelith down in the Furnace Crown. Before the smoke cleared, the Cinder Vaults supervisor knitted her scales back from green static at incarnation #2. She remembered the blade, folded her wings, and asked what version law_combat had reached. Remember: when she inhales phosphor fire, brace or flee - or bring a Harmonic Key from Tinkerer Vex to earn the Signet of Uptime in peace.">>
+        }
+    ].
+
+-spec read_volume(pos_integer()) -> {ok, map()} | not_found.
+read_volume(Num) ->
+    case [V || V = #{id := Id} <- volumes(), Id =:= Num] of
+        [Vol] -> {ok, Vol};
+        [] -> not_found
+    end.
+
 -spec item_spec(atom()) -> {ok, map()} | error.
 item_spec(Id) ->
     maps:find(Id, items()).
@@ -642,16 +824,18 @@ help_text(_) ->
       "Move:      n, s, e, w, u, d, look (l), exits, map [world], where\r\n"
       "Social:    say <msg> ('), emote <act> (:), shout <msg>, tell <player> <msg>,\r\n"
       "           reply <msg> (r), follow <player>, unfollow, who\r\n"
-      "Board:     board, post <title> | <body>, read <id|monolith|codex|plaque|observatory>\r\n"
+      "Board/Log: board, post <title> | <body>, library, read <id|volume 1..3|monolith|codex|plaque|observatory>,\r\n"
+      "           note <text|clear>, notes\r\n"
       "Items:     inventory (i), get (g), drop <item> [parapet], examine (ex),\r\n"
       "           compare <item>, equip (eq), unequip <slot>, use <item>,\r\n"
       "           light <item>, extinguish <item>, weigh <item>\r\n"
       "Craft/Fix: recipes, craft <item>, turn valve, poke <mob>, ring bell, rest\r\n"
-      "NPC/Fight: talk <mob>, give <item> <mob|player>, list, buy <item>, sell <item>,\r\n"
-      "           attack <mob>, flee, status, quests, deeds\r\n"
-      "World/OTP: uptime, chronicle, laws, inspect <law>, attune <law> <preset>,\r\n"
+      "NPC/Fight: talk <mob>, ask <mob> <topic>, give <item> <mob|player>,\r\n"
+      "           list, buy <item>, sell <item>, attack <mob>, feint <mob>,\r\n"
+      "           brace, flee, status, quests, deeds, hint\r\n"
+      "World/OTP: uptime, chronicle, hall, laws, inspect <law>, attune <law> <preset>,\r\n"
       "           loom, beam, weather\r\n"
-      "Terminal:  theme <plain|green|amber>, mode <standard|compact>,\r\n"
-      "           alias [name expansion], unalias <name>, history, !!, quit\r\n"
+      "Terminal:  theme <plain|green|amber>, mode <standard|compact>, hud <on|off>,\r\n"
+      "           brief <on|off>, alias [name expansion], unalias <name>, history, !!, quit\r\n"
       "Topics:    help agents | help laws | help quests\r\n"
     >>.

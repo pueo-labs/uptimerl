@@ -6,7 +6,10 @@
     strip_ansi/1,
     rule/2,
     banner/2,
+    banner/3,
     room/2,
+    room_brief/2,
+    hud_bar/2,
     uptime_badge/2,
     loom_view/2,
     beam_view/2,
@@ -109,28 +112,93 @@ rule(Width0, Theme) ->
     [style(dim, Line, Theme), "\r\n"].
 
 -spec banner(map(), opts()) -> iodata().
-banner(Stats, #{theme := Theme, mode := Mode, width := Width}) ->
+banner(Stats, Opts) ->
+    banner(Stats, #{badge => <<"[TCP]">>, protocol => <<"telnet/tcp">>, group => <<"none">>}, Opts).
+
+-spec banner(map(), map(), opts()) -> iodata().
+banner(Stats, ConnInfo, #{theme := Theme, mode := Mode, width := Width}) ->
     UpStr = format_duration(maps:get(uptime_ms, Stats, 0)),
     Upgrades = maps:get(law_upgrades, Stats, 0),
     Restarts = maps:get(restarts, Stats, 0),
+    SecLine = format_sec_summary(ConnInfo),
     case Mode of
         compact ->
             [
                 style(title, "UPTIMERL - The Kiln and the Loom", Theme), "\r\n",
-                style(normal, io_lib:format("UPTIME: ~s | LAWS_UPGRADED: ~p | CRASHES_SURVIVED: ~p",
-                    [UpStr, Upgrades, Restarts]), Theme), "\r\n",
+                style(normal, io_lib:format("UPTIME: ~s | LAWS_UPGRADED: ~p | CRASHES_SURVIVED: ~p | ~s",
+                    [UpStr, Upgrades, Restarts, SecLine]), Theme), "\r\n",
                 style(dim, "Type 'help' for commands, 'help agents' for plain-text grammar.", Theme), "\r\n"
             ];
         standard ->
+            BoxW = min(clamp_width(Width), 74),
+            Top = ["+", lists:duplicate(BoxW - 2, $-), "+\r\n"],
             [
-                rule(Width, Theme),
-                style(title, "  U P T I M E R L  ::  The Kiln and the Loom", Theme), "\r\n",
-                style(dim, "  100% Erlang/OTP  |  Hot-patched live  |  Never reboots", Theme), "\r\n",
-                style(accent, io_lib:format("  Node uptime: ~s  |  Laws upgraded: ~p  |  Restarts survived: ~p",
-                    [UpStr, Upgrades, Restarts]), Theme), "\r\n",
-                rule(Width, Theme)
+                style(dim, Top, Theme),
+                box_row("U P T I M E R L  ::  The Kiln and the Loom", BoxW, title, Theme),
+                box_row("100% Erlang/OTP  |  Hot-patched live  |  Never reboots", BoxW, dim, Theme),
+                box_row(io_lib:format("Node uptime: ~s  |  Laws upgraded: ~p  |  Restarts: ~p",
+                    [UpStr, Upgrades, Restarts]), BoxW, accent, Theme),
+                box_row(io_lib:format("Transport: ~s", [SecLine]), BoxW, normal, Theme),
+                style(dim, Top, Theme)
             ]
     end.
+
+format_sec_summary(#{pq := true, protocol := Proto, group := Group, cipher := Cipher}) ->
+    io_lib:format("~s | ~s (post-quantum hybrid) | ~s", [Proto, Group, Cipher]);
+format_sec_summary(#{transport := Mode, protocol := Proto, group := Group}) when Mode =:= tls; Mode =:= pq_tls ->
+    io_lib:format("~s | ~s", [Proto, Group]);
+format_sec_summary(_) ->
+    "telnet/tcp (loopback cleartext)".
+
+box_row(Text, BoxW, Role, Theme) ->
+    InnerW = BoxW - 4,
+    Flat = iolist_to_binary(Text),
+    Clamped =
+        case byte_size(Flat) > InnerW of
+            true -> binary:part(Flat, 0, InnerW);
+            false -> Flat
+        end,
+    Pad = lists:duplicate(max(0, InnerW - byte_size(Clamped)), $\s),
+    [style(dim, "| ", Theme), style(Role, [Clamped, Pad], Theme), style(dim, " |\r\n", Theme)].
+
+-spec room_brief(map(), opts()) -> iodata().
+room_brief(View, #{theme := Theme}) ->
+    Title = maps:get(title, View),
+    Exits = format_exits(maps:get(exits, View, #{})),
+    Mobs = maps:get(mobs, View, []),
+    Items = maps:get(items, View, []),
+    Players = maps:get(players, View, []),
+    [
+        style(title, Title, Theme),
+        style(accent, ["  [exits: ", Exits, "]"], Theme),
+        "\r\n",
+        format_std_section("Items", Items, accent, Theme),
+        format_std_section("Present", Mobs, normal, Theme),
+        format_std_section("Also here", Players, accent, Theme)
+    ].
+
+-spec hud_bar(map(), opts()) -> iodata().
+hud_bar(Info, #{theme := Theme, width := Width}) ->
+    Room = maps:get(room, Info),
+    Hp = maps:get(hp, Info),
+    MaxHp = maps:get(max_hp, Info),
+    Coins = maps:get(coins, Info),
+    Badge = maps:get(badge, Info, <<"[TCP]">>),
+    LitStr =
+        case maps:get(lantern_lit, Info, false) of
+            true -> io_lib:format("LIT(~p)", [maps:get(lantern_fuel, Info, 0)]);
+            false -> "off"
+        end,
+    Grav = io_lib:format("g:v~p", [law_gravity:vsn()]),
+    Line = iolist_to_binary(io_lib:format(
+        "[~p | hp ~p/~p | ~pc | lamp:~s | ~s | ~s]",
+        [Room, Hp, MaxHp, Coins, LitStr, Grav, Badge])),
+    Clamped =
+        case byte_size(Line) > clamp_width(Width) of
+            true -> binary:part(Line, 0, clamp_width(Width));
+            false -> Line
+        end,
+    [style(dim, Clamped, Theme), "\r\n"].
 
 -spec room(map(), opts()) -> iodata().
 room(View, #{theme := Theme, mode := compact}) ->

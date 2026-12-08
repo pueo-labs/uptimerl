@@ -15,10 +15,13 @@
     add_item/2,
     parapet_drop/3,
     mob_enter/3,
+    mob_enter_silent/3,
     mob_leave/2,
+    mob_leave_silent/2,
     mobs_here/1,
     exits/1,
     add_exit/3,
+    replenish/1,
     info/1,
     broadcast/2,
     broadcast_except/3,
@@ -77,14 +80,35 @@ parapet_drop(RoomId, PlayerName, ItemId) ->
 -spec mob_enter(atom(), atom(), binary()) -> ok.
 mob_enter(RoomId, MobId, MobName) ->
     case uptimerl_registry:lookup_room(RoomId) of
-        {ok, Pid} -> gen_server:cast(Pid, {mob_enter, MobId, MobName});
+        {ok, Pid} -> gen_server:cast(Pid, {mob_enter, MobId, MobName, true});
+        error -> ok
+    end.
+
+-spec mob_enter_silent(atom(), atom(), binary()) -> ok.
+mob_enter_silent(RoomId, MobId, MobName) ->
+    case uptimerl_registry:lookup_room(RoomId) of
+        {ok, Pid} -> gen_server:cast(Pid, {mob_enter, MobId, MobName, false});
         error -> ok
     end.
 
 -spec mob_leave(atom(), atom()) -> ok.
 mob_leave(RoomId, MobId) ->
     case uptimerl_registry:lookup_room(RoomId) of
-        {ok, Pid} -> gen_server:cast(Pid, {mob_leave, MobId});
+        {ok, Pid} -> gen_server:cast(Pid, {mob_leave, MobId, true});
+        error -> ok
+    end.
+
+-spec mob_leave_silent(atom(), atom()) -> ok.
+mob_leave_silent(RoomId, MobId) ->
+    case uptimerl_registry:lookup_room(RoomId) of
+        {ok, Pid} -> gen_server:cast(Pid, {mob_leave, MobId, false});
+        error -> ok
+    end.
+
+-spec replenish(atom()) -> ok.
+replenish(RoomId) ->
+    case uptimerl_registry:lookup_room(RoomId) of
+        {ok, Pid} -> gen_server:cast(Pid, replenish);
         error -> ok
     end.
 
@@ -167,6 +191,7 @@ init(Spec) ->
         tags => maps:get(tags, Spec, []),
         fixtures => maps:get(fixtures, Spec, []),
         items => maps:get(items, Spec, []),
+        seed_items => maps:get(items, Spec, []),
         coords => maps:get(coords, Spec, {0, 0, 0}),
         players => ExistingPlayers,
         monitors => Monitors,
@@ -269,22 +294,44 @@ handle_call({add_exit, Dir, DestRoom}, _From, #{exits := Exits, players := Playe
 handle_call(info, _From, State) ->
     {reply, {ok, room_meta(State)}, State}.
 
-handle_cast({mob_enter, MobId, MobName}, #{mobs := Mobs, players := Players} = State) ->
+handle_cast({mob_enter, MobId, MobName, Announce}, #{mobs := Mobs, players := Players} = State) ->
     case maps:is_key(MobId, Mobs) of
         true ->
             {noreply, State};
         false ->
-            notify_players(Players, dim, <<MobName/binary, " enters.">>),
+            case Announce of
+                true -> notify_players(Players, dim, <<MobName/binary, " enters.">>);
+                false -> ok
+            end,
             {noreply, State#{mobs := maps:put(MobId, MobName, Mobs)}}
     end;
 
-handle_cast({mob_leave, MobId}, #{mobs := Mobs, players := Players} = State) ->
+handle_cast({mob_leave, MobId, Announce}, #{mobs := Mobs, players := Players} = State) ->
     case maps:take(MobId, Mobs) of
         {MobName, Rest} ->
-            notify_players(Players, dim, <<MobName/binary, " departs.">>),
+            case Announce of
+                true -> notify_players(Players, dim, <<MobName/binary, " departs.">>);
+                false -> ok
+            end,
             {noreply, State#{mobs := Rest}};
         error ->
             {noreply, State}
+    end;
+
+handle_cast(replenish, #{items := Items, seed_items := Seeds, players := Players} = State) ->
+    Missing = [S || S <- Seeds, not lists:member(S, Items)],
+    case Missing of
+        [] ->
+            {noreply, State};
+        _ ->
+            lists:foreach(
+                fun(ItemId) ->
+                    IName = item_name(ItemId),
+                    notify_players(Players, dim, <<"A fresh ", IName/binary, " settles onto the floor from the Loom's stores.">>)
+                end,
+                Missing
+            ),
+            {noreply, State#{items := Items ++ Missing}}
     end;
 
 handle_cast({broadcast, Role, Msg}, #{players := Players} = State) ->
@@ -361,11 +408,14 @@ build_view(State, HasLight) ->
             true -> [];
             false -> [item_name(Id) || Id <- maps:get(items, State)]
         end,
-    Weather =
-        case maps:get(outdoor, State, false) of
-            true -> law_weather:ambient_line();
-            false -> <<>>
-        end,
+    Weather = uptimerl_world_data:dynamic_ambience(
+        maps:get(outdoor, State, false),
+        maps:get(tags, State, [])
+    ),
+    MobLabels = lists:sort([
+        format_mob_presence(MobId, MobName)
+        || {MobId, MobName} <- maps:to_list(maps:get(mobs, State))
+    ]),
     #{
         id => maps:get(id, State),
         region => maps:get(region, State),
@@ -374,12 +424,21 @@ build_view(State, HasLight) ->
         exits => maps:get(exits, State),
         fixtures => maps:get(fixtures, State),
         items => Items,
-        mobs => lists:sort(maps:values(maps:get(mobs, State))),
+        mobs => MobLabels,
         players => lists:sort(maps:keys(maps:get(players, State))),
         weather => Weather,
         dark => IsDark,
         incarnation => maps:get(incarnation, State)
     }.
+
+format_mob_presence(MobId, MobName) ->
+    Inc = uptimerl_chronicle:incarnation(mob, MobId),
+    case Inc > 1 of
+        true ->
+            iolist_to_binary(io_lib:format("~s [inc #~p]", [MobName, Inc]));
+        false ->
+            MobName
+    end.
 
 item_name(ItemId) ->
     case uptimerl_world_data:item_spec(ItemId) of

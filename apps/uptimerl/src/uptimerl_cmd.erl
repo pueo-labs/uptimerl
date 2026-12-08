@@ -30,6 +30,7 @@
     | who
     | uptime
     | chronicle
+    | hall
     | laws
     | {inspect, binary()}
     | {attune, binary(), binary()}
@@ -39,6 +40,7 @@
     | status
     | quests
     | deeds
+    | hint
     | {get, binary()}
     | {drop, binary(), ground | parapet}
     | {examine, binary()}
@@ -53,20 +55,29 @@
     | {craft, binary()}
     | {turn, binary()}
     | {talk, binary()}
+    | {ask, binary(), binary()}
     | {give, binary(), binary()}
     | list_shop
     | {buy, binary()}
     | {sell, binary()}
     | {attack, binary()}
+    | {feint, binary()}
+    | brace
     | flee
     | {poke, binary()}
     | {ring, binary()}
     | rest
     | board
     | {post, binary(), binary()}
+    | library
     | {read, binary()}
+    | {note_add, binary()}
+    | note_clear
+    | notes
     | {theme, binary()}
     | {mode, binary()}
+    | {hud, binary()}
+    | {brief, binary()}
     | {alias_list}
     | {alias_set, binary(), binary()}
     | {unalias, binary()}
@@ -175,6 +186,7 @@ dispatch(<<"unfollow">>, _) -> unfollow;
 dispatch(<<"who">>, _) -> who;
 dispatch(<<"uptime">>, _) -> uptime;
 dispatch(<<"chronicle">>, _) -> chronicle;
+dispatch(<<"hall">>, _) -> hall;
 dispatch(<<"laws">>, _) -> laws;
 dispatch(<<"inspect">>, Arg) -> {inspect, Arg};
 dispatch(<<"attune">>, Arg) -> parse_attune(Arg);
@@ -192,6 +204,8 @@ dispatch(<<"quests">>, _) -> quests;
 dispatch(<<"quest">>, _) -> quests;
 dispatch(<<"deeds">>, _) -> deeds;
 dispatch(<<"achievements">>, _) -> deeds;
+dispatch(<<"hint">>, _) -> hint;
+dispatch(<<"guide">>, _) -> hint;
 dispatch(<<"g">>, Arg) -> {get, Arg};
 dispatch(<<"get">>, Arg) -> {get, Arg};
 dispatch(<<"take">>, Arg) -> {get, Arg};
@@ -221,15 +235,19 @@ dispatch(<<"forge">>, Arg) -> {craft, Arg};
 dispatch(<<"turn">>, Arg) -> {turn, Arg};
 dispatch(<<"talk">>, Arg) -> {talk, Arg};
 dispatch(<<"speak">>, Arg) -> {talk, Arg};
-dispatch(<<"ask">>, Arg) -> {talk, Arg};
+dispatch(<<"ask">>, Arg) -> parse_ask(Arg);
 dispatch(<<"give">>, Arg) -> parse_give(Arg);
 dispatch(<<"list">>, _) -> list_shop;
 dispatch(<<"shop">>, _) -> list_shop;
 dispatch(<<"buy">>, Arg) -> {buy, Arg};
 dispatch(<<"sell">>, Arg) -> {sell, Arg};
 dispatch(<<"attack">>, Arg) -> {attack, Arg};
+dispatch(<<"strike">>, Arg) -> {attack, Arg};
 dispatch(<<"hit">>, Arg) -> {attack, Arg};
 dispatch(<<"kill">>, Arg) -> {attack, Arg};
+dispatch(<<"feint">>, Arg) -> {feint, Arg};
+dispatch(<<"brace">>, _) -> brace;
+dispatch(<<"defend">>, _) -> brace;
 dispatch(<<"flee">>, _) -> flee;
 dispatch(<<"run">>, _) -> flee;
 dispatch(<<"poke">>, Arg) -> {poke, Arg};
@@ -237,9 +255,20 @@ dispatch(<<"ring">>, Arg) -> {ring, Arg};
 dispatch(<<"rest">>, _) -> rest;
 dispatch(<<"board">>, _) -> board;
 dispatch(<<"post">>, Arg) -> parse_post(Arg);
+dispatch(<<"library">>, _) -> library;
+dispatch(<<"books">>, _) -> library;
 dispatch(<<"read">>, Arg) -> {read, Arg};
+dispatch(<<"notes">>, _) -> notes;
+dispatch(<<"note">>, <<>>) -> notes;
+dispatch(<<"note">>, Arg) ->
+    case string:lowercase(string:trim(Arg)) of
+        <<"clear">> -> note_clear;
+        _ -> {note_add, string:trim(Arg)}
+    end;
 dispatch(<<"theme">>, Arg) -> {theme, string:lowercase(Arg)};
 dispatch(<<"mode">>, Arg) -> {mode, string:lowercase(Arg)};
+dispatch(<<"hud">>, Arg) -> {hud, string:lowercase(Arg)};
+dispatch(<<"brief">>, Arg) -> {brief, string:lowercase(Arg)};
 dispatch(<<"alias">>, <<>>) -> {alias_list};
 dispatch(<<"alias">>, Arg) ->
     {Name, Exp} = split_first_word(Arg),
@@ -297,6 +326,13 @@ parse_attune(Arg) ->
     {Law, Preset} = split_first_word(Arg),
     {attune, string:lowercase(Law), string:lowercase(Preset)}.
 
+parse_ask(Arg) ->
+    {Target, Topic} = split_first_word(Arg),
+    case Topic of
+        <<>> -> {talk, Target};
+        _ -> {ask, Target, Topic}
+    end.
+
 join_spaces(List) ->
     iolist_to_binary(lists:join(<<" ">>, List)).
 
@@ -312,12 +348,13 @@ known_verbs() ->
         <<"look">>, <<"north">>, <<"south">>, <<"east">>, <<"west">>, <<"up">>, <<"down">>,
         <<"map">>, <<"atlas">>, <<"where">>, <<"exits">>, <<"weather">>, <<"time">>,
         <<"say">>, <<"emote">>, <<"shout">>, <<"tell">>, <<"reply">>, <<"follow">>, <<"unfollow">>, <<"who">>,
-        <<"uptime">>, <<"chronicle">>, <<"laws">>, <<"inspect">>, <<"attune">>, <<"loom">>, <<"beam">>,
-        <<"inventory">>, <<"status">>, <<"quests">>, <<"deeds">>, <<"get">>, <<"drop">>,
+        <<"uptime">>, <<"chronicle">>, <<"hall">>, <<"laws">>, <<"inspect">>, <<"attune">>, <<"loom">>, <<"beam">>,
+        <<"inventory">>, <<"status">>, <<"quests">>, <<"deeds">>, <<"hint">>, <<"get">>, <<"drop">>,
         <<"examine">>, <<"compare">>, <<"equip">>, <<"unequip">>, <<"use">>, <<"light">>,
-        <<"extinguish">>, <<"weigh">>, <<"recipes">>, <<"craft">>, <<"turn">>, <<"talk">>, <<"give">>, <<"list">>,
-        <<"buy">>, <<"sell">>, <<"attack">>, <<"flee">>, <<"poke">>, <<"ring">>,
-        <<"rest">>, <<"board">>, <<"post">>, <<"read">>, <<"theme">>, <<"mode">>,
+        <<"extinguish">>, <<"weigh">>, <<"recipes">>, <<"craft">>, <<"turn">>, <<"talk">>, <<"ask">>, <<"give">>, <<"list">>,
+        <<"buy">>, <<"sell">>, <<"attack">>, <<"feint">>, <<"brace">>, <<"flee">>, <<"poke">>, <<"ring">>,
+        <<"rest">>, <<"board">>, <<"post">>, <<"library">>, <<"read">>, <<"note">>, <<"notes">>,
+        <<"theme">>, <<"mode">>, <<"hud">>, <<"brief">>,
         <<"alias">>, <<"unalias">>, <<"history">>, <<"help">>, <<"quit">>
     ].
 

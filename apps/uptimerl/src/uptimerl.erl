@@ -4,12 +4,15 @@
     status/0,
     beam_stats/0,
     listen_addr/0,
+    transport_mode/0,
     laws/0,
     upgrade_law/1,
     shift_law/2,
     poke_crash/1,
     add_room/1,
-    link_rooms/3
+    link_rooms/3,
+    trigger_event/1,
+    inspect_world/0
 ]).
 
 -spec status() -> map().
@@ -18,6 +21,7 @@ status() ->
     {ok, Addr} = uptimerl_listener:listen_addr(),
     Stats#{
         listen_addr => Addr,
+        transport => uptimerl_listener:transport_mode(),
         laws => uptimerl_law_mgr:list_laws(),
         players => [maps:get(name, P) || P <- uptimerl_registry:who()]
     }.
@@ -46,6 +50,10 @@ beam_stats() ->
 -spec listen_addr() -> {ok, {inet:ip_address(), inet:port_number()}} | {error, term()}.
 listen_addr() ->
     uptimerl_listener:listen_addr().
+
+-spec transport_mode() -> uptimerl_transport:mode().
+transport_mode() ->
+    uptimerl_listener:transport_mode().
 
 -spec laws() -> [map()].
 laws() ->
@@ -83,6 +91,20 @@ link_rooms(RoomA, Dir, RoomB) ->
         Error ->
             Error
     end.
+
+-spec trigger_event(relay_chime | static_surge | dragon_rumble) -> ok | {error, unknown_event}.
+trigger_event(Event) ->
+    uptimerl_clock:trigger_event(Event).
+
+-spec inspect_world() -> map().
+inspect_world() ->
+    #{
+        status => status(),
+        beam => beam_stats(),
+        room_count => length(uptimerl_registry:all_rooms()),
+        mob_count => length(uptimerl_registry:all_mobs()),
+        sessions => uptimerl_registry:who()
+    }.
 
 reverse_dir(north) -> south;
 reverse_dir(south) -> north;

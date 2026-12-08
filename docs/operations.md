@@ -4,34 +4,39 @@
 
 By default, uptimerl opens exactly one listening TCP socket bound to `{ip, {127,0,0,1}}` on port `4000`. It makes zero outbound connections, sends no telemetry, and runs no update checks.
 
-### Optional LAN or internet binding
+### Quantum-resistant Telnet-over-TLS 1.3 (`tls` and `pq_tls`)
 
-Telnet is a **cleartext protocol** by design. Anyone on the same network path can read everything typed or received on a non-loopback telnet connection.
+On Erlang/OTP 29, uptimerl natively supports **Post-Quantum Hybrid TLS 1.3 (`x25519mlkem768` = ML-KEM-768 + X25519)** using standard OTP `ssl`, `crypto`, and `public_key` applications only (still opening exactly one listening socket, still defaulting to `{127, 0, 0, 1}`).
 
-If you explicitly opt in to exposing uptimerl beyond loopback, configure `listen_ip` and `listen_port` in `config/sys.config`:
+Configure `transport` in `config/sys.config`:
 
 ```erlang
 [
   {uptimerl, [
     {listen_ip, {127, 0, 0, 1}},
     {listen_port, 4000},
+    {transport, tls},            %% tcp (default) | tls (PQ-preferred TLS 1.3) | pq_tls (strict x25519mlkem768 only)
+    %% Optional operator certificates (if omitted, pure-Erlang ECDSA P-256 self-signed cert is generated via OTP public_key):
+    %% {tls_certfile, "/path/to/fullchain.pem"},
+    %% {tls_keyfile, "/path/to/privkey.pem"},
     {persist_dir, undefined}
   ]}
 ].
 ```
 
-For remote access over untrusted networks, keep `{listen_ip, {127, 0, 0, 1}}` inside uptimerl and terminate TLS outside the product using a standard TCP TLS proxy such as `stunnel` or `haproxy`:
+Connect using the included pure-Erlang quantum-resistant telnet client (or `openssl s_client` / Mudlet / TinTin++ with TLS):
 
-```ini
-; Example external stunnel config (outside uptimerl)
-[uptimerl-tls]
-accept  = 0.0.0.0:4443
-connect = 127.0.0.1:4000
-cert    = /path/to/fullchain.pem
-key     = /path/to/privkey.pem
+```sh
+escript tools/client/pqtelnet.escript 127.0.0.1 4000 --pq-only
 ```
 
-Clients then connect with `openssl s_client -quiet -connect host:4443` or any TLS-capable MUD client, while uptimerl itself remains bound strictly to `127.0.0.1`.
+Inside the game, `status`, `who`, and `hud on` show the live negotiated link (`TLSv1.3 | x25519mlkem768 (post-quantum hybrid) | aes_256_gcm`).
+
+### Optional LAN or internet binding
+
+Classic `{transport, tcp}` telnet is a **cleartext protocol** by design. Anyone on the same network path can read everything typed or received on a non-loopback TCP telnet connection.
+
+If you explicitly opt in to exposing uptimerl beyond loopback, prefer `{transport, tls}` (or `{transport, pq_tls}`) with operator-supplied `tls_certfile` and `tls_keyfile`, or terminate TLS outside the product with `stunnel`/`haproxy` while keeping `{listen_ip, {127, 0, 0, 1}}`.
 
 ## Sysop shell commands
 

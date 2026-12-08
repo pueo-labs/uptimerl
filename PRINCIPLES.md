@@ -15,5 +15,5 @@
 - An agent society, research platform or protocol. That is AgentCiv's ground; uptimerl is a game.
 - Accounts, payments, cloud hosting, a web client or a lobby service.
 - Elixir, NIFs, port programs or hex dependencies.
-- Encryption in the product. Telnet is cleartext by design; LAN or internet exposure is an informed opt-in.
+- Outbound network traffic, telemetry, or non-OTP crypto libraries. Classic cleartext telnet (`{transport, tcp}`) remains the loopback default; native OTP 29 Post-Quantum TLS 1.3 (`{transport, tls}` / `{transport, pq_tls}` with `x25519mlkem768`) is a pure-OTP opt-in using standard `ssl` and `public_key` applications only.
 - A big world. A small world that never goes down beats a large one that does.

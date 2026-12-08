@@ -1,6 +1,6 @@
 {application, uptimerl, [
     {description, "A telnet MUD in 100% Erlang/OTP that never reboots"},
-    {vsn, "0.2.0"},
+    {vsn, "0.4.0"},
     {registered, [
         uptimerl_sup,
         uptimerl_chronicle,
@@ -17,11 +17,15 @@
         kernel,
         stdlib,
         sasl,
-        compiler
+        compiler,
+        crypto,
+        public_key,
+        ssl
     ]},
     {env, [
         {listen_ip, {127, 0, 0, 1}},
         {listen_port, 4000},
+        {transport, tcp},
         {tick_ms, 15000},
         {persist_dir, undefined}
     ]},

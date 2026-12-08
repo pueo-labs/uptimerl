@@ -5,6 +5,7 @@
 -export([
     start_link/0,
     stats/0,
+    hall_summary/0,
     record_entity_start/3,
     record_entity_crash/3,
     incarnation/2,
@@ -30,6 +31,10 @@ start_link() ->
 -spec stats() -> map().
 stats() ->
     gen_server:call(?MODULE, stats).
+
+-spec hall_summary() -> map().
+hall_summary() ->
+    gen_server:call(?MODULE, hall_summary).
 
 -spec record_entity_start(room | mob, atom(), atom()) -> {ok, pos_integer(), boolean()}.
 record_entity_start(Kind, Id, Region) ->
@@ -118,6 +123,27 @@ handle_call(stats, _From, State) ->
         law_history => lists:sublist(maps:get(law_history, State), 10),
         sessions => Sessions,
         process_count => erlang:system_info(process_count)
+    },
+    {reply, Reply, State};
+
+handle_call(hall_summary, _From, State) ->
+    NowMs = erlang:monotonic_time(millisecond),
+    Incs = maps:to_list(maps:get(incarnations, State)),
+    Reconstructed = [
+        #{kind => K, id => Id, incarnation => N}
+        || {{K, Id}, N} <- Incs, N > 1
+    ],
+    TopReconstructed = lists:sublist(
+        lists:sort(fun(A, B) -> maps:get(incarnation, A) >= maps:get(incarnation, B) end, Reconstructed),
+        5
+    ),
+    Reply = #{
+        uptime_ms => max(0, NowMs - maps:get(boot_ms, State)),
+        restarts => maps:get(restarts, State),
+        law_upgrades => maps:get(law_upgrades, State),
+        top_reconstructed => TopReconstructed,
+        law_history => lists:sublist(maps:get(law_history, State), 6),
+        board_count => length(maps:get(board, State))
     },
     {reply, Reply, State};
 

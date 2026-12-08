@@ -2,15 +2,15 @@
 
 -behaviour(supervisor).
 
--export([start_link/0, start_session/1, init/1]).
+-export([start_link/0, start_session/2, init/1]).
 
 -spec start_link() -> {ok, pid()} | {error, term()}.
 start_link() ->
     supervisor:start_link({local, ?MODULE}, ?MODULE, []).
 
--spec start_session(gen_tcp:socket()) -> {ok, pid()} | {error, term()}.
-start_session(Socket) ->
-    supervisor:start_child(?MODULE, [Socket]).
+-spec start_session(uptimerl_transport:mode(), uptimerl_transport:socket()) -> {ok, pid()} | {error, term()}.
+start_session(Mode, Socket) ->
+    supervisor:start_child(?MODULE, [Mode, Socket]).
 
 -spec init([]) -> {ok, {supervisor:sup_flags(), [supervisor:child_spec()]}}.
 init([]) ->

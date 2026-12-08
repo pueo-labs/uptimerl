@@ -43,6 +43,8 @@ How uptimerl lives with this: [law-upgrades.md](law-upgrades.md) and [architectu
 ## OTP 29 notes
 
 - Erlang/OTP 29 adds `-unsafe` compiler warnings, stricter obsolete boolean/catch warnings, native `ignore_xref` support in `xref`, and `is_integer/3` guard support.
+- OTP 29's standard `ssl` application (11.7.9) prioritizes post-quantum hybrid key exchange **`x25519mlkem768`** (ML-KEM-768 + X25519) as the #1 group in `ssl:groups(default)` and exposes the negotiated group via `ssl:connection_information(Socket, [protocol, selected_cipher_suite, selected_group])`.
+- Verified live on OTP 29.1.3: a pure-Erlang ECDSA P-256 / SHA-256 certificate generated via `public_key` completes TLS 1.3 (`aes_256_gcm` / `sha384`) handshakes with `selected_group =:= x25519mlkem768` and rejects non-PQ clients when `{supported_groups, [x25519mlkem768]}` is enforced (`pq_tls` mode).
 - In OTP 29, `.` moved to the end of the default code path for security.
 - Source code in uptimerl stays clean under OTP 29 compiler warnings (`warnings_as_errors` in CI/dev checks), `dialyzer`, and `xref`.
 

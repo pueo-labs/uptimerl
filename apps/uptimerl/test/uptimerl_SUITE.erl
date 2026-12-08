@@ -21,7 +21,10 @@
     t_dets_persistence_honest_uptime/1,
     t_room_crash_reattaches_occupants/1,
     t_parapet_drop_and_live_combat/1,
-    t_max_sessions_enforced/1
+    t_max_sessions_enforced/1,
+    t_dynamic_room_spawn_and_loom_sanctum/1,
+    t_social_tell_follow_and_player_give/1,
+    t_crafting_compare_deeds_and_keeper_attune/1
 ]).
 
 all() ->
@@ -35,7 +38,10 @@ all() ->
         t_dets_persistence_honest_uptime,
         t_room_crash_reattaches_occupants,
         t_parapet_drop_and_live_combat,
-        t_max_sessions_enforced
+        t_max_sessions_enforced,
+        t_dynamic_room_spawn_and_loom_sanctum,
+        t_social_tell_follow_and_player_give,
+        t_crafting_compare_deeds_and_keeper_attune
     ].
 
 init_per_suite(Config) ->
@@ -441,6 +447,142 @@ t_max_sessions_enforced(Config) ->
     _ = gen_tcp:close(S2),
 
     ok = quit_client(S1).
+
+%% Wave 7: dynamic OTP room spawning via Whispering Valve and sysop add_room/link_rooms
+t_dynamic_room_spawn_and_loom_sanctum(Config) ->
+    Port = proplists:get_value(port, Config),
+    {ok, Sock} = connect_and_login(Port, <<"Explorer">>),
+
+    %% loom_sanctum does not exist until discovered
+    ?assertEqual(error, uptimerl_registry:lookup_room(loom_sanctum)),
+
+    %% Walk down to sunken_cistern and turn the Whispering Valve
+    ok = send_cmd(Sock, <<"s; d; turn valve">>),
+    ValveOut = recv_until(Sock, <<"loom_sanctum">>, 3000),
+    ?assertNotEqual(nomatch, binary:match(ValveOut, <<"Whispering Valve unlocks">>)),
+
+    %% Verify loom_sanctum is now a live supervised room process
+    {ok, SanctumPid} = uptimerl_registry:lookup_room(loom_sanctum),
+    ?assert(is_process_alive(SanctumPid)),
+
+    %% Walk north into the newly spawned room, inspect observatory, grab prism, view 2D map & world atlas
+    ok = send_cmd(Sock, <<"n; get prism; read observatory">>),
+    ObsOut = recv_until(Sock, <<"BEAM OBSERVATORY">>, 3000),
+    ?assertNotEqual(nomatch, binary:match(ObsOut, <<"The Loom Sanctum">>)),
+    ?assertNotEqual(nomatch, binary:match(ObsOut, <<"prism of two versions">>)),
+
+    ok = send_cmd(Sock, <<"map; map world">>),
+    MapOut = recv_until(Sock, <<"WORLD ATLAS">>, 3000),
+    ?assertNotEqual(nomatch, binary:match(MapOut, <<"loom_sanctum">>)),
+    ?assertNotEqual(nomatch, binary:match(MapOut, <<"level -1">>)),
+
+    %% Sysop live room expansion via uptimerl:add_room/1 + link_rooms/3
+    CustomSpec = #{
+        id => signal_alcove,
+        region => switchyard,
+        title => <<"The Signal Alcove">>,
+        desc => <<"A newly welded brass alcove attached live to the Switchyard.">>,
+        exits => #{},
+        outdoor => false,
+        dark => false,
+        tags => [safe],
+        fixtures => [],
+        items => [],
+        coords => {0, -1, 0}
+    },
+    {ok, AlcovePid} = uptimerl:add_room(CustomSpec),
+    ?assert(is_process_alive(AlcovePid)),
+    ok = uptimerl:link_rooms(switchyard_gate, north, signal_alcove),
+    ?assertEqual(signal_alcove, maps:get(north, uptimerl_room:exits(switchyard_gate))),
+
+    ok = quit_client(Sock).
+
+%% Wave 7: private tell/reply, follow/unfollow, and player-to-player give
+t_social_tell_follow_and_player_give(Config) ->
+    Port = proplists:get_value(port, Config),
+    {ok, SLead} = connect_and_login(Port, <<"Leader">>),
+    {ok, SComp} = connect_and_login(Port, <<"Companion">>),
+
+    %% Companion follows Leader; Leader moves s -> clockwork_alley -> w -> tinker_workshop
+    ok = send_cmd(SComp, <<"follow Leader">>),
+    _ = recv_until(SComp, <<"begin following Leader">>, 3000),
+
+    ok = send_cmd(SLead, <<"s">>),
+    _ = recv_until(SLead, <<"Clockwork Alley">>, 3000),
+    FollowOut = recv_until(SComp, <<"Clockwork Alley">>, 3000),
+    ?assertNotEqual(nomatch, binary:match(FollowOut, <<"You follow Leader south">>)),
+
+    %% Player-to-player item transfer in the same room
+    ok = send_cmd(SLead, <<"give ale Companion">>),
+    _ = recv_until(SLead, <<"You hand phosphor ale to Companion">>, 3000),
+    RecvItem = recv_until(SComp, <<"Leader hands you phosphor ale">>, 3000),
+    ?assertNotEqual(nomatch, binary:match(RecvItem, <<"phosphor ale">>)),
+
+    %% Unfollow and move apart, then test private tell & reply across rooms
+    ok = send_cmd(SComp, <<"unfollow">>),
+    _ = recv_until(SComp, <<"stop following Leader">>, 3000),
+    ok = send_cmd(SLead, <<"w">>),
+    _ = recv_until(SLead, <<"Tinker's Workshop">>, 3000),
+
+    ok = send_cmd(SLead, <<"tell Companion meet me in the workshop">>),
+    TellIn = recv_until(SComp, <<"meet me in the workshop">>, 3000),
+    ?assertNotEqual(nomatch, binary:match(TellIn, <<"[Tell from Leader]">>)),
+
+    ok = send_cmd(SComp, <<"reply on my way">>),
+    ReplyIn = recv_until(SLead, <<"on my way">>, 3000),
+    ?assertNotEqual(nomatch, binary:match(ReplyIn, <<"[Tell from Companion]">>)),
+
+    ok = quit_client(SLead),
+    ok = quit_client(SComp).
+
+%% Wave 7: RFC 1091 TTYPE, compare, workbench crafting, deeds, and Keeper of the Loom law attuning
+t_crafting_compare_deeds_and_keeper_attune(Config) ->
+    Port = proplists:get_value(port, Config),
+    {ok, Sock} = connect_and_login(Port, <<"Artisan">>),
+
+    %% Send RFC 1091 TTYPE subnegotiation ("xterm-256color") and verify status shows it
+    ok = gen_tcp:send(Sock, <<255, 250, 24, 0, "xterm-256color", 255, 240, "status\r\n">>),
+    StatOut = recv_until(Sock, <<"xterm-256color">>, 3000),
+    ?assertNotEqual(nomatch, binary:match(StatOut, <<"Deeds:">>)),
+
+    %% Compare items against empty slot
+    ok = send_cmd(Sock, <<"compare wrench">>),
+    CmpOut = recv_until(Sock, <<"delta +8">>, 3000),
+    ?assertNotEqual(nomatch, binary:match(CmpOut, <<"iron wrench">>)),
+
+    %% Without Signet of Uptime, attune in archive_hall is refused
+    ok = send_cmd(Sock, <<"e; attune gravity low_g">>),
+    RefuseOut = recv_until(Sock, <<"Signet of Uptime">>, 3000),
+    ?assertNotEqual(nomatch, binary:match(RefuseOut, <<"Keeper of the Loom">>)),
+
+    %% Buy lantern + oil, craft overcharged lantern at tinker_workshop, and complete Tavern + Crown quests
+    ok = send_cmd(Sock, <<"w; w; buy lantern; buy oil; light lantern">>),
+    _ = recv_until(Sock, <<"light the brass lantern">>, 3000),
+
+    ok = send_cmd(Sock, <<"e; s; w; recipes; craft lantern">>),
+    CraftOut = recv_until(Sock, <<"overcharged to 40 oil">>, 3000),
+    ?assertNotEqual(nomatch, binary:match(CraftOut, <<"WORKBENCH RECIPES">>)),
+
+    %% Fetch coil, forge Harmonic Key, appease Vaelith for Signet of Uptime
+    ok = send_cmd(Sock, <<"e; d; get coil; u; w; give coil vex">>),
+    _ = recv_until(Sock, <<"Quest completed: tavern">>, 3000),
+    ok = send_cmd(Sock, <<"e; e; s; d; s; s; give key vaelith">>),
+    _ = recv_until(Sock, <<"Title earned: Keeper of the Loom">>, 3000),
+
+    %% Return to archive_hall with Signet of Uptime and attune law_gravity live!
+    ok = send_cmd(Sock, <<"n; n; u; n; w; n; e; attune gravity low_g">>),
+    AttuneOut = recv_until(Sock, <<"Codex Pedestal resonates">>, 3000),
+    ?assertNotEqual(nomatch, binary:match(AttuneOut, <<"law_gravity shifted live v1 -> v2 (low_g)">>)),
+    ?assertEqual(2, law_gravity:vsn()),
+
+    %% Verify deeds tracked across session
+    ok = send_cmd(Sock, <<"deeds; beam">>),
+    DeedOut = recv_until(Sock, <<"BEAM OBSERVATORY">>, 3000),
+    ?assertNotEqual(nomatch, binary:match(DeedOut, <<"[x] Artisan">>)),
+    ?assertNotEqual(nomatch, binary:match(DeedOut, <<"[x] Dragon Friend">>)),
+    ?assertNotEqual(nomatch, binary:match(DeedOut, <<"[x] Law Attuner">>)),
+
+    ok = quit_client(Sock).
 
 %% Test helpers
 connect_and_login(Port, Name) ->

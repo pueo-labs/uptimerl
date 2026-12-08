@@ -5,12 +5,15 @@
     rooms/0,
     rooms_in_region/1,
     room_spec/1,
+    loom_sanctum_spec/0,
     mobs/0,
     mobs_in_region/1,
     mob_spec/1,
     items/0,
     item_spec/1,
     find_item_id/1,
+    recipes/0,
+    find_recipe/1,
     help_text/1
 ]).
 
@@ -193,6 +196,22 @@ room_spec(Id) ->
         [Spec] -> {ok, Spec};
         [] -> error
     end.
+
+-spec loom_sanctum_spec() -> map().
+loom_sanctum_spec() ->
+    #{
+        id => loom_sanctum,
+        region => foundry,
+        title => <<"The Loom Sanctum">>,
+        desc => <<"A secret octagonal vault revealed behind the Whispering Valve. Copper waveguides converge on a suspended crystal bench humming with live BEAM telemetry. An etched Observatory Console displays scheduler heartbeat and memory lines without a single flicker.">>,
+        exits => #{south => sunken_cistern},
+        outdoor => false,
+        dark => false,
+        tags => [sanctum, echo, underground],
+        fixtures => [<<"observatory">>],
+        items => [prism_of_two_versions],
+        coords => {0, 0, -1}
+    }.
 
 -spec mobs() -> [map()].
 mobs() ->
@@ -464,9 +483,83 @@ items() ->
             slot => trinket,
             power => 4,
             value => 100,
-            desc => <<"Vaelith's brass ring marking its bearer as a Keeper of the Loom (+4 armor).">>
+            desc => <<"Vaelith's brass ring marking its bearer as a Keeper of the Loom (+4 armor). Unlocks 'attune <law> <preset>' in the Law Hall.">>
+        },
+        prism_of_two_versions => #{
+            id => prism_of_two_versions,
+            name => <<"prism of two versions">>,
+            keywords => [<<"prism">>, <<"prism of two versions">>],
+            weight => 1,
+            slot => trinket,
+            power => 5,
+            value => 90,
+            desc => <<"A split quartz lens showing current and old bytecode side by side (+5 armor when equipped).">>
+        },
+        phosphor_tonic => #{
+            id => phosphor_tonic,
+            name => <<"phosphor tonic">>,
+            keywords => [<<"tonic">>, <<"phosphor tonic">>],
+            weight => 1,
+            slot => consumable,
+            effect => {tonic, 30, 3},
+            value => 28,
+            desc => <<"Alchemical brew crafted at Tinker's Workbench: restores full vigor and grants +3 attack boost.">>
+        },
+        resonance_spanner => #{
+            id => resonance_spanner,
+            name => <<"resonance spanner">>,
+            keywords => [<<"spanner">>, <<"resonance spanner">>],
+            weight => 4,
+            slot => weapon,
+            power => 11,
+            value => 42,
+            desc => <<"An ember-tuned Foundry spanner forged at the workbench (+11 attack).">>
         }
     }.
+
+-spec recipes() -> [map()].
+recipes() ->
+    [
+        #{
+            id => phosphor_tonic,
+            name => <<"phosphor tonic">>,
+            keywords => [<<"tonic">>, <<"phosphor tonic">>, <<"phosphor_tonic">>],
+            ingredients => [phosphor_ale, ember_shard],
+            output => phosphor_tonic,
+            desc => <<"phosphor ale + ember shard -> restores full vigor and grants +3 attack">>
+        },
+        #{
+            id => resonance_spanner,
+            name => <<"resonance spanner">>,
+            keywords => [<<"spanner">>, <<"resonance spanner">>, <<"resonance_spanner">>],
+            ingredients => [iron_wrench, ember_shard],
+            output => resonance_spanner,
+            desc => <<"iron wrench + ember shard -> +11 attack weapon">>
+        },
+        #{
+            id => overcharged_lantern,
+            name => <<"overcharged lantern">>,
+            keywords => [<<"lantern">>, <<"overcharged lantern">>, <<"overcharged_lantern">>],
+            ingredients => [lamp_oil],
+            requires_lantern => true,
+            output => lantern_overcharge,
+            desc => <<"lamp oil (while holding brass lantern) -> overcharges lantern to 40 oil">>
+        }
+    ].
+
+-spec find_recipe(binary()) -> {ok, map()} | error.
+find_recipe(Query0) ->
+    Query = string:lowercase(string:trim(Query0)),
+    Matches = [
+        R || R = #{name := Name, keywords := Kws} <- recipes(),
+        Query =:= string:lowercase(Name) orelse
+        lists:member(Query, Kws) orelse
+        string:find(string:lowercase(Name), Query) =/= nomatch
+    ],
+    case Matches of
+        [First | _] -> {ok, First};
+        [] -> error
+    end.
 
 -spec item_spec(atom()) -> {ok, map()} | error.
 item_spec(Id) ->
@@ -546,14 +639,18 @@ help_text(_) ->
     <<
       "UPTIMERL COMMANDS\r\n"
       "-----------------\r\n"
-      "Move:      n, s, e, w, u, d, look (l), exits, map, where\r\n"
-      "Social:    say <msg> ('), emote <act> (:), shout <msg>, who\r\n"
-      "Board:     board, post <title> | <body>, read <id|monolith|codex|plaque>\r\n"
+      "Move:      n, s, e, w, u, d, look (l), exits, map [world], where\r\n"
+      "Social:    say <msg> ('), emote <act> (:), shout <msg>, tell <player> <msg>,\r\n"
+      "           reply <msg> (r), follow <player>, unfollow, who\r\n"
+      "Board:     board, post <title> | <body>, read <id|monolith|codex|plaque|observatory>\r\n"
       "Items:     inventory (i), get (g), drop <item> [parapet], examine (ex),\r\n"
-      "           equip (eq), unequip <slot>, use <item>, light <item>, extinguish <item>, weigh <item>\r\n"
-      "NPC/Fight: talk <mob>, give <item> <mob>, list, buy <item>, sell <item>,\r\n"
-      "           attack <mob>, flee, status, quests, poke <mob>, ring bell, rest\r\n"
-      "World/OTP: uptime, chronicle, laws, inspect <law>, loom, weather\r\n"
+      "           compare <item>, equip (eq), unequip <slot>, use <item>,\r\n"
+      "           light <item>, extinguish <item>, weigh <item>\r\n"
+      "Craft/Fix: recipes, craft <item>, turn valve, poke <mob>, ring bell, rest\r\n"
+      "NPC/Fight: talk <mob>, give <item> <mob|player>, list, buy <item>, sell <item>,\r\n"
+      "           attack <mob>, flee, status, quests, deeds\r\n"
+      "World/OTP: uptime, chronicle, laws, inspect <law>, attune <law> <preset>,\r\n"
+      "           loom, beam, weather\r\n"
       "Terminal:  theme <plain|green|amber>, mode <standard|compact>,\r\n"
       "           alias [name expansion], unalias <name>, history, !!, quit\r\n"
       "Topics:    help agents | help laws | help quests\r\n"

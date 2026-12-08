@@ -9,6 +9,7 @@
     room/2,
     uptime_badge/2,
     loom_view/2,
+    beam_view/2,
     format_duration/1
 ]).
 
@@ -289,6 +290,44 @@ loom_view(Data, #{theme := Theme, width := Width}) ->
         "\r\n",
         style(dim, "  Active stateless law modules:", Theme), "\r\n",
         LawLines,
+        rule(Width, Theme)
+    ].
+
+-spec beam_view(map(), opts()) -> iodata().
+beam_view(Stats, #{theme := Theme, mode := compact}) ->
+    [
+        style(accent, io_lib:format(
+            "BEAM: OTP=~s ERTS=~s SCHED=~p PROCS=~p/~p MEM_KB=~p REDS=~p GCS=~p",
+            [
+                maps:get(otp_release, Stats),
+                maps:get(erts_version, Stats),
+                maps:get(schedulers, Stats),
+                maps:get(process_count, Stats),
+                maps:get(process_limit, Stats),
+                maps:get(mem_total_kb, Stats),
+                maps:get(reductions, Stats),
+                maps:get(gc_count, Stats)
+            ]), Theme),
+        "\r\n"
+    ];
+beam_view(Stats, #{theme := Theme, width := Width}) ->
+    [
+        rule(Width, Theme),
+        style(title, "BEAM OBSERVATORY :: Live Erlang/OTP Runtime", Theme), "\r\n",
+        style(accent, io_lib:format("  OTP Release:   ~s  (ERTS ~s)  |  Schedulers: ~p",
+            [maps:get(otp_release, Stats), maps:get(erts_version, Stats), maps:get(schedulers, Stats)]), Theme), "\r\n",
+        style(normal, io_lib:format("  Processes:     ~p active / ~p limit",
+            [maps:get(process_count, Stats), maps:get(process_limit, Stats)]), Theme), "\r\n",
+        style(normal, io_lib:format("  Memory (KB):   total ~p  |  procs ~p  |  ets ~p  |  code ~p  |  bin ~p",
+            [
+                maps:get(mem_total_kb, Stats),
+                maps:get(mem_processes_kb, Stats),
+                maps:get(mem_ets_kb, Stats),
+                maps:get(mem_code_kb, Stats),
+                maps:get(mem_binary_kb, Stats)
+            ]), Theme), "\r\n",
+        style(dim, io_lib:format("  Reductions:    ~p  |  GC cycles: ~p (~p words reclaimed)",
+            [maps:get(reductions, Stats), maps:get(gc_count, Stats), maps:get(gc_words_reclaimed, Stats)]), Theme), "\r\n",
         rule(Width, Theme)
     ].
 

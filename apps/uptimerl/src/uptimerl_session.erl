@@ -27,13 +27,17 @@ init(Socket) ->
         region => switchyard,
         hp => 30,
         max_hp => 30,
+        atk_bonus => 0,
         coins => 35,
         inventory => [phosphor_ale],
         equipment => #{weapon => undefined, armor => undefined, light => undefined, trinket => undefined},
         lantern_fuel => 20,
         lantern_lit => false,
         quests => #{tavern => not_started, seam => not_started, crown => not_started},
+        deeds => [],
         witnessed_seam => false,
+        last_tell_from => undefined,
+        following => undefined,
         theme => plain,
         mode => standard,
         aliases => #{},
@@ -94,8 +98,43 @@ handle_info({world_msg, Role, Msg}, #{phase := playing} = State) ->
     send_raw(State, ["\r\n", uptimerl_render:style(Role, Msg, Theme), "\r\n", prompt(State)]),
     {noreply, State};
 
+handle_info({private_tell, FromName, Text}, #{phase := playing} = State) ->
+    Theme = maps:get(theme, State),
+    Msg = <<"[Tell from ", FromName/binary, "]: \"", Text/binary, "\"">>,
+    send_raw(State, ["\r\n", uptimerl_render:style(accent, Msg, Theme), "\r\n", prompt(State)]),
+    {noreply, State#{last_tell_from := FromName}};
+
+handle_info({receive_item, FromName, ItemId}, #{phase := playing, inventory := Inv} = State) ->
+    {ok, #{name := IName}} = uptimerl_world_data:item_spec(ItemId),
+    Theme = maps:get(theme, State),
+    Msg = <<FromName/binary, " hands you ", IName/binary, ".">>,
+    send_raw(State, ["\r\n", uptimerl_render:style(accent, Msg, Theme), "\r\n", prompt(State)]),
+    {noreply, State#{inventory := [ItemId | Inv]}};
+
+handle_info({leader_moved, LeaderName, Dir, DestRoom}, #{phase := playing, following := Following, room := CurRoom, name := Name} = State)
+  when is_binary(Following) ->
+    case string:lowercase(LeaderName) =:= string:lowercase(Following) andalso DestRoom =/= CurRoom of
+        true ->
+            Exits = uptimerl_room:exits(CurRoom),
+            case maps:get(Dir, Exits, undefined) of
+                DestRoom ->
+                    ok = uptimerl_room:leave(CurRoom, Name),
+                    {ok, Meta} = uptimerl_room:enter(DestRoom, Name, self()),
+                    ok = uptimerl_registry:update_session_room(Name, DestRoom),
+                    NextState = grant_deed(first_steps, State#{room := DestRoom, region := maps:get(region, Meta)}),
+                    send_line(NextState, dim, <<"You follow ", LeaderName/binary, " ", (atom_to_binary(Dir, utf8))/binary, ".">>),
+                    ok = show_room(NextState),
+                    send_raw(NextState, prompt(NextState)),
+                    {noreply, NextState};
+                _ ->
+                    {noreply, State}
+            end;
+        false ->
+            {noreply, State}
+    end;
+
 handle_info({seam_witnessed, _Kind, _Id, _Num}, #{phase := playing} = State) ->
-    {noreply, State#{witnessed_seam := true}};
+    {noreply, grant_deed(seam_witness, State#{witnessed_seam := true})};
 
 handle_info({clock_tick, _Tick, _Phase, Burn}, #{phase := playing, lantern_lit := true, lantern_fuel := Fuel} = State) ->
     NewFuel = max(0, Fuel - Burn),
@@ -132,6 +171,13 @@ process_events([], State) ->
     {continue, State};
 process_events([{naws, _W, _H} | Rest], State) ->
     process_events(Rest, State);
+process_events([{ttype, TType} | Rest], State) ->
+    NextState =
+        case string:lowercase(TType) of
+            <<"dumb">> -> State#{theme := plain};
+            _ -> State
+        end,
+    process_events(Rest, NextState);
 process_events([{line, Line} | Rest], #{phase := awaiting_name} = State) ->
     case handle_login(string:trim(Line), State) of
         {ok, NextState} ->
@@ -236,15 +282,20 @@ exec_cmd({move, Dir}, #{room := CurRoom, name := Name} = State) ->
                     ok = uptimerl_room:leave(CurRoom, Name),
                     {ok, Meta} = uptimerl_room:enter(DestRoom, Name, self()),
                     ok = uptimerl_registry:update_session_room(Name, DestRoom),
-                    NextState = State#{room := DestRoom, region := maps:get(region, Meta)},
+                    notify_followers(CurRoom, Name, Dir, DestRoom),
+                    NextState = grant_deed(first_steps, State#{room := DestRoom, region := maps:get(region, Meta)}),
                     ok = show_room(NextState),
                     maybe_gravity_stair_note(Meta, NextState),
                     {continue, NextState}
             end
     end;
 
-exec_cmd(map, #{room := Room, region := Region} = State) ->
+exec_cmd({map, region}, #{room := Room, region := Region} = State) ->
     send_raw(State, uptimerl_map:render_region_map(Room, Region, render_opts(State))),
+    {continue, State};
+
+exec_cmd({map, world}, #{room := Room} = State) ->
+    send_raw(State, uptimerl_map:render_world_map(Room, render_opts(State))),
     {continue, State};
 
 exec_cmd(where, #{room := Room, region := Region} = State) ->
@@ -302,6 +353,65 @@ exec_cmd({shout, Text}, #{room := Room, name := Name} = State) ->
     ok = uptimerl_room:shout(Room, Name, Text),
     {continue, State};
 
+exec_cmd({tell, <<>>, _}, State) ->
+    send_line(State, dim, <<"Usage: tell <player> <message>">>),
+    {continue, State};
+exec_cmd({tell, _Target, <<>>}, State) ->
+    send_line(State, dim, <<"Tell them what?">>),
+    {continue, State};
+exec_cmd({tell, Target, Msg}, #{name := Name} = State) ->
+    case uptimerl_registry:lookup_session(Target) of
+        {ok, #{name := TargetName, pid := Pid}} when Pid =/= self() ->
+            Pid ! {private_tell, Name, Msg},
+            send_line(State, accent, <<"[You tell ", TargetName/binary, "]: \"", Msg/binary, "\"">>),
+            {continue, State};
+        {ok, _} ->
+            send_line(State, dim, <<"You mutter quietly to yourself.">>),
+            {continue, State};
+        error ->
+            send_line(State, dim, <<"No connected player by that name. Check 'who'.">>),
+            {continue, State}
+    end;
+
+exec_cmd({reply, <<>>}, State) ->
+    send_line(State, dim, <<"Reply with what?">>),
+    {continue, State};
+exec_cmd({reply, _Msg}, #{last_tell_from := undefined} = State) ->
+    send_line(State, dim, <<"Nobody has sent you a tell yet.">>),
+    {continue, State};
+exec_cmd({reply, Msg}, #{last_tell_from := Target} = State) ->
+    exec_cmd({tell, Target, Msg}, State);
+
+exec_cmd({follow, <<>>}, #{following := undefined} = State) ->
+    send_line(State, dim, <<"You are not following anyone. Usage: follow <player>">>),
+    {continue, State};
+exec_cmd({follow, <<>>}, #{following := Leader} = State) ->
+    send_line(State, accent, <<"Currently following ", Leader/binary, ". Type 'unfollow' to stop.">>),
+    {continue, State};
+exec_cmd({follow, Target}, #{room := Room, name := Name} = State) ->
+    case uptimerl_registry:lookup_session(Target) of
+        {ok, #{name := TargetName, room := Room, pid := Pid}} when Pid =/= self() ->
+            send_line(State, accent, <<"You begin following ", TargetName/binary, ".">>),
+            Pid ! {world_msg, dim, <<Name/binary, " begins following you.">>},
+            {continue, State#{following := TargetName}};
+        {ok, #{pid := Pid}} when Pid =:= self() ->
+            send_line(State, dim, <<"You cannot follow yourself.">>),
+            {continue, State};
+        {ok, _} ->
+            send_line(State, dim, <<"They need to be in the same room for you to follow them.">>),
+            {continue, State};
+        error ->
+            send_line(State, dim, <<"No connected player by that name.">>),
+            {continue, State}
+    end;
+
+exec_cmd(unfollow, #{following := undefined} = State) ->
+    send_line(State, dim, <<"You are not following anyone.">>),
+    {continue, State};
+exec_cmd(unfollow, #{following := Leader} = State) ->
+    send_line(State, normal, <<"You stop following ", Leader/binary, ".">>),
+    {continue, State#{following := undefined}};
+
 exec_cmd(who, State) ->
     Players = uptimerl_registry:who(),
     Lines = [
@@ -352,6 +462,44 @@ exec_cmd({inspect, Target}, State) ->
     end,
     {continue, State};
 
+exec_cmd({attune, <<>>, _}, State) ->
+    send_line(State, dim, <<"Usage: attune <law> <preset> (in the Law Hall with the Signet of Uptime).">>),
+    {continue, State};
+exec_cmd({attune, _Law, <<>>}, State) ->
+    send_line(State, dim, <<"Usage: attune <law> <preset> (try 'inspect gravity' to see presets).">>),
+    {continue, State};
+exec_cmd({attune, LawBin, PresetBin}, #{room := Room} = State) ->
+    case {Room =:= archive_hall, has_item(signet_of_uptime, State)} of
+        {false, _} ->
+            send_line(State, dim, <<"Stand before the Codex Pedestals in the Law Hall (archive_hall) to attune a law.">>),
+            {continue, State};
+        {true, false} ->
+            send_line(State, dim, <<"Only a Keeper of the Loom bearing the Signet of Uptime may attune live laws.">>),
+            {continue, State};
+        {true, true} ->
+            Mod = resolve_law_atom(LawBin),
+            case resolve_preset_atom(Mod, PresetBin) of
+                {ok, Preset} ->
+                    case uptimerl:shift_law(Mod, Preset) of
+                        {ok, #{from := OldVsn, to := NewVsn}} ->
+                            send_line(State, title, iolist_to_binary(io_lib:format(
+                                "Codex Pedestal resonates! ~p shifted live v~p -> v~p (~p).",
+                                [Mod, OldVsn, NewVsn, Preset]))),
+                            {continue, grant_deed(law_attuner, State)};
+                        {error, {lingering_processes, Pids}} ->
+                            send_line(State, alert, iolist_to_binary(io_lib:format(
+                                "Law upgrade refused safely: ~p process(es) lingering in old code.", [length(Pids)]))),
+                            {continue, State};
+                        {error, Reason} ->
+                            send_line(State, alert, iolist_to_binary(io_lib:format("Attune failed: ~p", [Reason]))),
+                            {continue, State}
+                    end;
+                error ->
+                    send_line(State, dim, <<"Unknown law or preset. Type 'laws' or 'inspect <law>'.">>),
+                    {continue, State}
+            end
+    end;
+
 exec_cmd(loom, #{region := Region} = State) ->
     Data = #{
         region => Region,
@@ -359,6 +507,11 @@ exec_cmd(loom, #{region := Region} = State) ->
         laws => uptimerl_law_mgr:list_laws()
     },
     send_raw(State, uptimerl_render:loom_view(Data, render_opts(State))),
+    {continue, State};
+
+exec_cmd(beam, State) ->
+    Stats = uptimerl:beam_stats(),
+    send_raw(State, uptimerl_render:beam_view(Stats, render_opts(State))),
     {continue, State};
 
 exec_cmd(inventory, #{inventory := Inv, equipment := Eq, coins := Coins, lantern_fuel := Fuel, lantern_lit := Lit} = State) ->
@@ -393,19 +546,42 @@ exec_cmd(inventory, #{inventory := Inv, equipment := Eq, coins := Coins, lantern
     end,
     {continue, State};
 
-exec_cmd(status, #{name := Name, title := Title, hp := Hp, max_hp := MaxHp, coins := Coins, theme := Theme, mode := Mode, telnet := TState} = State) ->
+exec_cmd(status, #{name := Name, title := Title, hp := Hp, max_hp := MaxHp, coins := Coins, theme := Theme, mode := Mode, telnet := TState, deeds := Deeds} = State) ->
     {W, H} = uptimerl_telnet:size(TState),
+    TType = uptimerl_telnet:ttype(TState),
     Atk = player_attack(State),
     Arm = player_armor(State),
     send_line(State, title, iolist_to_binary(io_lib:format("~s, ~s", [Name, Title]))),
     send_line(State, normal, iolist_to_binary(io_lib:format(
-        "  Vigor: ~p/~p  |  Attack: ~p  |  Armor: ~p  |  Coins: ~p",
-        [Hp, MaxHp, Atk, Arm, Coins]
+        "  Vigor: ~p/~p  |  Attack: ~p  |  Armor: ~p  |  Coins: ~p  |  Deeds: ~p/8",
+        [Hp, MaxHp, Atk, Arm, Coins, length(Deeds)]
     ))),
     send_line(State, dim, iolist_to_binary(io_lib:format(
-        "  Terminal: ~px~p  |  Theme: ~p  |  Mode: ~p",
-        [W, H, Theme, Mode]
+        "  Terminal: ~px~p (~s)  |  Theme: ~p  |  Mode: ~p",
+        [W, H, TType, Theme, Mode]
     ))),
+    {continue, State};
+
+exec_cmd(deeds, #{deeds := Earned} = State) ->
+    AllDeeds = [
+        {first_steps, <<"First Steps - explore beyond the Brass Gate">>},
+        {lantern_bearer, <<"Lantern Bearer - light a brass lantern in the dark">>},
+        {seam_witness, <<"Seam Witness - witness a live supervisor restart or law upgrade">>},
+        {valve_opener, <<"Valve Opener - spawn the hidden Loom Sanctum live">>},
+        {artisan, <<"Artisan - craft an item at the Tinker's Workbench">>},
+        {dragon_friend, <<"Dragon Friend - appease Vaelith with the Harmonic Key">>},
+        {dragon_slayer, <<"Dragon Slayer - defeat Vaelith under live law_combat">>},
+        {law_attuner, <<"Law Attuner - hot-patch a world law from the Law Hall">>}
+    ],
+    send_line(State, title, iolist_to_binary(io_lib:format("DEEDS AND ACHIEVEMENTS (~p/~p):", [length(Earned), length(AllDeeds)]))),
+    lists:foreach(
+        fun({Key, Label}) ->
+            Mark = case lists:member(Key, Earned) of true -> "[x] "; false -> "[ ] " end,
+            Role = case lists:member(Key, Earned) of true -> accent; false -> dim end,
+            send_line(State, Role, <<"  ", (list_to_binary(Mark))/binary, Label/binary>>)
+        end,
+        AllDeeds
+    ),
     {continue, State};
 
 exec_cmd(quests, #{quests := Q, witnessed_seam := Witnessed} = State) ->
@@ -473,6 +649,13 @@ exec_cmd({examine, Target}, #{room := Room} = State) ->
         <<"plaque">> ->
             send_line(State, accent, <<"Brass Plaque: 'Ahead rests Vaelith, Old Dragon of the Kiln. Bring a Harmonic Key for peace, or steel if you wish to test live combat law.'">>),
             {continue, State};
+        <<"observatory">> ->
+            exec_cmd(beam, State);
+        <<"valve">> ->
+            send_line(State, accent, <<"Whispering Valve: a corroded brass handwheel bolted into the northern cistern wall. Try 'turn valve'.">>),
+            {continue, State};
+        <<"workbench">> ->
+            exec_cmd(recipes, State);
         _ ->
             case uptimerl_mob:find_in_room(Room, Target) of
                 {ok, MobId} ->
@@ -499,6 +682,32 @@ exec_cmd({examine, Target}, #{room := Room} = State) ->
                             {continue, State}
                     end
             end
+    end;
+
+exec_cmd({compare, Query}, #{equipment := Eq} = State) ->
+    case uptimerl_world_data:find_item_id(Query) of
+        {ok, ItemId} ->
+            {ok, Spec} = uptimerl_world_data:item_spec(ItemId),
+            Slot = maps:get(slot, Spec),
+            case lists:member(Slot, [weapon, armor, trinket]) of
+                true ->
+                    NewP = maps:get(power, Spec, 0),
+                    NewW = law_gravity:apparent_weight(maps:get(weight, Spec, 1)),
+                    CurId = maps:get(Slot, Eq, undefined),
+                    CurP = item_power(CurId),
+                    CurLabel = case CurId of undefined -> "none"; _ -> item_display(CurId) end,
+                    Diff = NewP - CurP,
+                    DiffStr = if Diff > 0 -> "+" ++ integer_to_list(Diff); true -> integer_to_list(Diff) end,
+                    send_line(State, accent, iolist_to_binary(io_lib:format(
+                        "Compare ~s (~p, power ~p, ~p stones) vs equipped ~s (power ~p): delta ~s.",
+                        [maps:get(name, Spec), Slot, NewP, NewW, CurLabel, CurP, DiffStr])));
+                false ->
+                    send_line(State, dim, <<"Only weapons, armor, and trinkets can be compared.">>)
+            end,
+            {continue, State};
+        error ->
+            send_line(State, dim, <<"Compare what item? Example: compare wrench">>),
+            {continue, State}
     end;
 
 exec_cmd({equip, Query}, #{inventory := Inv, equipment := Eq} = State) ->
@@ -549,6 +758,13 @@ exec_cmd({use, Query}, #{inventory := Inv, hp := Hp, max_hp := MaxHp, lantern_fu
                     send_line(State, accent, iolist_to_binary(io_lib:format(
                         "You consume ~s and recover vigor (~p/~p).", [IName, NewHp, MaxHp]))),
                     {continue, State#{inventory := RestInv, hp := NewHp}};
+                {ok, #{name := IName, effect := {tonic, HealAmt, AtkBoost}}} ->
+                    NewHp = min(MaxHp, Hp + HealAmt),
+                    NewBonus = min(9, maps:get(atk_bonus, State, 0) + AtkBoost),
+                    send_line(State, title, iolist_to_binary(io_lib:format(
+                        "You drink ~s! Vigor restored (~p/~p) and attack boosted (+~p total bonus).",
+                        [IName, NewHp, MaxHp, NewBonus]))),
+                    {continue, State#{inventory := RestInv, hp := NewHp, atk_bonus := NewBonus}};
                 {ok, #{name := IName, effect := {refill_lantern, Amt}}} ->
                     NewFuel = min(40, Fuel + Amt),
                     send_line(State, accent, iolist_to_binary(io_lib:format(
@@ -572,7 +788,7 @@ exec_cmd({light, Query}, #{lantern_fuel := Fuel} = State) ->
             State1 = ensure_lantern_equipped(State),
             send_line(State1, accent, iolist_to_binary(io_lib:format(
                 "You strike a spark and light the brass lantern (fuel: ~p).", [Fuel]))),
-            {continue, State1#{lantern_lit := true}};
+            {continue, grant_deed(lantern_bearer, State1#{lantern_lit := true})};
         true ->
             send_line(State, alert, <<"Your brass lantern is out of oil. Buy and 'use oil' to refill it.">>),
             {continue, State};
@@ -602,6 +818,74 @@ exec_cmd({weigh, Query}, State) ->
             {continue, State}
     end;
 
+exec_cmd(recipes, State) ->
+    send_line(State, title, <<"WORKBENCH RECIPES (use 'craft <name>' in Tinker's Workshop):">>),
+    lists:foreach(
+        fun(#{name := RName, desc := Desc}) ->
+            send_line(State, normal, iolist_to_binary(io_lib:format("  ~-20s - ~s", [RName, Desc])))
+        end,
+        uptimerl_world_data:recipes()
+    ),
+    {continue, State};
+
+exec_cmd({craft, Query}, #{room := Room, inventory := Inv} = State) ->
+    case Room =:= tinker_workshop of
+        false ->
+            send_line(State, dim, <<"You need Tinkerer Vex's workbench in the Tinker's Workshop to craft.">>),
+            {continue, State};
+        true ->
+            case uptimerl_world_data:find_recipe(Query) of
+                error ->
+                    send_line(State, dim, <<"Unknown recipe. Type 'recipes' to see what you can craft.">>),
+                    {continue, State};
+                {ok, #{ingredients := Ings, output := Output} = Recipe} ->
+                    NeedsLantern = maps:get(requires_lantern, Recipe, false),
+                    case NeedsLantern andalso not has_item(brass_lantern, State) of
+                        true ->
+                            send_line(State, dim, <<"You need a brass lantern to overcharge.">>),
+                            {continue, State};
+                        false ->
+                            case consume_ingredients(Ings, Inv) of
+                                {ok, RestInv} ->
+                                    case Output of
+                                        lantern_overcharge ->
+                                            send_line(State, title, <<"Workbench sparks! Your brass lantern is overcharged to 40 oil.">>),
+                                            {continue, grant_deed(artisan, State#{inventory := RestInv, lantern_fuel := 40})};
+                                        ItemId ->
+                                            {ok, #{name := OName}} = uptimerl_world_data:item_spec(ItemId),
+                                            send_line(State, title, <<"Workbench sparks! You craft a ", OName/binary, ".">>),
+                                            {continue, grant_deed(artisan, State#{inventory := [ItemId | RestInv]})}
+                                    end;
+                                error ->
+                                    send_line(State, dim, <<"Missing ingredients. Type 'recipes' to check what is required.">>),
+                                    {continue, State}
+                            end
+                    end
+            end
+    end;
+
+exec_cmd({turn, Target}, #{room := sunken_cistern, name := Name} = State) ->
+    case Target =:= <<>> orelse string:find(string:lowercase(Target), <<"valve">>) =/= nomatch of
+        true ->
+            case uptimerl_registry:lookup_room(loom_sanctum) of
+                {ok, _Pid} ->
+                    send_line(State, dim, <<"The Whispering Valve is already open; the northern passage leads into the Loom Sanctum.">>),
+                    {continue, State};
+                error ->
+                    {ok, _Pid} = uptimerl:add_room(uptimerl_world_data:loom_sanctum_spec()),
+                    ok = uptimerl:link_rooms(sunken_cistern, north, loom_sanctum),
+                    ok = uptimerl_chronicle:record_event(<<Name/binary, " turned the Whispering Valve, spawning loom_sanctum live under foundry.">>),
+                    send_line(State, title, <<"With a groan of ancient brass, the Whispering Valve unlocks! A brand-new supervised room (loom_sanctum) spins up to the north!">>),
+                    {continue, grant_deed(valve_opener, State)}
+            end;
+        false ->
+            send_line(State, dim, <<"Turn what? Try 'turn valve'.">>),
+            {continue, State}
+    end;
+exec_cmd({turn, _Target}, State) ->
+    send_line(State, dim, <<"There is no valve to turn here. Explore the Sunken Cistern.">>),
+    {continue, State};
+
 exec_cmd({talk, Target}, #{room := Room, name := Name, quests := Q, witnessed_seam := Witnessed} = State) ->
     case uptimerl_mob:find_in_room(Room, Target) of
         {ok, MobId} ->
@@ -627,14 +911,27 @@ exec_cmd({give, ItemQuery, TargetQuery}, #{room := Room, name := Name, inventory
         {ok, ItemId, RestInv} ->
             case uptimerl_mob:find_in_room(Room, TargetQuery) of
                 error ->
-                    send_line(State, dim, <<"There is nobody here by that name.">>),
-                    {continue, State};
+                    case uptimerl_registry:lookup_session(TargetQuery) of
+                        {ok, #{name := TargetName, room := Room, pid := TargetPid}} when TargetPid =/= self() ->
+                            {ok, #{name := IName}} = uptimerl_world_data:item_spec(ItemId),
+                            TargetPid ! {receive_item, Name, ItemId},
+                            send_line(State, accent, <<"You hand ", IName/binary, " to ", TargetName/binary, ".">>),
+                            {continue, State#{inventory := RestInv}};
+                        _ ->
+                            send_line(State, dim, <<"There is nobody here by that name.">>),
+                            {continue, State}
+                    end;
                 {ok, MobId} ->
                     case uptimerl_mob:give(MobId, Name, ItemId) of
                         {ok, Reply, Rewards} ->
                             send_line(State, accent, Reply),
-                            NextState = apply_rewards(Rewards, State#{inventory := RestInv}),
-                            {continue, NextState};
+                            State1 = apply_rewards(Rewards, State#{inventory := RestInv}),
+                            State2 =
+                                case {MobId, ItemId} of
+                                    {vaelith, harmonic_key} -> grant_deed(dragon_friend, State1);
+                                    _ -> State1
+                                end,
+                            {continue, State2};
                         {error, not_interested} ->
                             send_line(State, dim, <<"They politely decline that item.">>),
                             {continue, State};
@@ -717,10 +1014,15 @@ exec_cmd({attack, Target}, #{room := Room, name := Name, hp := Hp, max_hp := Max
             Atk = player_attack(State),
             Arm = player_armor(State),
             case uptimerl_mob:attack(MobId, Name, Atk, Arm) of
-                {ok, #{message := Msg, player_dmg := PDmg, rewards := Rewards}} ->
+                {ok, #{message := Msg, player_dmg := PDmg, defeated := Defeated, rewards := Rewards}} ->
                     send_line(State, alert, Msg),
                     NewHp = max(0, Hp - PDmg),
-                    State1 = apply_rewards(Rewards, State#{hp := NewHp}),
+                    State0 = apply_rewards(Rewards, State#{hp := NewHp}),
+                    State1 =
+                        case {MobId, Defeated} of
+                            {vaelith, true} -> grant_deed(dragon_slayer, State0);
+                            _ -> State0
+                        end,
                     case NewHp of
                         0 ->
                             %% Player knocked back to Hearth Tavern safely (never drops session!)
@@ -827,6 +1129,7 @@ exec_cmd({read, Target}, State) ->
         <<"monolith">> -> exec_cmd(uptime, State);
         <<"board">> -> exec_cmd(board, State);
         <<"plaque">> -> exec_cmd({examine, <<"plaque">>}, State);
+        <<"observatory">> -> exec_cmd(beam, State);
         _ ->
             case parse_pos_int(Low) of
                 {ok, PostId} ->
@@ -1057,12 +1360,13 @@ maybe_gravity_stair_note(#{tags := Tags}, State) ->
             ok
     end.
 
-player_attack(#{equipment := #{weapon := undefined}}) ->
-    4;
-player_attack(#{equipment := #{weapon := ItemId}}) ->
+player_attack(#{equipment := #{weapon := undefined}} = State) ->
+    4 + maps:get(atk_bonus, State, 0);
+player_attack(#{equipment := #{weapon := ItemId}} = State) ->
+    Bonus = maps:get(atk_bonus, State, 0),
     case uptimerl_world_data:item_spec(ItemId) of
-        {ok, #{power := P}} -> 4 + P;
-        _ -> 4
+        {ok, #{power := P}} -> 4 + P + Bonus;
+        _ -> 4 + Bonus
     end.
 
 player_armor(#{equipment := #{armor := ArmorId, trinket := TrinketId}}) ->
@@ -1100,6 +1404,38 @@ resolve_law_atom(Target0) ->
         end,
     try binary_to_existing_atom(Bin, utf8)
     catch error:badarg -> unknown_law
+    end.
+
+resolve_preset_atom(Mod, PresetBin) ->
+    Presets = uptimerl_law_compiler:presets(Mod),
+    Matches = [P || P <- Presets, atom_to_binary(P, utf8) =:= PresetBin],
+    case Matches of
+        [P | _] -> {ok, P};
+        [] -> error
+    end.
+
+notify_followers(FromRoom, LeaderName, Dir, DestRoom) ->
+    lists:foreach(
+        fun(#{pid := Pid, room := R}) when R =:= FromRoom, Pid =/= self() ->
+                Pid ! {leader_moved, LeaderName, Dir, DestRoom};
+           (_) ->
+                ok
+        end,
+        uptimerl_registry:who()
+    ).
+
+consume_ingredients([], Inv) ->
+    {ok, Inv};
+consume_ingredients([Ing | Rest], Inv) ->
+    case lists:member(Ing, Inv) of
+        true -> consume_ingredients(Rest, lists:delete(Ing, Inv));
+        false -> error
+    end.
+
+grant_deed(Deed, #{deeds := Deeds} = State) ->
+    case lists:member(Deed, Deeds) of
+        true -> State;
+        false -> State#{deeds := [Deed | Deeds]}
     end.
 
 apply_rewards(Rewards, State0) ->
@@ -1153,6 +1489,7 @@ apply_saved_journal(Name, State) ->
                     State#{
                         title := maps:get(title, Journal, maps:get(title, State)),
                         quests := maps:get(quests, Journal, maps:get(quests, State)),
+                        deeds := maps:get(deeds, Journal, maps:get(deeds, State)),
                         coins := maps:get(coins, Journal, maps:get(coins, State)),
                         theme := maps:get(theme, Journal, maps:get(theme, State)),
                         mode := maps:get(mode, Journal, maps:get(mode, State))
@@ -1162,7 +1499,7 @@ apply_saved_journal(Name, State) ->
             end
     end.
 
-save_player_journal(#{name := Name, title := Title, quests := Quests, coins := Coins, theme := Theme, mode := Mode}) ->
+save_player_journal(#{name := Name, title := Title, quests := Quests, deeds := Deeds, coins := Coins, theme := Theme, mode := Mode}) ->
     case whereis(uptimerl_store) of
         undefined ->
             ok;
@@ -1170,6 +1507,7 @@ save_player_journal(#{name := Name, title := Title, quests := Quests, coins := C
             uptimerl_store:save_journal(Name, #{
                 title => Title,
                 quests => Quests,
+                deeds => Deeds,
                 coins => Coins,
                 theme => Theme,
                 mode => Mode

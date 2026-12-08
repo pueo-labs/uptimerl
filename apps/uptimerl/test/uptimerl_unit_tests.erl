@@ -32,6 +32,33 @@ telnet_strips_ansi_escape_injection_test() ->
     ?assertEqual(nomatch, binary:match(Clean, <<7>>)),
     ?assertEqual(<<"say [35mNEON[0m">>, Clean).
 
+telnet_parses_rfc1091_ttype_test() ->
+    T0 = uptimerl_telnet:new(),
+    %% Client says IAC WILL TTYPE(24)
+    {E1, Replies1, T1} = uptimerl_telnet:feed(<<255, 251, 24>>, T0),
+    ?assertEqual([], E1),
+    %% Server replies IAC SB TTYPE SEND(1) IAC SE
+    ?assertEqual(<<255, 250, 24, 1, 255, 240>>, Replies1),
+    %% Client responds IAC SB TTYPE IS(0) "xterm-256color" IAC SE
+    {E2, _R2, T2} = uptimerl_telnet:feed(<<255, 250, 24, 0, "xterm-256color", 255, 240>>, T1),
+    ?assertEqual([{ttype, <<"xterm-256color">>}], E2),
+    ?assertEqual(<<"xterm-256color">>, uptimerl_telnet:ttype(T2)).
+
+cmd_v020_verbs_test() ->
+    ?assertEqual({map, region}, uptimerl_cmd:parse(<<"map">>, #{})),
+    ?assertEqual({map, world}, uptimerl_cmd:parse(<<"map world">>, #{})),
+    ?assertEqual({tell, <<"Bob">>, <<"meet at gate">>}, uptimerl_cmd:parse(<<"t Bob meet at gate">>, #{})),
+    ?assertEqual({reply, <<"on my way">>}, uptimerl_cmd:parse(<<"r on my way">>, #{})),
+    ?assertEqual({follow, <<"Alice">>}, uptimerl_cmd:parse(<<"follow Alice">>, #{})),
+    ?assertEqual(unfollow, uptimerl_cmd:parse(<<"unfollow">>, #{})),
+    ?assertEqual({attune, <<"gravity">>, <<"low_g">>}, uptimerl_cmd:parse(<<"attune gravity low_g">>, #{})),
+    ?assertEqual({craft, <<"tonic">>}, uptimerl_cmd:parse(<<"craft tonic">>, #{})),
+    ?assertEqual(recipes, uptimerl_cmd:parse(<<"recipes">>, #{})),
+    ?assertEqual({turn, <<"valve">>}, uptimerl_cmd:parse(<<"turn valve">>, #{})),
+    ?assertEqual(beam, uptimerl_cmd:parse(<<"beam">>, #{})),
+    ?assertEqual(deeds, uptimerl_cmd:parse(<<"deeds">>, #{})),
+    ?assertEqual({compare, <<"wrench">>}, uptimerl_cmd:parse(<<"compare wrench">>, #{})).
+
 render_phosphor_palettes_respect_color_rule_test() ->
     Plain = iolist_to_binary(uptimerl_render:style(title, <<"Hello">>, plain)),
     ?assertEqual(<<"Hello">>, Plain),

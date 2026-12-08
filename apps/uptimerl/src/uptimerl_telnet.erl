@@ -6,7 +6,8 @@
     new/0,
     greeting_negotiation/0,
     feed/2,
-    size/1
+    size/1,
+    ttype/1
 ]).
 
 -export_type([state/0, event/0]).
@@ -27,12 +28,14 @@
     line := binary(),
     sub := binary(),
     width := pos_integer(),
-    height := pos_integer()
+    height := pos_integer(),
+    ttype := binary()
 }.
 
 -type event() ::
     {line, binary()}
-    | {naws, pos_integer(), pos_integer()}.
+    | {naws, pos_integer(), pos_integer()}
+    | {ttype, binary()}.
 
 -spec new() -> state().
 new() ->
@@ -41,17 +44,24 @@ new() ->
         line => <<>>,
         sub => <<>>,
         width => ?DEFAULT_COLS,
-        height => ?DEFAULT_ROWS
+        height => ?DEFAULT_ROWS,
+        ttype => <<"unknown">>
     }.
 
 -spec greeting_negotiation() -> binary().
 greeting_negotiation() ->
-    %% Politely offer NAWS (RFC 1073). Clients that ignore it default to 80x24.
-    <<?TELNET_IAC, ?TELNET_DO, ?TELNET_OPT_NAWS>>.
+    %% Politely offer NAWS (RFC 1073) and TTYPE (RFC 1091).
+    %% Clients that ignore them default silently to 80x24 / unknown.
+    <<?TELNET_IAC, ?TELNET_DO, ?TELNET_OPT_NAWS,
+      ?TELNET_IAC, ?TELNET_DO, ?TELNET_OPT_TTYPE>>.
 
 -spec size(state()) -> {pos_integer(), pos_integer()}.
 size(#{width := W, height := H}) ->
     {W, H}.
+
+-spec ttype(state()) -> binary().
+ttype(#{ttype := T}) ->
+    T.
 
 -spec feed(binary(), state()) -> {[event()], binary(), state()}.
 feed(Bin, State) when is_binary(Bin) ->
@@ -112,8 +122,13 @@ feed_bytes(<<Byte, Rest/binary>>, #{mode := iac} = State, Events, Replies) ->
 feed_bytes(<<Opt, Rest/binary>>, #{mode := iac_will} = State, Events, Replies) ->
     NewReplies =
         case Opt of
-            ?TELNET_OPT_NAWS -> Replies;
-            _ -> [<<?TELNET_IAC, ?TELNET_DONT, Opt>> | Replies]
+            ?TELNET_OPT_NAWS ->
+                Replies;
+            ?TELNET_OPT_TTYPE ->
+                %% Request terminal type string: IAC SB TTYPE SEND(1) IAC SE
+                [<<?TELNET_IAC, ?TELNET_SB, ?TELNET_OPT_TTYPE, 1, ?TELNET_IAC, ?TELNET_SE>> | Replies];
+            _ ->
+                [<<?TELNET_IAC, ?TELNET_DONT, Opt>> | Replies]
         end,
     feed_bytes(Rest, State#{mode := data}, Events, NewReplies);
 feed_bytes(<<_Opt, Rest/binary>>, #{mode := iac_wont} = State, Events, Replies) ->
@@ -153,8 +168,18 @@ handle_subneg(<<?TELNET_OPT_NAWS, W:16/big-unsigned-integer, H:16/big-unsigned-i
     Width = clamp_dim(W, ?DEFAULT_COLS, 40, 160),
     Height = clamp_dim(H, ?DEFAULT_ROWS, 12, 80),
     {[{naws, Width, Height} | Events], State#{width := Width, height := Height}};
+handle_subneg(<<?TELNET_OPT_TTYPE, 0, Raw/binary>>, State, Events) ->
+    Clean = sanitize_ascii(Raw, 32),
+    case Clean of
+        <<>> -> {Events, State};
+        _ -> {[{ttype, Clean} | Events], State#{ttype := Clean}}
+    end;
 handle_subneg(_Other, State, Events) ->
     {Events, State}.
+
+sanitize_ascii(Bin, MaxLen) ->
+    Bytes = [B || <<B>> <= Bin, B >= 32, B =< 126],
+    list_to_binary(lists:sublist(Bytes, MaxLen)).
 
 clamp_dim(0, Default, _Min, _Max) -> Default;
 clamp_dim(Val, _Default, Min, _Max) when Val < Min -> Min;

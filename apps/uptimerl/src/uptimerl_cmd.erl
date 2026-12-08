@@ -16,31 +16,42 @@
     empty
     | {look, binary()}
     | {move, north | south | east | west | up | down}
-    | map
+    | {map, region | world}
     | where
     | exits
     | weather
     | {say, binary()}
     | {emote, binary()}
     | {shout, binary()}
+    | {tell, binary(), binary()}
+    | {reply, binary()}
+    | {follow, binary()}
+    | unfollow
     | who
     | uptime
     | chronicle
     | laws
     | {inspect, binary()}
+    | {attune, binary(), binary()}
     | loom
+    | beam
     | inventory
     | status
     | quests
+    | deeds
     | {get, binary()}
     | {drop, binary(), ground | parapet}
     | {examine, binary()}
+    | {compare, binary()}
     | {equip, binary()}
     | {unequip, binary()}
     | {use, binary()}
     | {light, binary()}
     | {extinguish, binary()}
     | {weigh, binary()}
+    | recipes
+    | {craft, binary()}
+    | {turn, binary()}
     | {talk, binary()}
     | {give, binary(), binary()}
     | list_shop
@@ -137,7 +148,13 @@ dispatch(<<"go">>, Dir) ->
     end;
 dispatch(<<"l">>, Arg) -> {look, Arg};
 dispatch(<<"look">>, Arg) -> {look, Arg};
-dispatch(<<"map">>, _) -> map;
+dispatch(<<"map">>, Arg) ->
+    case string:lowercase(Arg) of
+        <<"world">> -> {map, world};
+        <<"atlas">> -> {map, world};
+        _ -> {map, region}
+    end;
+dispatch(<<"atlas">>, _) -> {map, world};
 dispatch(<<"where">>, _) -> where;
 dispatch(<<"exits">>, _) -> exits;
 dispatch(<<"weather">>, _) -> weather;
@@ -148,13 +165,23 @@ dispatch(<<"emote">>, Arg) -> {emote, Arg};
 dispatch(<<"me">>, Arg) -> {emote, Arg};
 dispatch(<<"shout">>, Arg) -> {shout, Arg};
 dispatch(<<"yell">>, Arg) -> {shout, Arg};
+dispatch(<<"t">>, Arg) -> parse_tell(Arg);
+dispatch(<<"tell">>, Arg) -> parse_tell(Arg);
+dispatch(<<"whisper">>, Arg) -> parse_tell(Arg);
+dispatch(<<"r">>, Arg) -> {reply, Arg};
+dispatch(<<"reply">>, Arg) -> {reply, Arg};
+dispatch(<<"follow">>, Arg) -> {follow, Arg};
+dispatch(<<"unfollow">>, _) -> unfollow;
 dispatch(<<"who">>, _) -> who;
 dispatch(<<"uptime">>, _) -> uptime;
 dispatch(<<"chronicle">>, _) -> chronicle;
 dispatch(<<"laws">>, _) -> laws;
 dispatch(<<"inspect">>, Arg) -> {inspect, Arg};
+dispatch(<<"attune">>, Arg) -> parse_attune(Arg);
 dispatch(<<"loom">>, _) -> loom;
 dispatch(<<"sense">>, _) -> loom;
+dispatch(<<"beam">>, _) -> beam;
+dispatch(<<"vm">>, _) -> beam;
 dispatch(<<"i">>, _) -> inventory;
 dispatch(<<"inv">>, _) -> inventory;
 dispatch(<<"inventory">>, _) -> inventory;
@@ -163,6 +190,8 @@ dispatch(<<"stat">>, _) -> status;
 dispatch(<<"score">>, _) -> status;
 dispatch(<<"quests">>, _) -> quests;
 dispatch(<<"quest">>, _) -> quests;
+dispatch(<<"deeds">>, _) -> deeds;
+dispatch(<<"achievements">>, _) -> deeds;
 dispatch(<<"g">>, Arg) -> {get, Arg};
 dispatch(<<"get">>, Arg) -> {get, Arg};
 dispatch(<<"take">>, Arg) -> {get, Arg};
@@ -170,6 +199,8 @@ dispatch(<<"drop">>, Arg) -> parse_drop(Arg);
 dispatch(<<"ex">>, Arg) -> {examine, Arg};
 dispatch(<<"exam">>, Arg) -> {examine, Arg};
 dispatch(<<"examine">>, Arg) -> {examine, Arg};
+dispatch(<<"compare">>, Arg) -> {compare, Arg};
+dispatch(<<"cmp">>, Arg) -> {compare, Arg};
 dispatch(<<"eq">>, Arg) -> {equip, Arg};
 dispatch(<<"equip">>, Arg) -> {equip, Arg};
 dispatch(<<"wear">>, Arg) -> {equip, Arg};
@@ -184,6 +215,10 @@ dispatch(<<"light">>, Arg) -> {light, Arg};
 dispatch(<<"extinguish">>, Arg) -> {extinguish, Arg};
 dispatch(<<"douse">>, Arg) -> {extinguish, Arg};
 dispatch(<<"weigh">>, Arg) -> {weigh, Arg};
+dispatch(<<"recipes">>, _) -> recipes;
+dispatch(<<"craft">>, Arg) -> {craft, Arg};
+dispatch(<<"forge">>, Arg) -> {craft, Arg};
+dispatch(<<"turn">>, Arg) -> {turn, Arg};
 dispatch(<<"talk">>, Arg) -> {talk, Arg};
 dispatch(<<"speak">>, Arg) -> {talk, Arg};
 dispatch(<<"ask">>, Arg) -> {talk, Arg};
@@ -254,6 +289,14 @@ parse_post(Arg) ->
             {post, string:trim(Only), <<>>}
     end.
 
+parse_tell(Arg) ->
+    {Target, Msg} = split_first_word(Arg),
+    {tell, Target, Msg}.
+
+parse_attune(Arg) ->
+    {Law, Preset} = split_first_word(Arg),
+    {attune, string:lowercase(Law), string:lowercase(Preset)}.
+
 join_spaces(List) ->
     iolist_to_binary(lists:join(<<" ">>, List)).
 
@@ -267,12 +310,12 @@ split_first_word(Bin) ->
 known_verbs() ->
     [
         <<"look">>, <<"north">>, <<"south">>, <<"east">>, <<"west">>, <<"up">>, <<"down">>,
-        <<"map">>, <<"where">>, <<"exits">>, <<"weather">>, <<"time">>,
-        <<"say">>, <<"emote">>, <<"shout">>, <<"who">>,
-        <<"uptime">>, <<"chronicle">>, <<"laws">>, <<"inspect">>, <<"loom">>,
-        <<"inventory">>, <<"status">>, <<"quests">>, <<"get">>, <<"drop">>,
-        <<"examine">>, <<"equip">>, <<"unequip">>, <<"use">>, <<"light">>,
-        <<"extinguish">>, <<"weigh">>, <<"talk">>, <<"give">>, <<"list">>,
+        <<"map">>, <<"atlas">>, <<"where">>, <<"exits">>, <<"weather">>, <<"time">>,
+        <<"say">>, <<"emote">>, <<"shout">>, <<"tell">>, <<"reply">>, <<"follow">>, <<"unfollow">>, <<"who">>,
+        <<"uptime">>, <<"chronicle">>, <<"laws">>, <<"inspect">>, <<"attune">>, <<"loom">>, <<"beam">>,
+        <<"inventory">>, <<"status">>, <<"quests">>, <<"deeds">>, <<"get">>, <<"drop">>,
+        <<"examine">>, <<"compare">>, <<"equip">>, <<"unequip">>, <<"use">>, <<"light">>,
+        <<"extinguish">>, <<"weigh">>, <<"recipes">>, <<"craft">>, <<"turn">>, <<"talk">>, <<"give">>, <<"list">>,
         <<"buy">>, <<"sell">>, <<"attack">>, <<"flee">>, <<"poke">>, <<"ring">>,
         <<"rest">>, <<"board">>, <<"post">>, <<"read">>, <<"theme">>, <<"mode">>,
         <<"alias">>, <<"unalias">>, <<"history">>, <<"help">>, <<"quit">>

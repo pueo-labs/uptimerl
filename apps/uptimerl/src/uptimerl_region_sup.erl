@@ -2,12 +2,34 @@
 
 -behaviour(supervisor).
 
--export([start_link/1, init/1]).
+-export([start_link/1, add_room/2, init/1]).
 
 -spec start_link(map()) -> {ok, pid()} | {error, term()}.
 start_link(#{id := RegionId} = RegionSpec) ->
     SupName = region_sup_name(RegionId),
     supervisor:start_link({local, SupName}, ?MODULE, RegionSpec).
+
+-spec add_room(atom(), map()) -> {ok, pid()} | {error, term()}.
+add_room(RegionId, RoomSpec) ->
+    SupName = region_sup_name(RegionId),
+    case whereis(SupName) of
+        undefined ->
+            {error, {unknown_region, RegionId}};
+        _Pid ->
+            ChildSpec = #{
+                id => {room, maps:get(id, RoomSpec)},
+                start => {uptimerl_room, start_link, [RoomSpec]},
+                restart => permanent,
+                shutdown => 5000,
+                type => worker,
+                modules => [uptimerl_room]
+            },
+            case supervisor:start_child(SupName, ChildSpec) of
+                {ok, ChildPid} -> {ok, ChildPid};
+                {error, {already_started, ChildPid}} -> {ok, ChildPid};
+                {error, Reason} -> {error, Reason}
+            end
+    end.
 
 -spec init(map()) -> {ok, {supervisor:sup_flags(), [supervisor:child_spec()]}}.
 init(#{id := RegionId, intensity := Intensity, period := Period}) ->

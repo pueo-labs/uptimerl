@@ -55,7 +55,13 @@ uptimerl:shift_law(law_time, twilight).
 %% Trigger a real supervised mob crash to verify recovery and announcements
 uptimerl:poke_crash(paradox_golem).
 
-%% Inspect recent chronicle events
+%% Dynamically spawn a brand-new room under a running region supervisor and wire exits live
+uptimerl:add_room(#{id => signal_alcove, region => switchyard, title => <<"The Signal Alcove">>,
+    desc => <<"A newly welded brass alcove.">>, exits => #{}, coords => {0, -1, 0}}).
+uptimerl:link_rooms(switchyard_gate, north, signal_alcove).
+
+%% Inspect live BEAM VM telemetry and recent chronicle events
+uptimerl:beam_stats().
 uptimerl_chronicle:recent_events(10).
 ```
 

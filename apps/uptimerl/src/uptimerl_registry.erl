@@ -12,6 +12,7 @@
     unregister_session/1,
     lookup_room/1,
     lookup_mob/1,
+    lookup_session/1,
     all_rooms/0,
     all_mobs/0,
     who/0,
@@ -66,6 +67,14 @@ lookup_room(RoomId) ->
 lookup_mob(MobId) ->
     case ets:lookup(?TAB, {mob, MobId}) of
         [{{mob, MobId}, #{pid := Pid}}] -> {ok, Pid};
+        [] -> error
+    end.
+
+-spec lookup_session(binary()) -> {ok, #{name := binary(), room := atom(), pid := pid()}} | error.
+lookup_session(Name) ->
+    Key = string:lowercase(string:trim(Name)),
+    case ets:lookup(?TAB, {session, Key}) of
+        [{{session, Key}, Info}] -> {ok, Info};
         [] -> error
     end.
 

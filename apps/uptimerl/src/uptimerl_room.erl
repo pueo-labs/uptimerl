@@ -18,6 +18,7 @@
     mob_leave/2,
     mobs_here/1,
     exits/1,
+    add_exit/3,
     info/1,
     broadcast/2,
     broadcast_except/3,
@@ -100,6 +101,10 @@ exits(RoomId) ->
         {ok, Exits} -> Exits;
         {error, _} -> #{}
     end.
+
+-spec add_exit(atom(), atom(), atom()) -> ok | {error, term()}.
+add_exit(RoomId, Dir, DestRoom) ->
+    call_room(RoomId, {add_exit, Dir, DestRoom}).
 
 -spec info(atom()) -> {ok, map()} | {error, term()}.
 info(RoomId) ->
@@ -253,6 +258,13 @@ handle_call(mobs_here, _From, #{mobs := Mobs} = State) ->
 
 handle_call(exits, _From, #{exits := Exits} = State) ->
     {reply, {ok, Exits}, State};
+
+handle_call({add_exit, Dir, DestRoom}, _From, #{exits := Exits, players := Players} = State) ->
+    NewExits = maps:put(Dir, DestRoom, Exits),
+    Msg = iolist_to_binary(io_lib:format(
+        "A hidden passage grinds open to the ~p (~p)!", [Dir, DestRoom])),
+    notify_players(Players, accent, Msg),
+    {reply, ok, State#{exits := NewExits}};
 
 handle_call(info, _From, State) ->
     {reply, {ok, room_meta(State)}, State}.

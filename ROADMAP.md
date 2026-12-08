@@ -67,5 +67,16 @@ Built in disciplined waves, each with runnable exit criteria. Every wave strictl
 
 ## Wave 6: Operational hardening and LAN/TLS recipe
 
-- Full verification pass: `audit.escript`, `rebar3 compile`, `rebar3 eunit`, `rebar3 ct`, `rebar3 dialyzer`, `rebar3 xref`, and live telnet smoke session.
-- Document optional LAN/internet binding with explicit cleartext warning and an external TLS-terminating proxy recipe (`docs/operations.md`).
+- Full verification pass: `audit.escript`, `rebar3 compile`, `rebar3 eunit`, `rebar3 ct`, `rebar3 dialyzer`, `rebar3 xref`, and `rebar3 release`.
+- Document optional LAN/internet binding with explicit cleartext warning and an external TLS-terminating proxy recipe ([docs/operations.md](docs/operations.md)).
+
+## Wave 7: Dynamic world expansion, co-op social, crafting, and BEAM observatory (v0.2.0)
+
+- Dynamic runtime room spawning (`uptimerl:add_room/1`, `uptimerl:link_rooms/3`) via `supervisor:start_child/2` under live region supervisors, plus the in-world Whispering Valve puzzle (`turn valve` in `sunken_cistern`) spawning the hidden 13th room (`loom_sanctum`).
+- Live 2D spatial ASCII minimap (`map`) grouped by elevation and full world atlas (`map world`).
+- BEAM Observatory (`beam`, `read observatory`) exposing live OTP/ERTS version, scheduler count, process counts, memory breakdown, reductions, and GC stats.
+- Co-op social and trading: private `tell`/`reply`, automatic party movement (`follow`/`unfollow`), and player-to-player `give`.
+- Tinker's Workbench crafting (`recipes`, `craft`), gear `compare`, persistent achievements (`deeds`), RFC 1091 TTYPE detection, and endgame Keeper of the Loom law attuning (`attune <law> <preset>` in `archive_hall`).
+- Release `0.2.0` with a full `0.1.0 -> 0.2.0` `soft_purge`-only `.appup.src`.
+
+**Exit:** all 11 EUnit tests and 13 Common Test suites pass locally and in CI on `ubuntu-latest`, with zero warnings from `audit.escript`, `compile`, `xref`, and `dialyzer`.

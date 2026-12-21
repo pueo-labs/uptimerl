@@ -1,0 +1,26 @@
+# x86_64 only. Build from the repository root:
+#   docker build -f deploy/Containerfile -t uptimerl .
+FROM ubuntu:26.04 AS build
+ARG OTP_VERSION=29.2.1
+ARG REBAR3_VERSION=3.28.1
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates curl libncurses6 libssl3t64 libstdc++6
+WORKDIR /src
+COPY deploy/toolchain.sh deploy/
+RUN bash deploy/toolchain.sh "$OTP_VERSION" "$REBAR3_VERSION" /tools
+COPY . .
+RUN PATH="/tools/bin:/tools/otp-$OTP_VERSION/bin:$PATH" rebar3 release
+
+FROM ubuntu:26.04
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libncurses6 libssl3t64 libstdc++6 \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --system --uid 10001 --home-dir /world --create-home uptimerl
+COPY --from=build /src/_build/default/rel/uptimerl /opt/uptimerl
+ENV UPTIMERL_HOME=/world UPTIMERL_CONFIG=/opt/uptimerl/etc/container.config LANG=C.UTF-8
+USER uptimerl
+WORKDIR /world
+VOLUME /world
+EXPOSE 4000
+ENTRYPOINT ["/opt/uptimerl/bin/uptimerl"]
+CMD ["foreground"]

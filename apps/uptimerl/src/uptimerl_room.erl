@@ -146,6 +146,12 @@ broadcast(RoomId, Msg) ->
         error -> ok
     end.
 
+overhear(RoomId, Speaker, Msg) ->
+    case uptimerl_registry:lookup_room(RoomId) of
+        {ok, Pid} -> gen_server:cast(Pid, {overhear, Speaker, Msg});
+        error -> ok
+    end.
+
 -spec broadcast_except(atom(), binary(), binary()) -> ok.
 broadcast_except(RoomId, ExcludeName, Msg) ->
     case uptimerl_registry:lookup_room(RoomId) of
@@ -232,22 +238,22 @@ handle_call({look, HasLight}, _From, State) ->
 
 handle_call({say, Speaker, Text}, _From, #{players := Players, tags := Tags} = State) ->
     Formatted = law_speech:format_speech(Speaker, Text, Tags),
-    notify_players(Players, normal, Formatted),
+    notify_chat(Players, normal, Speaker, Formatted),
     {reply, ok, State};
 
 handle_call({emote, Speaker, Action}, _From, #{players := Players} = State) ->
     Formatted = <<Speaker/binary, " ", Action/binary>>,
-    notify_players(Players, accent, Formatted),
+    notify_chat(Players, accent, Speaker, Formatted),
     {reply, ok, State};
 
 handle_call({shout, Speaker, Text}, _From, #{players := Players, exits := Exits, title := Title} = State) ->
     Msg = <<Speaker/binary, " shouts: \"", Text/binary, "\"">>,
-    notify_players(Players, alert, Msg),
+    notify_chat(Players, alert, Speaker, Msg),
     case erlang:apply(law_speech, shout_reaches_adjacent, []) of
         true ->
             AdjMsg = <<"From ", Title/binary, ", ", Speaker/binary, " shouts: \"", Text/binary, "\"">>,
             lists:foreach(
-                fun(AdjId) -> broadcast(AdjId, AdjMsg) end,
+                fun(AdjId) -> overhear(AdjId, Speaker, AdjMsg) end,
                 maps:values(Exits)
             );
         false ->
@@ -347,6 +353,10 @@ handle_cast(replenish, #{items := Items, seed_items := Seeds, players := Players
             ),
             {noreply, State#{items := Items ++ Missing}}
     end;
+
+handle_cast({overhear, Speaker, Msg}, #{players := Players} = State) ->
+    notify_chat(Players, normal, Speaker, Msg),
+    {noreply, State};
 
 handle_cast({broadcast, Role, Msg}, #{players := Players} = State) ->
     notify_players(Players, Role, Msg),
@@ -479,6 +489,14 @@ match_ground_item(Query, Items) ->
         {ok, ItemId} -> {ok, ItemId, lists:delete(ItemId, Items)};
         error -> error
     end.
+
+%% What a player said, kept apart from what the world says so that it can be
+%% labelled and muted.
+notify_chat(Players, Role, Speaker, Msg) ->
+    maps:foreach(
+        fun(_Name, Pid) -> Pid ! {chat, Role, Speaker, Msg} end,
+        Players
+    ).
 
 notify_players(Players, Role, Msg) ->
     maps:foreach(

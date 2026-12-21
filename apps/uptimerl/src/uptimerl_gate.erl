@@ -1,0 +1,217 @@
+-module(uptimerl_gate).
+
+-behaviour(gen_server).
+
+%% Who may enter an invite-only world, and what players have reported.
+%%
+%% Everything here lives in memory. A restart withdraws every invitation and
+%% makes a new host code, so an old code never works by accident. Codes are kept
+%% only as hashes, and are hashed before they enter a message.
+
+-export([
+    start_link/0,
+    required/0,
+    invite/3,
+    redeem/1,
+    invites/0,
+    revoke/1,
+    kick/1,
+    report/3,
+    reports/0
+]).
+
+-export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2, code_change/3]).
+
+-export_type([role/0]).
+-type role() :: guest | host.
+
+-define(MAX_INVITES, 200).
+-define(MAX_REPORTS, 50).
+
+-spec start_link() -> {ok, pid()} | {error, term()}.
+start_link() ->
+    gen_server:start_link({local, ?MODULE}, ?MODULE, [], []).
+
+-spec required() -> boolean().
+required() ->
+    uptimerl_config:invites().
+
+%% Returns the code once. Seats is how many may be inside at the same time.
+-spec invite(role(), pos_integer(), pos_integer()) ->
+    {ok, #{id := pos_integer(), code := binary()}} | {error, not_required | too_many | unavailable}.
+invite(Role, Seats, Hours) ->
+    Code = new_code(),
+    case call({invite, Role, Seats, Hours, hash(Code)}) of
+        {ok, Id} -> {ok, #{id => Id, code => Code}};
+        {error, _} = Err -> Err
+    end.
+
+%% Called by a session. The seat is freed when that process ends.
+-spec redeem(binary()) -> {ok, #{id := pos_integer(), role := role()}} | {error, invalid | full | unavailable}.
+redeem(Code) ->
+    call({redeem, self(), hash(Code)}).
+
+-spec invites() -> [map()].
+invites() ->
+    list(call(invites)).
+
+%% Withdraws an invitation and removes everyone who used it.
+-spec revoke(pos_integer()) -> {ok, Removed :: non_neg_integer()} | {error, unknown | unavailable}.
+revoke(Id) ->
+    call({revoke, Id}).
+
+%% Removes one player. Their invitation goes too, unless others share it.
+-spec kick(pid()) -> {ok, withdrawn | {shared, pos_integer()} | no_invitation} | {error, unavailable}.
+kick(Pid) ->
+    call({kick, Pid}).
+
+-spec report(binary(), binary(), binary()) -> ok | {error, unavailable}.
+report(From, About, Reason) ->
+    call({report, From, About, Reason}).
+
+-spec reports() -> [map()].
+reports() ->
+    list(call(reports)).
+
+call(Request) ->
+    try
+        gen_server:call(?MODULE, Request)
+    catch
+        exit:_ -> {error, unavailable}
+    end.
+
+list(L) when is_list(L) -> L;
+list({error, _}) -> [].
+
+init([]) ->
+    State = #{next => 1, invites => #{}, seats => #{}, reports => []},
+    case required() of
+        true -> {ok, host_invite(State)};
+        false -> {ok, State}
+    end.
+
+%% The first host has nobody to ask, so their code goes to a private file.
+host_invite(State) ->
+    Code = new_code(),
+    File = application:get_env(uptimerl, host_invite_file, "data/host-invite.txt"),
+    Written =
+        maybe
+            ok ?= filelib:ensure_dir(File),
+            ok ?= file:write_file(File, <<>>),
+            ok ?= file:change_mode(File, 8#600),
+            file:write_file(File, [Code, "\n"])
+        end,
+    case Written of
+        ok ->
+            {_, Next} = add(host, 2, infinity, hash(Code), State),
+            logger:notice("This world is invite-only. The host's code is in ~ts", [File]),
+            Next;
+        {error, Reason} ->
+            logger:error("cannot write the host's code to ~ts: ~ts", [File, file:format_error(Reason)]),
+            State
+    end.
+
+handle_call({invite, Role, Seats, Hours, Hash}, _From, #{invites := Invites} = State0) ->
+    State = #{invites := Live} = State0#{invites := maps:filter(fun(_, I) -> usable(I, State0) end, Invites)},
+    case {required(), map_size(Live) < ?MAX_INVITES} of
+        {false, _} ->
+            {reply, {error, not_required}, State};
+        {true, false} ->
+            {reply, {error, too_many}, State};
+        {true, true} ->
+            {Id, Next} = add(Role, Seats, now_s() + Hours * 3600, Hash, State),
+            {reply, {ok, Id}, Next}
+    end;
+handle_call({redeem, Pid, Hash}, _From, #{invites := Invites, seats := Taken} = State) ->
+    case maps:to_list(maps:filter(fun(_, #{hash := H} = I) -> H =:= Hash andalso not expired(I) end, Invites)) of
+        [{Id, #{seats := Seats, role := Role}}] ->
+            case length(inside(Id, State)) < Seats of
+                true ->
+                    Ref = erlang:monitor(process, Pid),
+                    {reply, {ok, #{id => Id, role => Role}}, State#{seats := Taken#{Ref => {Pid, Id}}}};
+                false ->
+                    {reply, {error, full}, State}
+            end;
+        [] ->
+            {reply, {error, invalid}, State}
+    end;
+handle_call(invites, _From, #{invites := Invites} = State) ->
+    List = [
+        #{id => Id, role => Role, seats => Seats, inside => length(inside(Id, State)), hours_left => hours_left(Exp)}
+        || {Id, #{role := Role, seats := Seats, expires := Exp} = I} <- lists:sort(maps:to_list(Invites)), usable(I, State)
+    ],
+    {reply, List, State};
+handle_call({revoke, Id}, _From, #{invites := Invites} = State) ->
+    case maps:take(Id, Invites) of
+        {_, Rest} ->
+            Pids = inside(Id, State),
+            lists:foreach(fun remove/1, Pids),
+            {reply, {ok, length(Pids)}, State#{invites := Rest}};
+        error ->
+            {reply, {error, unknown}, State}
+    end;
+handle_call({kick, Pid}, _From, #{invites := Invites, seats := Taken} = State) ->
+    ok = remove(Pid),
+    case [Id || {P, Id} <- maps:values(Taken), P =:= Pid] of
+        [] ->
+            {reply, {ok, no_invitation}, State};
+        [Id | _] ->
+            case inside(Id, State) of
+                [Pid] -> {reply, {ok, withdrawn}, State#{invites := maps:remove(Id, Invites)}};
+                _ -> {reply, {ok, {shared, Id}}, State}
+            end
+    end;
+handle_call({report, From, About, Reason}, _From, #{reports := Reports} = State) ->
+    Report = #{from => From, about => About, reason => Reason, at => now_s()},
+    {reply, ok, State#{reports := lists:sublist([Report | Reports], ?MAX_REPORTS)}};
+handle_call(reports, _From, #{reports := Reports} = State) ->
+    Now = now_s(),
+    {reply, [maps:put(minutes_ago, (Now - At) div 60, maps:remove(at, R)) || #{at := At} = R <- Reports], State}.
+
+handle_cast(_Msg, State) ->
+    {noreply, State}.
+
+handle_info({'DOWN', Ref, process, _Pid, _Reason}, #{seats := Taken} = State) ->
+    {noreply, State#{seats := maps:remove(Ref, Taken)}};
+handle_info(_Info, State) ->
+    {noreply, State}.
+
+terminate(_Reason, _State) ->
+    ok.
+
+code_change(_OldVsn, State, _Extra) ->
+    {ok, State}.
+
+add(Role, Seats, Expires, Hash, #{next := Id, invites := Invites} = State) ->
+    Invite = #{role => Role, seats => Seats, expires => Expires, hash => Hash},
+    {Id, State#{next := Id + 1, invites := Invites#{Id => Invite}}}.
+
+inside(Id, #{seats := Taken}) ->
+    [Pid || {Pid, I} <- maps:values(Taken), I =:= Id].
+
+%% An expired invitation admits nobody new, but its guests may finish.
+usable(#{hash := _} = Invite, #{invites := Invites} = State) ->
+    not expired(Invite) orelse
+        lists:any(fun({Id, I}) -> I =:= Invite andalso inside(Id, State) =/= [] end, maps:to_list(Invites)).
+
+expired(#{expires := infinity}) -> false;
+expired(#{expires := At}) -> now_s() >= At.
+
+hours_left(infinity) -> infinity;
+hours_left(At) -> max(0, (At - now_s() + 3599) div 3600).
+
+remove(Pid) ->
+    Pid ! removed_by_host,
+    ok.
+
+now_s() ->
+    erlang:monotonic_time(second).
+
+%% 80 random bits, grouped so a person can read it out.
+new_code() ->
+    Hex = binary:encode_hex(crypto:strong_rand_bytes(10), lowercase),
+    iolist_to_binary(lists:join(<<"-">>, [binary:part(Hex, At, 5) || At <- [0, 5, 10, 15]])).
+
+hash(Code) ->
+    Plain = << <<C>> || <<C>> <= string:lowercase(Code), C =/= $-, C =/= $\s >>,
+    crypto:hash(sha256, Plain).

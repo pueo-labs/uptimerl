@@ -39,6 +39,9 @@ uptimerl_sup (one_for_one)
 +-- uptimerl_session_sup (simple_one_for_one)
 |     +-- uptimerl_session (gen_server, transient; exits normal on quit/disconnect)
 |
++-- uptimerl_gate (gen_server, permanent)
+|     Invitations as hashes, who used them, and reports to the host. Memory only
+|
 +-- uptimerl_listener (gen_server, permanent)
       Single gen_tcp listening socket (default {ip, {127,0,0,1}}, port 4000)
 ```
@@ -103,4 +106,5 @@ Rooms (`uptimerl_room`), mobs (`uptimerl_mob`), and sessions (`uptimerl_session`
 
 - **No global world lock.** Rooms process commands independently in parallel. Movement between rooms uses a deterministic leave-then-enter protocol with monitor-backed cleanup if a session vanishes mid-step.
 - **Input bounds.** Sessions enforce a maximum input line length (512 bytes) and a maximum chained command count per line (8 commands) so runaway clients or agents cannot flood mailboxes.
+- **Private talk.** What players say travels as its own message, so it can be labelled and muted. `uptimerl_log` removes messages, state and arguments from crash reports before they reach a log.
 - **Pure OTP storage.** ETS tables owned by `uptimerl_registry` and `uptimerl_chronicle` provide fast read concurrency for `who`, `map`, `uptime`, and `loom`. Optional disk persistence uses OTP `dets` in `data/` when enabled in `sys.config`, keeping noticeboard posts and player journals across host restarts while always resetting the node uptime clock honestly to zero.

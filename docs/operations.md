@@ -49,7 +49,7 @@ Use `remote` with a certificate for the name players will type:
 
 Players connect with `pqtelnet.escript world.example 4000`, plus `--ca FILE` if your certificate comes from a private authority. One address may hold 16 places (`max_per_address`) out of 128 (`max_sessions`), and a player who is idle for 30 minutes (`idle_ms`) gives theirs up. Everyone behind one home router shares an address, so raise the limit for a larger group in one place.
 
-Invitations and moderation tools do not exist yet ([#7](https://github.com/pueo-labs/uptimerl/issues/7)), so anyone who can reach the port can play. Use a private network you trust.
+A remote world is always invite-only. On every start it writes a new host code to `data/host-invite.txt` (`host_invite_file`), and the host invites everyone else from inside the world. `uptimerl:invite(guest, 1, 24).` in the console does the same for one person and 24 hours. See [gatherings.md](gatherings.md).
 
 ### Renewing a certificate
 

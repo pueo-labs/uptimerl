@@ -36,6 +36,8 @@ init([]) ->
             type => supervisor,
             modules => [uptimerl_session_sup]
         },
+        %% After the sessions, so losing it withdraws invitations but removes nobody.
+        worker(uptimerl_gate),
         worker(uptimerl_listener),
         %% Last, so an interrupted law upgrade restarts only the law manager and
         %% never the sessions, rooms or listener started before it.

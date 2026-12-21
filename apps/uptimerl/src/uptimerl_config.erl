@@ -9,7 +9,7 @@
 
 -include("uptimerl.hrl").
 
--export([load/0, limits/0]).
+-export([load/0, limits/0, invites/0]).
 -export_type([config/0, profile/0]).
 
 -type profile() :: secure | retro | remote.
@@ -30,6 +30,7 @@ load() ->
         fun() -> check_profile(Profile) end,
         fun() -> check_address(Profile, Ip) end,
         fun() -> check_local_names(Profile, env(trust_local_names, false)) end,
+        fun() -> check_invites(Profile, env(invites, Profile =:= remote)) end,
         fun() -> check_groups(Profile) end
     ],
     case first_error(Checks) of
@@ -49,6 +50,11 @@ load() ->
         {error, Msg} ->
             {error, Msg}
     end.
+
+%% Whether players need an invitation. Always true for a remote world.
+-spec invites() -> boolean().
+invites() ->
+    env(invites, env(profile, secure) =:= remote).
 
 %% Strangers can reach a remote world, so one address may not hold every place
 %% and an idle player gives theirs up. Integers sort below the atom infinity,
@@ -97,6 +103,15 @@ check_local_names(remote, true) ->
     {error, <<"trust_local_names lets anyone open a journal by typing its name, so the remote profile refuses it. Players keep journals with 'journal keep' instead.">>};
 check_local_names(_, _) ->
     ok.
+
+check_invites(remote, false) ->
+    {error, <<"A remote world is always invite-only. Remove the 'invites' setting.">>};
+check_invites(retro, true) ->
+    {error, <<"Invitation codes would travel unencrypted in the retro profile. Use secure or remote for an invite-only world.">>};
+check_invites(_, Invites) when is_boolean(Invites) ->
+    ok;
+check_invites(_, Other) ->
+    err("invites must be true or false, not ~p.", [Other]).
 
 check_groups(retro) ->
     ok;

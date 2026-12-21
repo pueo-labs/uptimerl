@@ -10,6 +10,8 @@
 -define(COMMANDS_PER_SECOND, 20).
 %% Unread messages after which a player's connection is too slow to keep.
 -define(MAX_MAILBOX, 5000).
+-define(LOGIN_MS, 60000).
+-define(NAME_PROMPT, "Enter your name (1-20 letters, digits, _ or -): ").
 -define(JOURNAL_KEYS, [title, quests, deeds, notes, aliases, coins, theme, mode, hud, brief]).
 
 -export([start_link/2, activate/1]).
@@ -81,6 +83,8 @@ new_fields() ->
         subject => guest,
         resuming => undefined,
         failures => 0,
+        role => guest,
+        muted => #{},
         saved => undefined,
         pending => [],
         tokens => float(?COMMAND_BURST),
@@ -140,16 +144,21 @@ on_cast(activate, #{transport := Transport, socket := RawSock} = State) ->
             case uptimerl_transport:setopts(Transport, Socket, [binary, {packet, raw}, {active, once}]) of
                 ok ->
                     Stats = uptimerl_chronicle:stats(),
+                    Invited = uptimerl_gate:required(),
                     send_raw(State1, [
                         uptimerl_telnet:greeting_negotiation(),
                         uptimerl_render:banner(Stats, ConnInfo, render_opts(State1)),
                         [uptimerl_render:style(dim, "To resume a saved journal, type: resume <key>\r\n", plain)
                          || Transport =/= tcp, uptimerl_store:enabled()],
-                        "Enter your name (1-20 letters, digits, _ or -): "
+                        case Invited of
+                            true -> "This world is invite-only.\r\nInvitation code: ";
+                            false -> ?NAME_PROMPT
+                        end
                     ]),
                     cancel_login_timer(State1),
-                    Timer = erlang:send_after(60000, self(), login_timeout),
-                    {noreply, State1#{login_timer := Timer}};
+                    Timer = erlang:send_after(?LOGIN_MS, self(), login_timeout),
+                    Phase = case Invited of true -> awaiting_invite; false -> awaiting_name end,
+                    {noreply, State1#{phase := Phase, login_timer := Timer}};
                 {error, _} ->
                     {stop, normal, State1}
             end;
@@ -172,7 +181,7 @@ on_info({tcp_error, Socket, _Reason}, #{socket := Socket} = State) ->
 on_info({ssl_error, Socket, _Reason}, #{socket := Socket} = State) ->
     {stop, normal, State};
 
-on_info(login_timeout, #{phase := awaiting_name} = State) ->
+on_info(login_timeout, #{phase := Phase} = State) when Phase =/= playing ->
     send_raw(State, "\r\nLogin timed out. Disconnecting cleanly.\r\n"),
     {stop, normal, State};
 on_info(login_timeout, State) ->
@@ -200,14 +209,29 @@ on_info(housekeeping, State) ->
 
 on_info({world_msg, Role, Msg}, #{phase := playing} = State) ->
     Theme = maps:get(theme, State),
-    send_raw(State, ["\r\n", uptimerl_render:style(Role, Msg, Theme), "\r\n", prompt(State)]),
+    send_raw(State, ["\r\n", uptimerl_render:style(Role, [tag(<<"WORLD: ">>, State), Msg], Theme), "\r\n", prompt(State)]),
     {noreply, State};
 
-on_info({private_tell, FromName, FromPid, Text}, #{phase := playing} = State) ->
-    Theme = maps:get(theme, State),
-    Msg = <<"[Tell from ", FromName/binary, "]: \"", Text/binary, "\"">>,
-    send_raw(State, ["\r\n", uptimerl_render:style(accent, Msg, Theme), "\r\n", prompt(State)]),
-    {noreply, State#{last_tell_from := {FromName, FromPid}}};
+on_info({chat, Role, Speaker, Msg}, #{phase := playing, theme := Theme} = State) ->
+    case is_muted(Speaker, State) of
+        true -> ok;
+        false -> send_raw(State, ["\r\n", uptimerl_render:style(Role, [tag(<<"CHAT: ">>, State), Msg], Theme), "\r\n", prompt(State)])
+    end,
+    {noreply, State};
+
+on_info({private_tell, FromName, FromPid, Text}, #{phase := playing, theme := Theme} = State) ->
+    case is_muted(FromName, State) of
+        true ->
+            {noreply, State};
+        false ->
+            Msg = <<"[Tell from ", FromName/binary, "]: \"", Text/binary, "\"">>,
+            send_raw(State, ["\r\n", uptimerl_render:style(accent, [tag(<<"TELL: ">>, State), Msg], Theme), "\r\n", prompt(State)]),
+            {noreply, State#{last_tell_from := {FromName, FromPid}}}
+    end;
+
+on_info(removed_by_host, State) ->
+    send_raw(State, "\r\nThe host has ended your visit. Disconnecting.\r\n"),
+    {stop, normal, State};
 
 on_info({receive_item, FromName, ItemId}, #{phase := playing, inventory := Inv} = State) ->
     {ok, #{name := IName}} = uptimerl_world_data:item_spec(ItemId),
@@ -337,8 +361,14 @@ process_events([{line, _} | _] = Events, State0) ->
         wait -> {continue, State0#{pending := Events}}
     end.
 
-process_line([{line, Line} | Rest], #{phase := awaiting_name} = State) ->
-    case handle_login(string:trim(Line), State) of
+process_line([{line, Line} | Rest], #{phase := Phase} = State) when Phase =/= playing ->
+    Entered = string:trim(Line),
+    Result =
+        case Phase of
+            awaiting_invite -> handle_invite(Entered, State);
+            awaiting_name -> handle_login(Entered, State)
+        end,
+    case Result of
         {ok, NextState} ->
             process_events(Rest, NextState);
         {retry, #{failures := N} = NextState} when N >= ?MAX_FAILURES ->
@@ -363,6 +393,24 @@ take_token(#{tokens := Tokens, refilled_at := Then} = State) ->
     case min(float(?COMMAND_BURST), Tokens + (Now - Then) * ?COMMANDS_PER_SECOND / 1000) of
         Have when Have >= 1 -> {ok, State#{tokens := Have - 1, refilled_at := Now, last_input_at := Now}};
         _ -> wait
+    end.
+
+handle_invite(Code, #{failures := N} = State) ->
+    case uptimerl_gate:redeem(Code) of
+        {ok, #{role := Role}} ->
+            cancel_login_timer(State),
+            send_raw(State, [uptimerl_world_data:help_text(<<"welcome">>), "\r\n", ?NAME_PROMPT]),
+            Timer = erlang:send_after(?LOGIN_MS, self(), login_timeout),
+            {ok, State#{phase := awaiting_name, role := Role, failures := 0, login_timer := Timer}};
+        {error, full} ->
+            send_raw(State, "Everyone this invitation covers is already inside. Try later, or enter another code: "),
+            {retry, State#{failures := N + 1}};
+        {error, invalid} ->
+            send_raw(State, "That invitation is not valid. It may have expired or been withdrawn. Invitation code: "),
+            {retry, State#{failures := N + 1}};
+        {error, unavailable} ->
+            send_raw(State, "Invitations cannot be checked right now. Try again in a moment: "),
+            {retry, State}
     end.
 
 handle_login(<<"resume ", _/binary>>, #{transport := tcp} = State) ->
@@ -399,14 +447,17 @@ login_subject(_Name, #{resuming := Subject}) ->
     Subject.
 
 login_as(Name, State) ->
-    case valid_name(Name) of
+    case valid_name(Name) andalso (not uptimerl_world_data:reserved_name(Name) orelse reserved) of
         false ->
             send_raw(State, "Invalid name. Use 1-20 ASCII letters, digits, '_' or '-': "),
+            {retry, State};
+        reserved ->
+            send_raw(State, "That name belongs to the world. Choose another name: "),
             {retry, State};
         true ->
             Badge = maps:get(badge, maps:get(conn_info, State), <<"[TCP]">>),
             Subject = login_subject(Name, State),
-            Meta = #{badge => Badge, title => <<"Traveler">>, deeds => 0, subject => Subject},
+            Meta = #{role => maps:get(role, State), badge => Badge, title => <<"Traveler">>, deeds => 0, subject => Subject},
             case uptimerl_registry:register_session(Name, ?START_ROOM, self(), Meta) of
                 {error, journal_open} ->
                     send_raw(State, "That journal is already open in another session. Enter a name to play as a guest: "),
@@ -617,6 +668,128 @@ exec_cmd({tell, Target, Msg}, #{name := Name} = State) ->
             {continue, State}
     end;
 
+exec_cmd({mute, <<>>}, #{muted := Muted} = State) ->
+    case maps:values(Muted) of
+        [] -> send_line(State, dim, <<"You have muted nobody. Usage: mute <player>">>);
+        Names -> send_line(State, normal, iolist_to_binary(["Muted: ", lists:join(", ", Names)]))
+    end,
+    {continue, State};
+exec_cmd({mute, Target}, #{name := Name, muted := Muted} = State) ->
+    case uptimerl_registry:lookup_session(Target) of
+        {ok, #{name := Name}} ->
+            send_line(State, dim, <<"You cannot mute yourself.">>),
+            {continue, State};
+        {ok, #{name := Found}} ->
+            send_line(State, normal, <<"You will not see what ", Found/binary, " says until you 'unmute ", Found/binary, "' or leave.">>),
+            {continue, State#{muted := Muted#{string:lowercase(Found) => Found}}};
+        error ->
+            send_line(State, dim, <<"No connected player by that name. Check 'who'.">>),
+            {continue, State}
+    end;
+exec_cmd({unmute, Target}, #{muted := Muted} = State) ->
+    case maps:take(string:lowercase(Target), Muted) of
+        {Found, Rest} ->
+            send_line(State, normal, <<"You can see what ", Found/binary, " says again.">>),
+            {continue, State#{muted := Rest}};
+        error ->
+            send_line(State, dim, <<"You have not muted anyone by that name.">>),
+            {continue, State}
+    end;
+
+exec_cmd({report, About, Reason}, State) when About =:= <<>>; Reason =:= <<>> ->
+    send_line(State, dim, <<"Usage: report <player> <what happened>">>),
+    {continue, State};
+exec_cmd({report, About, Reason}, #{name := Name} = State) ->
+    case uptimerl_gate:report(Name, About, Reason) of
+        ok ->
+            lists:foreach(
+                fun(#{pid := Pid, role := host}) -> Pid ! {world_msg, alert, <<"A player sent a report. Type 'reports' to read it.">>};
+                   (_) -> ok
+                end,
+                uptimerl_registry:who()
+            ),
+            send_line(State, normal, <<"Your report is waiting for the host. Nobody else can see it. You can also 'mute' them now.">>);
+        {error, _} ->
+            send_line(State, alert, <<"Your report could not be sent. Try again in a moment.">>)
+    end,
+    {continue, State};
+
+exec_cmd(Cmd, #{role := Role} = State)
+  when Role =/= host,
+       (Cmd =:= invites orelse Cmd =:= reports orelse
+        element(1, Cmd) =:= invite orelse element(1, Cmd) =:= revoke orelse element(1, Cmd) =:= kick) ->
+    send_line(State, dim, <<"Only a host can do that.">>),
+    {continue, State};
+exec_cmd({invite, Arg}, State) ->
+    case invite_terms(Arg) of
+        {ok, Seats, Hours} ->
+            case uptimerl_gate:invite(guest, Seats, Hours) of
+                {ok, #{id := Id, code := Code}} ->
+                    send_line(State, title, iolist_to_binary(io_lib:format("Invitation ~p, shown once:", [Id]))),
+                    send_raw(State, ["  ", Code, "\r\n"]),
+                    send_line(State, normal, iolist_to_binary(io_lib:format(
+                        "Lets in ~p at a time for ~p hours. Send it privately. 'revoke ~p' withdraws it.", [Seats, Hours, Id])));
+                {error, too_many} ->
+                    send_line(State, dim, <<"There are too many open invitations. Revoke some first.">>);
+                {error, _} ->
+                    send_line(State, alert, <<"No invitation was made. Try again in a moment.">>)
+            end;
+        error ->
+            send_line(State, dim, <<"Usage: invite [people 1-50] [hours 1-168]. Without numbers: one person, 24 hours.">>)
+    end,
+    {continue, State};
+exec_cmd(invites, State) ->
+    lists:foreach(
+        fun(#{id := Id, role := Role, seats := Seats, inside := In, hours_left := Hours}) ->
+            Left = case Hours of infinity -> "until restart"; 0 -> "expired"; H -> io_lib:format("~p hours left", [H]) end,
+            send_line(State, normal, iolist_to_binary(io_lib:format("  ~p: ~p, ~p of ~p inside, ~s", [Id, Role, In, Seats, Left])))
+        end,
+        uptimerl_gate:invites()
+    ),
+    {continue, State};
+exec_cmd({revoke, Arg}, State) ->
+    Result = case parse_pos_int(Arg) of {ok, Id} -> uptimerl_gate:revoke(Id); error -> {error, unknown} end,
+    case Result of
+        {ok, Removed} ->
+            send_line(State, normal, iolist_to_binary(io_lib:format("Invitation withdrawn. ~p removed.", [Removed])));
+        {error, _} ->
+            send_line(State, dim, <<"No such invitation. Type 'invites' to list them.">>)
+    end,
+    {continue, State};
+exec_cmd({kick, Target}, State) ->
+    case uptimerl_registry:lookup_session(Target) of
+        {ok, #{name := Found, pid := Pid}} when Pid =/= self() ->
+            Note =
+                case uptimerl_gate:kick(Pid) of
+                    {ok, withdrawn} -> <<" has been removed and their invitation withdrawn.">>;
+                    {ok, {shared, Id}} ->
+                        iolist_to_binary(io_lib:format(
+                            " has been removed, but others share their invitation. 'revoke ~p' withdraws it from everyone.", [Id]));
+                    {ok, no_invitation} -> <<" has been removed. They had no invitation to withdraw.">>;
+                    {error, _} -> <<" could not be removed. Try again in a moment.">>
+                end,
+            send_line(State, normal, <<Found/binary, Note/binary>>);
+        {ok, _} ->
+            send_line(State, dim, <<"To leave, type 'quit'.">>);
+        error ->
+            send_line(State, dim, <<"No connected player by that name. Check 'who'.">>)
+    end,
+    {continue, State};
+exec_cmd(reports, State) ->
+    case uptimerl_gate:reports() of
+        [] ->
+            send_line(State, normal, <<"No reports.">>);
+        Reports ->
+            lists:foreach(
+                fun(#{from := From, about := About, reason := Reason, minutes_ago := Ago}) ->
+                    send_line(State, normal, iolist_to_binary(io_lib:format(
+                        "  ~p min ago, ~s about ~s: ~s", [Ago, From, About, Reason])))
+                end,
+                Reports
+            )
+    end,
+    {continue, State};
+
 exec_cmd({reply, <<>>}, State) ->
     send_line(State, dim, <<"Reply with what?">>),
     {continue, State};
@@ -782,43 +955,13 @@ exec_cmd({attune, <<>>, _}, State) ->
 exec_cmd({attune, _Law, <<>>}, State) ->
     send_line(State, dim, <<"Usage: attune <law> <preset> (try 'inspect gravity' to see presets).">>),
     {continue, State};
-exec_cmd({attune, LawBin, PresetBin}, #{room := Room} = State) ->
-    case {Room =:= archive_hall, has_item(signet_of_uptime, State)} of
-        {false, _} ->
-            send_line(State, dim, <<"Stand before the Codex Pedestals in the Law Hall (archive_hall) to attune a law.">>),
-            {continue, State};
-        {true, false} ->
-            send_line(State, dim, <<"Only a Keeper of the Loom bearing the Signet of Uptime may attune live laws.">>),
-            {continue, State};
-        {true, true} ->
-            Mod = resolve_law_atom(LawBin),
-            case resolve_preset_atom(Mod, PresetBin) of
-                {ok, Preset} ->
-                    case uptimerl:shift_law(Mod, Preset) of
-                        {ok, #{unchanged := true, to := Vsn}} ->
-                            send_line(State, dim, iolist_to_binary(io_lib:format(
-                                "~p is already ~p at version ~p. Nothing changed.", [Mod, Preset, Vsn]))),
-                            {continue, State};
-                        {error, interrupted} ->
-                            send_line(State, alert, <<"The upgrade was interrupted. Type 'laws' to see the version in force.">>),
-                            {continue, State};
-                        {ok, #{from := OldVsn, to := NewVsn}} ->
-                            send_line(State, title, iolist_to_binary(io_lib:format(
-                                "Codex Pedestal resonates! ~p shifted live v~p -> v~p (~p).",
-                                [Mod, OldVsn, NewVsn, Preset]))),
-                            {continue, grant_deed(law_attuner, State)};
-                        {error, {lingering_processes, Pids}} ->
-                            send_line(State, alert, iolist_to_binary(io_lib:format(
-                                "Law upgrade refused safely: ~p process(es) lingering in old code.", [length(Pids)]))),
-                            {continue, State};
-                        {error, Reason} ->
-                            send_line(State, alert, iolist_to_binary(io_lib:format("Attune failed: ~p", [Reason]))),
-                            {continue, State}
-                    end;
-                error ->
-                    send_line(State, dim, <<"Unknown law or preset. Type 'laws' or 'inspect <law>'.">>),
-                    {continue, State}
-            end
+exec_cmd({attune, LawBin, PresetBin}, #{role := MyRole} = State) ->
+    case MyRole =:= host orelse not uptimerl_gate:required() of
+        true ->
+            attune(LawBin, PresetBin, State);
+        false ->
+            send_line(State, dim, <<"In an invite-only world, only a host may change its laws.">>),
+            {continue, State}
     end;
 
 exec_cmd(loom, #{region := Region} = State) ->
@@ -1860,6 +2003,60 @@ item_display(ItemId) ->
     case uptimerl_world_data:item_spec(ItemId) of
         {ok, #{name := Name}} -> binary_to_list(Name);
         error -> atom_to_list(ItemId)
+    end.
+
+attune(LawBin, PresetBin, #{room := Room} = State) ->
+    case {Room =:= archive_hall, has_item(signet_of_uptime, State)} of
+        {false, _} ->
+            send_line(State, dim, <<"Stand before the Codex Pedestals in the Law Hall (archive_hall) to attune a law.">>),
+            {continue, State};
+        {true, false} ->
+            send_line(State, dim, <<"Only a Keeper of the Loom bearing the Signet of Uptime may attune live laws.">>),
+            {continue, State};
+        {true, true} ->
+            Mod = resolve_law_atom(LawBin),
+            case resolve_preset_atom(Mod, PresetBin) of
+                {ok, Preset} ->
+                    case uptimerl:shift_law(Mod, Preset) of
+                        {ok, #{unchanged := true, to := Vsn}} ->
+                            send_line(State, dim, iolist_to_binary(io_lib:format(
+                                "~p is already ~p at version ~p. Nothing changed.", [Mod, Preset, Vsn]))),
+                            {continue, State};
+                        {error, interrupted} ->
+                            send_line(State, alert, <<"The upgrade was interrupted. Type 'laws' to see the version in force.">>),
+                            {continue, State};
+                        {ok, #{from := OldVsn, to := NewVsn}} ->
+                            send_line(State, title, iolist_to_binary(io_lib:format(
+                                "Codex Pedestal resonates! ~p shifted live v~p -> v~p (~p).",
+                                [Mod, OldVsn, NewVsn, Preset]))),
+                            {continue, grant_deed(law_attuner, State)};
+                        {error, {lingering_processes, Pids}} ->
+                            send_line(State, alert, iolist_to_binary(io_lib:format(
+                                "Law upgrade refused safely: ~p process(es) lingering in old code.", [length(Pids)]))),
+                            {continue, State};
+                        {error, Reason} ->
+                            send_line(State, alert, iolist_to_binary(io_lib:format("Attune failed: ~p", [Reason]))),
+                            {continue, State}
+                    end;
+                error ->
+                    send_line(State, dim, <<"Unknown law or preset. Type 'laws' or 'inspect <law>'.">>),
+                    {continue, State}
+            end
+    end.
+
+%% Tags let a script tell the world's words from a player's.
+tag(Tag, #{mode := compact}) -> Tag;
+tag(_, _) -> <<>>.
+
+is_muted(Speaker, #{muted := Muted}) ->
+    is_map_key(string:lowercase(Speaker), Muted).
+
+invite_terms(Arg) ->
+    case [parse_pos_int(W) || W <- string:lexemes(Arg, " ")] of
+        [] -> {ok, 1, 24};
+        [{ok, N}] when N =< 50 -> {ok, N, 24};
+        [{ok, N}, {ok, H}] when N =< 50, H =< 168 -> {ok, N, H};
+        _ -> error
     end.
 
 trian_result({same, {Outcome, _}}) ->

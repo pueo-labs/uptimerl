@@ -25,7 +25,7 @@ Principles rule: optional ANSI color is strictly limited to green or amber on bl
 Display modes:
 
 - `mode standard` (default): framed room headers, aligned exit bars, atmospheric descriptions.
-- `mode compact`: strips decorative ASCII borders and emits crisp, single-line tagged output (`ROOM: ...`, `EXITS: ...`, `MOBS: ...`, `ITEMS: ...`) while staying 100% human-readable plain text. Live messages say who is speaking: `WORLD: ` for the world, `CHAT: ` for what players say, emote or shout, and `TELL: ` for private messages. Player text is printable ASCII on one line, so it cannot imitate a tag. Anyone (human or agent) can toggle it with `mode compact`.
+- `mode compact`: strips decorative ASCII borders and emits crisp, single-line tagged output (`ROOM: ...`, `EXITS: ...`, `MOBS: ...`, `ITEMS: ...`) while staying 100% human-readable plain text. Live messages say who is speaking: `WORLD: ` for the world, `CHAT: ` for what players say, emote or shout, and `TELL: ` for private messages. A notice read from the board is labelled `CHAT: ` too. Player text is printable ASCII on one line, so it cannot imitate a tag. Anyone (human or agent) can toggle it with `mode compact`.
 
 ## Modern command ergonomics in a retro shell
 

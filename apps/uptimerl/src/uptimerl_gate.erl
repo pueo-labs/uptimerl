@@ -27,6 +27,7 @@
 
 -define(MAX_INVITES, 200).
 -define(MAX_REPORTS, 50).
+-define(MAX_REPORTS_EACH, 5).
 
 -spec start_link() -> {ok, pid()} | {error, term()}.
 start_link() ->
@@ -46,7 +47,8 @@ invite(Role, Seats, Hours) ->
         {error, _} = Err -> Err
     end.
 
-%% Called by a session. The seat is freed when that process ends.
+%% Called by a session. The seat is freed when that process ends. A code for one
+%% person moves to their newest connection, so a dropped line locks nobody out.
 -spec redeem(binary()) -> {ok, #{id := pos_integer(), role := role()}} | {error, invalid | full | unavailable}.
 redeem(Code) ->
     call({redeem, self(), hash(Code)}).
@@ -60,12 +62,12 @@ invites() ->
 revoke(Id) ->
     call({revoke, Id}).
 
-%% Removes one player. Their invitation goes too, unless others share it.
+%% Removes one player. Their invitation goes too, unless it is for several people.
 -spec kick(pid()) -> {ok, withdrawn | {shared, pos_integer()} | no_invitation} | {error, unavailable}.
 kick(Pid) ->
     call({kick, Pid}).
 
--spec report(binary(), binary(), binary()) -> ok | {error, unavailable}.
+-spec report(binary(), binary(), binary()) -> ok | {error, too_many | unavailable}.
 report(From, About, Reason) ->
     call({report, From, About, Reason}).
 
@@ -125,11 +127,18 @@ handle_call({invite, Role, Seats, Hours, Hash}, _From, #{invites := Invites} = S
 handle_call({redeem, Pid, Hash}, _From, #{invites := Invites, seats := Taken} = State) ->
     case maps:to_list(maps:filter(fun(_, #{hash := H} = I) -> H =:= Hash andalso not expired(I) end, Invites)) of
         [{Id, #{seats := Seats, role := Role}}] ->
-            case length(inside(Id, State)) < Seats of
-                true ->
-                    Ref = erlang:monitor(process, Pid),
-                    {reply, {ok, #{id => Id, role => Role}}, State#{seats := Taken#{Ref => {Pid, Id}}}};
-                false ->
+            Admit = fun(Others) ->
+                Ref = erlang:monitor(process, Pid),
+                {reply, {ok, #{id => Id, role => Role}}, State#{seats := Others#{Ref => {Pid, Id}}}}
+            end,
+            case inside(Id, State) of
+                Pids when length(Pids) < Seats ->
+                    Admit(Taken);
+                [Earlier] ->
+                    Earlier ! place_taken,
+                    Admit(maps:filter(
+                        fun(Ref, {_, I}) -> I =/= Id orelse not erlang:demonitor(Ref, [flush]) end, Taken));
+                _ ->
                     {reply, {error, full}, State}
             end;
         [] ->
@@ -156,17 +165,24 @@ handle_call({kick, Pid}, _From, #{invites := Invites, seats := Taken} = State) -
         [] ->
             {reply, {ok, no_invitation}, State};
         [Id | _] ->
-            case inside(Id, State) of
-                [Pid] -> {reply, {ok, withdrawn}, State#{invites := maps:remove(Id, Invites)}};
-                _ -> {reply, {ok, {shared, Id}}, State}
+            case Invites of
+                #{Id := #{seats := Seats}} when Seats > 1 -> {reply, {ok, {shared, Id}}, State};
+                _ -> {reply, {ok, withdrawn}, State#{invites := maps:remove(Id, Invites)}}
             end
     end;
-handle_call({report, From, About, Reason}, _From, #{reports := Reports} = State) ->
-    Report = #{from => From, about => About, reason => Reason, at => now_s()},
-    {reply, ok, State#{reports := lists:sublist([Report | Reports], ?MAX_REPORTS)}};
+handle_call({report, From, About, Reason}, {Pid, _}, #{reports := Reports} = State) ->
+    case length([R || #{pid := P} = R <- Reports, P =:= Pid]) < ?MAX_REPORTS_EACH of
+        true ->
+            %% Everyone using one invitation shares one allowance.
+            By = case [Id || {P, Id} <- maps:values(maps:get(seats, State)), P =:= Pid] of [Id | _] -> Id; [] -> Pid end,
+            Report = #{from => From, about => About, reason => Reason, at => now_s(), pid => Pid, by => By},
+            {reply, ok, State#{reports := make_room([Report | Reports])}};
+        false ->
+            {reply, {error, too_many}, State}
+    end;
 handle_call(reports, _From, #{reports := Reports} = State) ->
     Now = now_s(),
-    {reply, [maps:put(minutes_ago, (Now - At) div 60, maps:remove(at, R)) || #{at := At} = R <- Reports], State}.
+    {reply, [maps:put(minutes_ago, (Now - At) div 60, maps:without([at, pid, by], R)) || #{at := At} = R <- Reports], State}.
 
 handle_cast(_Msg, State) ->
     {noreply, State}.
@@ -188,6 +204,16 @@ add(Role, Seats, Expires, Hash, #{next := Id, invites := Invites} = State) ->
 
 inside(Id, #{seats := Taken}) ->
     [Pid || {Pid, I} <- maps:values(Taken), I =:= Id].
+
+%% When full, whoever sent the most loses their oldest, so nobody can push out
+%% what others said about them.
+make_room(Reports) when length(Reports) =< ?MAX_REPORTS ->
+    Reports;
+make_room(Reports) ->
+    Counts = maps:groups_from_list(fun(#{by := By}) -> By end, Reports),
+    {_, Most} = lists:max([{length(Rs), By} || By := Rs <- Counts]),
+    {Newer, [_ | Older]} = lists:splitwith(fun(#{by := By}) -> By =/= Most end, lists:reverse(Reports)),
+    lists:reverse(Newer ++ Older).
 
 %% An expired invitation admits nobody new, but its guests may finish.
 usable(#{hash := _} = Invite, #{invites := Invites} = State) ->

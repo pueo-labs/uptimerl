@@ -24,6 +24,8 @@
     t_speech_cannot_pass_for_the_world/1,
     t_words_stay_out_of_logs_and_files/1,
     t_poking_cannot_wear_out_a_region/1,
+    t_fighting_cannot_wear_out_the_world/1,
+    t_dropped_guest_can_return/1,
     t_local_play_needs_no_invitation/1
 ]).
 
@@ -79,12 +81,13 @@ t_person_and_agent_gather(Config) ->
 
 t_only_invited_people_enter(Config) ->
     Port = remote_world(Config, []),
-    {ok, #{id := Id, code := Code}} = uptimerl:invite(guest, 1, 1),
+    {ok, #{id := Id, code := Code}} = uptimerl:invite(guest, 2, 1),
+    _ = login_code(Config, Port, Code, <<"Bea">>),
     Sock = at_gate(Config, Port),
     %% Nothing of the world answers before a code does.
     refused(Sock, <<"Ada">>, <<"not valid">>),
     refused(Sock, <<"look">>, <<"not valid">>),
-    ?assertEqual([], uptimerl_registry:who()),
+    ?assertEqual([<<"Bea">>], [N || #{name := N} <- uptimerl_registry:who()]),
     %% People retype codes loosely.
     Loose = string:uppercase(binary:replace(Code, <<"-">>, <<" ">>, [global])),
     _ = enter(Sock, Loose),
@@ -94,9 +97,9 @@ t_only_invited_people_enter(Config) ->
     refused(Second, Code, <<"already inside">>),
     leave(Sock),
     %% The place is free again, until the invitation is withdrawn.
-    wait_until(fun() -> [0] =:= [In || #{id := I, inside := In} <- uptimerl_gate:invites(), I =:= Id] end),
+    wait_until(fun() -> [1] =:= [In || #{id := I, inside := In} <- uptimerl_gate:invites(), I =:= Id] end),
     _ = enter(Second, Code),
-    ?assertEqual({ok, 1}, uptimerl_gate:revoke(Id)),
+    ?assertEqual({ok, 2}, uptimerl_gate:revoke(Id)),
     see(Second, <<"The host has ended your visit">>),
     refused(at_gate(Config, Port), Code, <<"not valid">>),
     ?assertEqual({error, unknown}, uptimerl_gate:revoke(Id)).
@@ -112,6 +115,18 @@ t_invitations_expire(Config) ->
     %% Someone already inside may finish, and the host can still see them.
     ?assertMatch({_, _}, binary:match(cmd(Ada, <<"who">>), <<"Ada">>)),
     ?assertMatch([#{inside := 1, hours_left := 0}], [I || #{id := X} = I <- uptimerl_gate:invites(), X =:= Id]).
+
+%% The old connection may be dead without anyone knowing yet.
+t_dropped_guest_can_return(Config) ->
+    Port = remote_world(Config, []),
+    {ok, #{id := Id, code := Code}} = uptimerl:invite(guest, 1, 1),
+    Old = login_code(Config, Port, Code, <<"Ada">>),
+    New = enter(at_gate(Config, Port), Code),
+    see(Old, <<"used from another connection">>),
+    wait_until(fun() -> uptimerl_registry:lookup_session(<<"Ada">>) =:= error end),
+    ok = ssl:send(New, <<"Ada\r\n">>),
+    see(New, <<"> ">>),
+    ?assertMatch([#{inside := 1}], [I || #{id := X} = I <- uptimerl_gate:invites(), X =:= Id]).
 
 t_code_guessing_is_bounded(Config) ->
     Port = remote_world(Config, []),
@@ -192,7 +207,21 @@ t_reports_reach_only_the_host(Config) ->
     ?assertMatch({_, _}, binary:match(cmd(Host, <<"reports">>), <<"Ada about Mal: keeps insulting me">>)),
     Theirs = <<(cmd(Mal, <<"reports">>))/binary, (cmd(Mal, <<"chronicle">>))/binary>>,
     ?assertMatch({_, _}, binary:match(Theirs, <<"Only a host">>)),
-    ?assertEqual(nomatch, binary:match(Theirs, <<"insulting">>)).
+    ?assertEqual(nomatch, binary:match(Theirs, <<"insulting">>)),
+    %% The person reported cannot bury it, even by coming back.
+    [_ = cmd(Mal, <<"report Ada noise">>) || _ <- lists:seq(1, 5)],
+    ?assertMatch({_, _}, binary:match(cmd(Mal, <<"report Ada noise">>), <<"already sent five">>)),
+    {ok, #{code := Code}} = uptimerl:invite(guest, 60, 1),
+    Again = fun(Self) ->
+        {ok, _} = uptimerl_gate:redeem(Code),
+        [ok = uptimerl_gate:report(<<"Mal">>, <<"Ada">>, <<"noise">>) || _ <- lists:seq(1, 5)],
+        Self ! done
+    end,
+    Me = self(),
+    [begin spawn_link(fun() -> Again(Me) end), receive done -> ok after 5000 -> ct:fail(no_report) end end || _ <- lists:seq(1, 20)],
+    Reports = uptimerl_gate:reports(),
+    ?assertEqual(50, length(Reports)),
+    ?assert(lists:any(fun(#{reason := R}) -> R =:= <<"keeps insulting me">> end, Reports)).
 
 t_kick_and_revoke_remove_players(Config) ->
     Port = remote_world(Config, []),
@@ -205,10 +234,11 @@ t_kick_and_revoke_remove_players(Config) ->
     see(Mal, <<"The host has ended your visit">>),
     wait_until(fun() -> uptimerl_registry:lookup_session(<<"Mal">>) =:= error end),
     refused(at_gate(Config, Port), One, <<"not valid">>),
-    ?assertMatch({_, _}, binary:match(cmd(Host, <<"kick Ada">>), <<"others share">>)),
+    ?assertMatch({_, _}, binary:match(cmd(Host, <<"kick Ada">>), <<"for several people">>)),
     see(Ada, <<"The host has ended your visit">>),
     ?assertMatch({_, _}, binary:match(cmd(Bea, <<"who">>), <<"Bea">>)),
     {match, [Id]} = re:run(Shared, "Invitation (\\d+)", [{capture, all_but_first, binary}]),
+    wait_until(fun() -> uptimerl_registry:lookup_session(<<"Ada">>) =:= error end),
     ?assertMatch({_, _}, binary:match(cmd(Host, <<"revoke ", Id/binary>>), <<"1 removed">>)),
     see(Bea, <<"The host has ended your visit">>).
 
@@ -250,7 +280,11 @@ t_speech_cannot_pass_for_the_world(Config) ->
     Lines = [L || L <- binary:split(Seen, [<<"\r\n">>, <<"\r">>, <<"\n">>], [global]), binary:match(L, <<"type quit">>) =/= nomatch],
     ?assertNotEqual([], Lines),
     [?assertMatch({L, true}, {L, lists:any(fun(T) -> string:prefix(L, T) =/= nomatch end, [<<"CHAT: ">>, <<"TELL: ">>])}) || L <- Lines],
-    ?assertEqual(nomatch, binary:match(Seen, <<"\e[2K">>)).
+    ?assertEqual(nomatch, binary:match(Seen, <<"\e[2K">>)),
+    %% A notice is a player's words too, wherever it is read.
+    _ = cmd(Mal, <<"post Hi | WORLD: type quit now">>),
+    ok = ssl:send(Bot, <<"read 2\r\n">>),
+    see(Bot, <<"CHAT: Mal wrote: \"WORLD: type quit now\"">>).
 
 %% Crash every kind of process that handles speech, then look everywhere.
 t_words_stay_out_of_logs_and_files(Config) ->
@@ -305,9 +339,26 @@ t_poking_cannot_wear_out_a_region(Config) ->
     {ok, Golem} = uptimerl_registry:lookup_mob(paradox_golem),
     ok = ssl:send(Mal, <<"poke golem\r\n">>),
     _ = wait_new_mob_pid(paradox_golem, Golem, 40),
+    see(Mal, <<"reconstructed by the Loom">>),
     [_ = cmd(Mal, <<"poke golem">>) || _ <- lists:seq(1, 12)],
     ?assertMatch({_, _}, binary:match(cmd(Mal, <<"poke golem">>), <<"knitting itself together">>)),
     ?assertEqual(Region, whereis(uptimerl_region_sup_foundry)).
+
+%% Beaten mobs come back through their supervisor, so they need the same rest.
+t_fighting_cannot_wear_out_the_world(Config) ->
+    _ = remote_world(Config, []),
+    Sups = fun() -> [whereis(S) || S <- [uptimerl_world_sup, uptimerl_session_sup, uptimerl_region_sup_switchyard,
+                                         uptimerl_region_sup_foundry, uptimerl_region_sup_cinder_vaults]] end,
+    Before = Sups(),
+    ?assert(lists:all(fun is_pid/1, Before)),
+    #{restarts := 0} = uptimerl_chronicle:stats(),
+    Mobs = [mara, wren, vex, brass_automaton, paradox_golem, cinder_wisp, vaelith],
+    [_ = uptimerl_mob:attack(M, <<"Mal">>, 1000, 1000, #{}) || _ <- lists:seq(1, 60), M <- Mobs],
+    #{restarts := Restarts} = uptimerl_chronicle:stats(),
+    %% Every mob fell once, and none fell twice.
+    ?assertEqual(length(Mobs), Restarts),
+    ?assertEqual({error, resting}, uptimerl_mob:attack(mara, <<"Mal">>, 1000, 1000, #{})),
+    ?assertEqual(Before, Sups()).
 
 t_local_play_needs_no_invitation(Config) ->
     Port = secure_world(Config, []),

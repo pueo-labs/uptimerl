@@ -229,6 +229,10 @@ on_info({private_tell, FromName, FromPid, Text}, #{phase := playing, theme := Th
             {noreply, State#{last_tell_from := {FromName, FromPid}}}
     end;
 
+on_info(place_taken, State) ->
+    send_raw(State, "\r\nYour invitation was just used from another connection, so this one has ended.\r\n"),
+    {stop, normal, State};
+
 on_info(removed_by_host, State) ->
     send_raw(State, "\r\nThe host has ended your visit. Disconnecting.\r\n"),
     {stop, normal, State};
@@ -237,7 +241,7 @@ on_info({receive_item, FromName, ItemId}, #{phase := playing, inventory := Inv} 
     {ok, #{name := IName}} = uptimerl_world_data:item_spec(ItemId),
     Theme = maps:get(theme, State),
     Msg = <<FromName/binary, " hands you ", IName/binary, ".">>,
-    send_raw(State, ["\r\n", uptimerl_render:style(accent, Msg, Theme), "\r\n", prompt(State)]),
+    send_raw(State, ["\r\n", uptimerl_render:style(accent, [tag(<<"WORLD: ">>, State), Msg], Theme), "\r\n", prompt(State)]),
     {noreply, State#{inventory := [ItemId | Inv]}};
 
 on_info({leader_moved, LeaderName, Dir, DestRoom}, #{phase := playing, following := Following, room := CurRoom} = State)
@@ -249,7 +253,7 @@ on_info({leader_moved, LeaderName, Dir, DestRoom}, #{phase := playing, following
                 DestRoom ->
                     case check_carry_limit(State) of
                         {error, OverMsg} ->
-                            send_line(State, alert, <<"Unable to follow ", LeaderName/binary, ": ", OverMsg/binary>>),
+                            send_line(State, alert, <<(tag(<<"WORLD: ">>, State))/binary, "Unable to follow ", LeaderName/binary, ": ", OverMsg/binary>>),
                             send_raw(State, prompt(State)),
                             {noreply, State};
                         ok ->
@@ -257,7 +261,7 @@ on_info({leader_moved, LeaderName, Dir, DestRoom}, #{phase := playing, following
                             case relocate(DestRoom, State) of
                                 {ok, _Meta, Moved} ->
                                     NextState = grant_deed(first_steps, Moved),
-                                    send_line(NextState, dim, <<"You follow ", LeaderName/binary, " ", DirBin/binary, ".">>),
+                                    send_line(NextState, dim, <<(tag(<<"WORLD: ">>, State))/binary, "You follow ", LeaderName/binary, " ", DirBin/binary, ".">>),
                                     ok = show_room(NextState),
                                     send_raw(NextState, prompt(NextState)),
                                     {noreply, NextState};
@@ -285,7 +289,7 @@ on_info({clock_tick, _Tick, _Phase, Burn}, #{phase := playing, lantern_lit := tr
     NewFuel = max(0, Fuel - Burn),
     case NewFuel of
         0 ->
-            send_line(State, alert, <<"Your brass lantern sputters out of oil! Use 'use oil' to refill it.">>),
+            send_line(State, alert, <<(tag(<<"WORLD: ">>, State))/binary, "Your brass lantern sputters out of oil! Use 'use oil' to refill it.">>),
             {noreply, State#{lantern_fuel := 0, lantern_lit := false}};
         _ ->
             {noreply, State#{lantern_fuel := NewFuel}}
@@ -334,7 +338,7 @@ code_change({down, _Vsn}, #{schema_vsn := 2} = State, _Extra) ->
 code_change(_OldVsn, #{schema_vsn := 1} = State, v2) ->
     {ok, State#{schema_vsn => 2, ui_hint => upgraded}};
 code_change(_OldVsn, State, _Extra) ->
-    {ok, State}.
+    {ok, maps:merge(new_fields(), State)}.
 
 %% 0.4 saved by name. That stays true only where the operator trusts names.
 carried_subject(#{name := Name}) ->
@@ -709,6 +713,8 @@ exec_cmd({report, About, Reason}, #{name := Name} = State) ->
                 uptimerl_registry:who()
             ),
             send_line(State, normal, <<"Your report is waiting for the host. Nobody else can see it. You can also 'mute' them now.">>);
+        {error, too_many} ->
+            send_line(State, dim, <<"You have already sent five reports this visit. The host has them.">>);
         {error, _} ->
             send_line(State, alert, <<"Your report could not be sent. Try again in a moment.">>)
     end,
@@ -764,7 +770,7 @@ exec_cmd({kick, Target}, State) ->
                     {ok, withdrawn} -> <<" has been removed and their invitation withdrawn.">>;
                     {ok, {shared, Id}} ->
                         iolist_to_binary(io_lib:format(
-                            " has been removed, but others share their invitation. 'revoke ~p' withdraws it from everyone.", [Id]));
+                            " has been removed, but their invitation is for several people. 'revoke ~p' withdraws it from everyone.", [Id]));
                     {ok, no_invitation} -> <<" has been removed. They had no invitation to withdraw.">>;
                     {error, _} -> <<" could not be removed. Try again in a moment.">>
                 end,
@@ -1623,7 +1629,7 @@ exec_cmd({read, Target}, State) ->
                     case uptimerl_chronicle:read_board(PostId) of
                         {ok, #{id := Id, author := Auth, title := Title, body := Body}} ->
                             send_line(State, title, iolist_to_binary(io_lib:format("Notice #~p: ~s (by ~s)", [Id, Title, Auth]))),
-                            send_line(State, normal, Body);
+                            send_line(State, normal, <<(tag(<<"CHAT: ">>, State))/binary, Auth/binary, " wrote: \"", Body/binary, "\"">>);
                         not_found ->
                             send_line(State, dim, <<"No notice with that number. Type 'board' to list notices.">>)
                     end,
@@ -2241,6 +2247,9 @@ do_combat_action(Target, IsFeint, #{room := Room, name := Name, hp := Hp, max_hp
                         _ ->
                             {continue, State1}
                     end;
+                {error, resting} ->
+                    send_line(State, dim, <<"The Loom has only just remade them. Give it a moment.">>),
+                    {continue, State#{braced := false}};
                 {error, Reason} ->
                     send_line(State, dim, iolist_to_binary(io_lib:format("Strike missed (~p).", [Reason]))),
                     {continue, State#{braced := false}}

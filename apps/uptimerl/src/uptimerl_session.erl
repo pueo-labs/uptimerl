@@ -749,6 +749,20 @@ exec_cmd(laws, State) ->
     ),
     {continue, State};
 
+exec_cmd(trian, State) ->
+    send_line(State, title, <<"TRIAN: what would a proposed rule change?">>),
+    send_line(State, normal, <<"Proposal: a steep climb halves what you can carry.">>),
+    lists:foreach(
+        fun({Move, #{load := Load} = Facts}) ->
+            send_line(State, normal, iolist_to_binary(
+                ["Going ", Move, " with ", integer_to_binary(Load), " stones:"])),
+            send_line(State, accent, trian_result(uptimerl_trian:compare(Facts)))
+        end,
+        uptimerl_trian:examples(law_gravity:max_carry())
+    ),
+    send_line(State, dim, <<"This was only a comparison. Nothing was changed.">>),
+    {continue, State};
+
 exec_cmd({inspect, Target}, State) ->
     Mod = resolve_law_atom(Target),
     case uptimerl_law_mgr:inspect_law(Mod) of
@@ -1848,6 +1862,11 @@ item_display(ItemId) ->
         error -> atom_to_list(ItemId)
     end.
 
+trian_result({same, {Outcome, _}}) ->
+    iolist_to_binary(io_lib:format("  SAME: ~p under both rules.", [Outcome]));
+trian_result({differs, {Today, _}, {Proposed, _}, Reason}) ->
+    iolist_to_binary(io_lib:format("  DIFFERENT: ~p today, ~p under the proposal, because ~s.", [Today, Proposed, Reason])).
+
 total_apparent_weight(#{inventory := Inv, equipment := Eq}) ->
     AllIds = Inv ++ [Id || Id <- maps:values(Eq), Id =/= undefined],
     lists:sum([
@@ -1861,12 +1880,12 @@ total_apparent_weight(#{inventory := Inv, equipment := Eq}) ->
 check_carry_limit(State) ->
     Carry = total_apparent_weight(State),
     Limit = law_gravity:max_carry(),
-    case Carry > Limit of
-        true ->
+    case uptimerl_trian:today(#{direction => any, steep => false, load => Carry, limit => Limit}) of
+        {refused, _} ->
             {error, iolist_to_binary(io_lib:format(
                 "You are over-encumbered (~p/~p stones under gravity v~p)! Drop something first.",
                 [Carry, Limit, law_gravity:vsn()]))};
-        false ->
+        {allowed, _} ->
             ok
     end.
 

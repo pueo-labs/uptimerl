@@ -44,6 +44,17 @@ telnet_parses_rfc1091_ttype_test() ->
     ?assertEqual([{ttype, <<"xterm-256color">>}], E2),
     ?assertEqual(<<"xterm-256color">>, uptimerl_telnet:ttype(T2)).
 
+trian_pair_holds_under_any_limit_test() ->
+    lists:foreach(
+        fun(Limit) ->
+            [{_, Climb}, {_, Level}] = uptimerl_trian:examples(Limit),
+            ?assertMatch({differs, {allowed, Limit}, {refused, _}, _}, uptimerl_trian:compare(Climb)),
+            ?assertEqual({same, {allowed, Limit}}, uptimerl_trian:compare(Level))
+        end,
+        %% Limits of the high, normal and low gravity presets.
+        [14, 24, 48]
+    ).
+
 cmd_v020_verbs_test() ->
     ?assertEqual({map, region}, uptimerl_cmd:parse(<<"map">>, #{})),
     ?assertEqual({map, world}, uptimerl_cmd:parse(<<"map world">>, #{})),

@@ -817,6 +817,7 @@ help_text(<<"laws">>) ->
       "  law_time     - day/night phase and lantern burn rate\r\n"
       "Use 'laws' to list active versions, 'inspect <law>' for details, and\r\n"
       "'loom' to inspect supervised BEAM processes in your current region.\r\n"
+      "Use 'trian' to see what a proposed rule would change, without changing it.\r\n"
     >>;
 help_text(<<"journal">>) ->
     <<
@@ -861,7 +862,7 @@ help_text(_) ->
       "NPC/Fight: talk <mob>, ask <mob> <topic>, give <item> <mob|player>,\r\n"
       "           list, buy <item>, sell <item>, attack <mob>, feint <mob>,\r\n"
       "           brace, flee, status, quests, deeds, hint\r\n"
-      "World/OTP: uptime, chronicle, hall, laws, inspect <law>, attune <law> <preset>,\r\n"
+      "World/OTP: uptime, chronicle, hall, laws, trian, inspect <law>, attune <law> <preset>,\r\n"
       "           loom, beam, weather\r\n"
       "Terminal:  theme <plain|green|amber>, mode <standard|compact>, hud <on|off>,\r\n"
       "           brief <on|off>, alias [name expansion], unalias <name>, history, !!, quit\r\n"

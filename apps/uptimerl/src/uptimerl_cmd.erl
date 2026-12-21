@@ -32,6 +32,7 @@
     | chronicle
     | hall
     | laws
+    | trian
     | {inspect, binary()}
     | {attune, binary(), binary()}
     | loom
@@ -189,6 +190,7 @@ dispatch(<<"uptime">>, _) -> uptime;
 dispatch(<<"chronicle">>, _) -> chronicle;
 dispatch(<<"hall">>, _) -> hall;
 dispatch(<<"laws">>, _) -> laws;
+dispatch(<<"trian">>, _) -> trian;
 dispatch(<<"inspect">>, Arg) -> {inspect, Arg};
 dispatch(<<"attune">>, Arg) -> parse_attune(Arg);
 dispatch(<<"loom">>, _) -> loom;
@@ -356,7 +358,7 @@ known_verbs() ->
         <<"look">>, <<"north">>, <<"south">>, <<"east">>, <<"west">>, <<"up">>, <<"down">>,
         <<"map">>, <<"atlas">>, <<"where">>, <<"exits">>, <<"weather">>, <<"time">>,
         <<"say">>, <<"emote">>, <<"shout">>, <<"tell">>, <<"reply">>, <<"follow">>, <<"unfollow">>, <<"who">>,
-        <<"uptime">>, <<"chronicle">>, <<"hall">>, <<"laws">>, <<"inspect">>, <<"attune">>, <<"loom">>, <<"beam">>,
+        <<"uptime">>, <<"chronicle">>, <<"hall">>, <<"laws">>, <<"trian">>, <<"inspect">>, <<"attune">>, <<"loom">>, <<"beam">>,
         <<"inventory">>, <<"status">>, <<"quests">>, <<"deeds">>, <<"hint">>, <<"get">>, <<"drop">>,
         <<"examine">>, <<"compare">>, <<"equip">>, <<"unequip">>, <<"use">>, <<"light">>,
         <<"extinguish">>, <<"weigh">>, <<"recipes">>, <<"craft">>, <<"turn">>, <<"talk">>, <<"ask">>, <<"give">>, <<"list">>,

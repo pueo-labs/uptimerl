@@ -20,6 +20,7 @@ run_audit(RootDir) ->
     Violations =
         check_rebar_config(RootDir) ++
         check_sys_config(RootDir) ++
+        check_vm_args(RootDir) ++
         check_apps_tree(RootDir),
     case Violations of
         [] ->
@@ -65,6 +66,23 @@ check_sys_config(RootDir) ->
             [];
         {error, Reason} ->
             [io_lib:format("cannot consult config/sys.config: ~p", [Reason])]
+    end.
+
+%% Erlang distribution opens epmd and a second listener, and a cookie in this
+%% repository would be public. Either one breaks the one-socket gate.
+check_vm_args(RootDir) ->
+    Path = filename:join([RootDir, "config", "vm.args"]),
+    case file:read_file(Path) of
+        {ok, Bin} ->
+            Tokens = string:lexemes(binary_to_list(Bin), " \t\r\n"),
+            [
+                io_lib:format("config/vm.args must not enable distribution, found ~s", [T])
+                || T <- Tokens, lists:member(T, ["-name", "-sname", "-setcookie", "-remsh"])
+            ];
+        {error, enoent} ->
+            [];
+        {error, Reason} ->
+            [io_lib:format("cannot read config/vm.args: ~p", [Reason])]
     end.
 
 check_apps_tree(RootDir) ->

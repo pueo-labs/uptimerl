@@ -28,7 +28,7 @@ Restarting the world withdraws every code and makes a new host code. To judge ho
 
 ## What is kept
 
-Talk, reports, mutes and invitations are held in memory only. They are not written to disk or logs, including when a process crashes. Reports are limited to five per visit. Board notices are the exception: with `persist_dir` set, `post` saves them.
+Talk, reports, mutes and invitations are held in memory only. They are not written to disk or logs, including when a process or the whole world crashes. Reports are limited to five per visit. Board notices are the exception: with `persist_dir` set, `post` saves them.
 
 This is what the software does. It cannot stop a guest copying what they read, or a host changing the software, and guests are told so when they arrive.
 

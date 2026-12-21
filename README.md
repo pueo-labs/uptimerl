@@ -66,6 +66,8 @@ Prefer real Telnet? `rebar3 shell --config config/retro.config`, then `telnet 12
 
 An assembled release (`rebar3 release`) brings its own Erlang runtime and has the same steps built in: `bin/uptimerl setup`, `foreground` and `client`.
 
+To keep a world running, use the sample service unit or the container ([docs/operations.md](docs/operations.md#running-it-as-a-service)).
+
 From the Erlang shell while players are connected:
 
 ```erlang

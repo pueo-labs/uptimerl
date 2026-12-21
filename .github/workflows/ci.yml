@@ -30,31 +30,10 @@ jobs:
       - name: Install Erlang/OTP and rebar3 in user space
         shell: bash
         run: |
-          set -euo pipefail
           TOOL_DIR="$HOME/.cache/uptimerl-tools"
-          OTP_DIR="$TOOL_DIR/otp-${OTP_VERSION}"
-          BIN_DIR="$TOOL_DIR/bin"
-          mkdir -p "$BIN_DIR"
-
-          if [ ! -x "$OTP_DIR/bin/erl" ]; then
-            TARBALL="$TOOL_DIR/OTP-${OTP_VERSION}.tar.gz"
-            BUILDS="https://builds.hex.pm/builds/otp/amd64/ubuntu-26.04"
-            curl -fsSL "$BUILDS/OTP-${OTP_VERSION}.tar.gz" -o "$TARBALL"
-            SHA=$(curl -fsSL "$BUILDS/builds.txt" | awk -v v="OTP-${OTP_VERSION}" '$1 == v { print $4 }')
-            echo "$SHA  $TARBALL" | sha256sum -c -
-            mkdir -p "$OTP_DIR"
-            tar -xzf "$TARBALL" -C "$OTP_DIR" --strip-components=1
-            rm -f "$TARBALL"
-            (cd "$OTP_DIR" && ./Install -minimal "$OTP_DIR")
-          fi
-
-          if [ ! -x "$BIN_DIR/rebar3" ] || ! "$BIN_DIR/rebar3" version 2>/dev/null | grep -q "${REBAR3_VERSION}"; then
-            curl -fsSL "https://github.com/erlang/rebar3/releases/download/${REBAR3_VERSION}/rebar3" -o "$BIN_DIR/rebar3"
-            chmod +x "$BIN_DIR/rebar3"
-          fi
-
-          echo "$OTP_DIR/bin" >> "$GITHUB_PATH"
-          echo "$BIN_DIR" >> "$GITHUB_PATH"
+          bash deploy/toolchain.sh "$OTP_VERSION" "$REBAR3_VERSION" "$TOOL_DIR"
+          echo "$TOOL_DIR/otp-$OTP_VERSION/bin" >> "$GITHUB_PATH"
+          echo "$TOOL_DIR/bin" >> "$GITHUB_PATH"
 
       - name: Check toolchain versions
         run: |
@@ -107,4 +86,20 @@ jobs:
           printf 'Visitor\nlook\nquit\n' | "$REL/bin/uptimerl" client | tee visit.log
           grep "x25519mlkem768" visit.log
           grep "Goodbye, Visitor" visit.log
-          kill %1
+          kill %1 && wait %1 || true
+
+      - name: Run the sample service on this machine
+        run: bash deploy/check.sh service _build/default/rel/uptimerl
+
+  container:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Build the image
+        run: docker build -f deploy/Containerfile -t uptimerl .
+
+      - name: Gather in the container, then remove it
+        run: bash deploy/check.sh container uptimerl

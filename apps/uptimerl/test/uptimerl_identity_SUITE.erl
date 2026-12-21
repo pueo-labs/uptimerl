@@ -1,0 +1,357 @@
+-module(uptimerl_identity_SUITE).
+
+%% Who the server is, who the player is, and what happens when either is not
+%% proven. Every refusal here is followed by a check that nothing was exposed.
+
+-include_lib("common_test/include/ct.hrl").
+-include_lib("stdlib/include/assert.hrl").
+
+-export([all/0, init_per_suite/1, end_per_suite/1, end_per_testcase/2]).
+-export([
+    t_verified_hybrid_session/1,
+    t_unproven_connections_refused/1,
+    t_plaintext_gets_nothing_on_secure_port/1,
+    t_bad_setup_opens_no_listener/1,
+    t_identity_is_never_replaced/1,
+    t_certificate_rotation_keeps_players/1,
+    t_shipped_scripts_play/1,
+    t_guests_share_nothing/1,
+    t_journal_key_restores_only_its_own/1,
+    t_journal_has_one_live_session/1,
+    t_key_guessing_is_bounded/1,
+    t_forgotten_journal_stays_forgotten/1,
+    t_old_name_journals_need_local_trust/1,
+    t_retro_never_takes_or_gives_keys/1
+]).
+
+-import(uptimerl_test_client, [start_world/1, try_start_world/1, stop_world/0, ssl_recv_until/3, recv_until/3, wait_until/1]).
+
+all() ->
+    [
+        t_verified_hybrid_session,
+        t_unproven_connections_refused,
+        t_plaintext_gets_nothing_on_secure_port,
+        t_bad_setup_opens_no_listener,
+        t_identity_is_never_replaced,
+        t_certificate_rotation_keeps_players,
+        t_shipped_scripts_play,
+        t_guests_share_nothing,
+        t_journal_key_restores_only_its_own,
+        t_journal_has_one_live_session,
+        t_key_guessing_is_bounded,
+        t_forgotten_journal_stays_forgotten,
+        t_old_name_journals_need_local_trust,
+        t_retro_never_takes_or_gives_keys
+    ].
+
+init_per_suite(Config) ->
+    {ok, _} = application:ensure_all_started(ssl),
+    Dir = filename:join(?config(priv_dir, Config), "identity"),
+    {ok, Files} = uptimerl_identity:create(Dir),
+    [{identity, Dir}, {files, Files} | Config].
+
+end_per_suite(_Config) ->
+    ok.
+
+end_per_testcase(_TC, _Config) ->
+    stop_world().
+
+%% --- The server proves itself ---
+
+t_verified_hybrid_session(Config) ->
+    Port = secure_world(Config, []),
+    ?assertMatch({ok, {{127, 0, 0, 1}, Port}}, uptimerl:listen_addr()),
+    ?assertMatch(#{profile := secure, transport := pq_tls}, uptimerl:status()),
+    Sock = login(Config, Port, <<"Ada">>),
+    {ok, Info} = ssl:connection_information(Sock, [protocol, selected_group]),
+    ?assertEqual('tlsv1.3', proplists:get_value(protocol, Info)),
+    ?assertEqual(x25519mlkem768, proplists:get_value(selected_group, Info)),
+    ?assertMatch({_, _}, binary:match(cmd(Sock, <<"who">>), <<"[PQ-TLS]">>)).
+
+t_unproven_connections_refused(Config) ->
+    Port = secure_world(Config, []),
+    Other = filename:join(?config(priv_dir, Config), "stranger"),
+    {ok, #{ca := OtherCa}} = uptimerl_identity:create(Other),
+    Good = client_opts(Config),
+    Refused = [
+        {wrong_name, [{server_name_indication, "world.example"} | Good]},
+        {unknown_authority, lists:keyreplace(cacertfile, 1, Good, {cacertfile, OtherCa})},
+        {classical_only, lists:keyreplace(supported_groups, 1, Good, {supported_groups, [x25519, secp256r1]})},
+        {old_tls, [{versions, ['tlsv1.2']} | proplists:delete(supported_groups, proplists:delete(versions, Good))]}
+    ],
+    [?assertMatch({Why, {error, _}}, {Why, ssl:connect("localhost", Port, Opts, 5000)}) || {Why, Opts} <- Refused],
+    ?assertEqual([], uptimerl_registry:who()),
+    _ = login(Config, Port, <<"Ada">>).
+
+t_plaintext_gets_nothing_on_secure_port(Config) ->
+    Port = secure_world(Config, []),
+    {ok, Sock} = gen_tcp:connect({127, 0, 0, 1}, Port, [binary, {active, false}]),
+    ok = gen_tcp:send(Sock, <<"Ada\r\nlook\r\n">>),
+    %% At most a TLS alert record (type 21) comes back, never game text.
+    case gen_tcp:recv(Sock, 0, 5000) of
+        {ok, <<21, _/binary>>} -> ok;
+        {error, Reason} -> ?assert(lists:member(Reason, [closed, econnreset, econnaborted]))
+    end,
+    ?assertEqual([], uptimerl_registry:who()).
+
+t_bad_setup_opens_no_listener(Config) ->
+    #{cert := Cert, key := Key} = ?config(files, Config),
+    Id = {identity_dir, ?config(identity, Config)},
+    Any = {listen_ip, {0, 0, 0, 0}},
+    Bad = [
+        [{profile, secure}, {identity_dir, filename:join(?config(priv_dir, Config), "none")}],
+        [{profile, secure}, Id, Any],
+        [{profile, retro}, Any],
+        [{profile, remote}, Any],
+        [{profile, remote}, Any, {tls_certfile, Cert}],
+        [{profile, remote}, Any, {tls_certfile, Cert}, {tls_keyfile, Key}, {trust_local_names, true}],
+        [{profile, plain}, Id],
+        [{transport, tcp}],
+        [{transport, tcp}, {profile, retro}]
+    ],
+    Port = free_port(),
+    lists:foreach(
+        fun(Env) ->
+            ct:log("~p", [Env]),
+            {error, Reason} = try_start_world([{listen_port, Port} | Env]),
+            ?assertMatch({match, _}, re:run(io_lib:format("~p", [Reason]), "setup")),
+            %% Windows retries a refused loopback connection, so it may time out.
+            ?assertMatch({error, _}, gen_tcp:connect({127, 0, 0, 1}, Port, [], 1000))
+        end,
+        Bad
+    ).
+
+t_identity_is_never_replaced(Config) ->
+    #{ca := Ca, key := Key} = ?config(files, Config),
+    {ok, Before} = file:read_file(Ca),
+    ?assertMatch({error, {already_exists, _}}, uptimerl_identity:create(?config(identity, Config))),
+    ?assertEqual({ok, Before}, file:read_file(Ca)),
+    {ok, Pem} = file:read_file(Ca),
+    ?assertMatch([{'Certificate', _, not_encrypted}], public_key:pem_decode(Pem)),
+    case os:type() of
+        {unix, _} ->
+            {ok, Info} = file:read_file_info(Key),
+            ?assertEqual(8#600, element(8, Info) band 8#777);
+        _ ->
+            ok
+    end.
+
+t_certificate_rotation_keeps_players(Config) ->
+    Live = filename:join(?config(priv_dir, Config), "live"),
+    New = filename:join(?config(priv_dir, Config), "new"),
+    {ok, #{ca := OldCa}} = uptimerl_identity:create(Live),
+    {ok, #{ca := NewCa}} = uptimerl_identity:create(New),
+    Port = start_world([{profile, secure}, {identity_dir, Live}]),
+    With = fun(Ca) -> lists:keyreplace(cacertfile, 1, client_opts(Config), {cacertfile, Ca}) end,
+    Old = login_with(With(OldCa), Port, <<"Ada">>),
+    [{ok, _} = file:copy(filename:join(New, F), filename:join(Live, F)) || F <- ["server.pem", "server-key.pem"]],
+    ok = uptimerl:reload_identity(),
+    ?assertMatch({error, _}, ssl:connect("localhost", Port, With(OldCa), 5000)),
+    _ = login_with(With(NewCa), Port, <<"Bea">>),
+    ?assertMatch({_, _}, binary:match(cmd(Old, <<"who">>), <<"Bea">>)).
+
+t_shipped_scripts_play(Config) ->
+    Dir = filename:join(?config(priv_dir, Config), "scripted"),
+    {0, Made} = escript("tools/identity.escript", [Dir], []),
+    ?assertMatch({_, _}, binary:match(Made, <<"Created a server identity">>)),
+    {1, Again} = escript("tools/identity.escript", [Dir], []),
+    ?assertMatch({_, _}, binary:match(Again, <<"nothing was changed">>)),
+    Port = integer_to_list(start_world([{profile, secure}, {identity_dir, Dir}])),
+    Ca = maps:get(ca, uptimerl_identity:files(Dir)),
+    Client = "tools/client/pqtelnet.escript",
+    {0, Played} = escript(Client, ["localhost", Port, "--ca", Ca], [<<"Scripted\n">>, <<"look\n">>, <<"quit\n">>]),
+    [?assertMatch({T, {_, _}}, {T, binary:match(Played, T)})
+     || T <- [<<"x25519mlkem768">>, <<"The Brass Gate">>, <<"Goodbye, Scripted">>]],
+    {1, Stranger} = escript(Client, ["localhost", Port, "--ca", maps:get(ca, ?config(files, Config))], []),
+    ?assertMatch({_, _}, binary:match(Stranger, <<"Nothing was sent">>)),
+    {1, WrongName} = escript(Client, ["localhost", Port, "--ca", Ca, "--name", "world.example"], []),
+    ?assertMatch({_, _}, binary:match(WrongName, <<"different name">>)).
+
+%% --- The player proves which journal is theirs ---
+
+t_guests_share_nothing(Config) ->
+    Port = secure_world(Config, [persist(Config, "guests")]),
+    A = login(Config, Port, <<"Ada">>),
+    _ = cmd(A, <<"note the valve turns left">>),
+    leave(A),
+    B = login(Config, Port, <<"Ada">>),
+    ?assertEqual(nomatch, binary:match(cmd(B, <<"notes">>), <<"valve">>)),
+    ?assertMatch({_, _}, binary:match(cmd(B, <<"journal">>), <<"guest">>)).
+
+t_journal_key_restores_only_its_own(Config) ->
+    Env = [persist(Config, "keys")],
+    Port = secure_world(Config, Env),
+    A = login(Config, Port, <<"Ada">>),
+    KeyA = keep(A, <<"alpha secret">>),
+    B = login(Config, Port, <<"Bea">>),
+    KeyB = keep(B, <<"beta secret">>),
+    ?assertNotEqual(KeyA, KeyB),
+    leave(A),
+    leave(B),
+    %% The key itself is nowhere on disk, only its hash.
+    {persist_dir, Dir} = hd(Env),
+    {ok, Raw} = file:read_file(filename:join(Dir, "uptimerl_journals.dets")),
+    [_, Secret] = binary:split(KeyA, <<"-">>),
+    ?assertEqual(nomatch, binary:match(Raw, Secret)),
+    %% A new process, a new display name, and the other name already taken.
+    Port2 = secure_world(Config, Env),
+    _ = login(Config, Port2, <<"Ada">>),
+    Back = login(Config, Port2, <<"resume ", KeyA/binary, " Adeline">>),
+    Notes = cmd(Back, <<"notes">>),
+    ?assertMatch({_, _}, binary:match(Notes, <<"alpha secret">>)),
+    ?assertEqual(nomatch, binary:match(Notes, <<"beta secret">>)),
+    ?assertMatch({_, _}, binary:match(cmd(Back, <<"who">>), <<"Adeline">>)).
+
+t_journal_has_one_live_session(Config) ->
+    Port = secure_world(Config, [persist(Config, "live")]),
+    A = login(Config, Port, <<"Ada">>),
+    Key = keep(A, <<"mine">>),
+    B = connect(Config, Port),
+    ok = ssl:send(B, <<"resume ", Key/binary, " Bea\r\n">>),
+    _ = ssl_recv_until(B, <<"already open in another session">>, 5000),
+    %% The refused attempt leaves an ordinary guest prompt, not the journal.
+    ok = ssl:send(B, <<"Bea\r\n">>),
+    _ = ssl_recv_until(B, <<"> ">>, 5000),
+    ?assertEqual(nomatch, binary:match(cmd(B, <<"notes">>), <<"mine">>)),
+    leave(A),
+    _ = login(Config, Port, <<"resume ", Key/binary>>).
+
+t_key_guessing_is_bounded(Config) ->
+    Port = secure_world(Config, [persist(Config, "guess")]),
+    Sock = connect(Config, Port),
+    [ok = ssl:send(Sock, <<"resume 0123456789abcdef-", (integer_to_binary(N))/binary, "\r\n">>) || N <- lists:seq(1, 5)],
+    _ = ssl_recv_until(Sock, <<"Too many failed attempts">>, 5000),
+    wait_until(fun() -> ssl:recv(Sock, 0, 100) =:= {error, closed} end).
+
+t_forgotten_journal_stays_forgotten(Config) ->
+    Port = secure_world(Config, [persist(Config, "forget")]),
+    A = login(Config, Port, <<"Ada">>),
+    Key = keep(A, <<"gone">>),
+    _ = cmd(A, <<"journal forget">>),
+    leave(A),
+    ?assertEqual({error, unknown_key}, uptimerl_store:open_journal(Key)).
+
+t_old_name_journals_need_local_trust(Config) ->
+    Env = [persist(Config, "legacy")],
+    Local = [{profile, retro}, {trust_local_names, true} | Env],
+    Port = start_world(Local),
+    A = tcp_login(Port, <<"Ada">>),
+    _ = tcp_cmd(A, <<"note old secret">>),
+    ok = uptimerl_test_client:quit_client(A),
+    %% The secure profile neither reads nor changes a journal owned by a name.
+    Secure = secure_world(Config, Env),
+    B = login(Config, Secure, <<"Ada">>),
+    ?assertEqual(nomatch, binary:match(cmd(B, <<"notes">>), <<"old secret">>)),
+    _ = cmd(B, <<"note new text">>),
+    leave(B),
+    Port3 = start_world(Local),
+    Notes = tcp_cmd(tcp_login(Port3, <<"Ada">>), <<"notes">>),
+    ?assertMatch({_, _}, binary:match(Notes, <<"old secret">>)),
+    ?assertEqual(nomatch, binary:match(Notes, <<"new text">>)).
+
+t_retro_never_takes_or_gives_keys(Config) ->
+    Port = start_world([{profile, retro}, persist(Config, "retro")]),
+    {ok, Sock} = gen_tcp:connect({127, 0, 0, 1}, Port, [binary, {active, false}]),
+    Banner = recv_until(Sock, <<"Enter your name">>, 5000),
+    ?assertMatch({_, _}, binary:match(Banner, <<"UNENCRYPTED">>)),
+    ok = gen_tcp:send(Sock, <<"resume 0123456789abcdef-00\r\n">>),
+    _ = recv_until(Sock, <<"not accepted on an unencrypted connection">>, 5000),
+    ok = gen_tcp:send(Sock, <<"Ada\r\n">>),
+    _ = recv_until(Sock, <<"> ">>, 5000),
+    ?assertMatch({_, _}, binary:match(tcp_cmd(Sock, <<"journal keep">>), <<"need an encrypted connection">>)).
+
+%% --- Helpers ---
+
+secure_world(Config, Env) ->
+    start_world([{profile, secure}, {identity_dir, ?config(identity, Config)} | Env]).
+
+persist(Config, Name) ->
+    {persist_dir, filename:join(?config(priv_dir, Config), Name)}.
+
+client_opts(Config) ->
+    [
+        binary,
+        {active, false},
+        {versions, ['tlsv1.3']},
+        {supported_groups, [x25519mlkem768]},
+        {verify, verify_peer},
+        {cacertfile, maps:get(ca, ?config(files, Config))},
+        {log_level, none}
+    ].
+
+connect(Config, Port) ->
+    connect_with(client_opts(Config), Port).
+
+connect_with(Opts, Port) ->
+    {ok, Sock} = ssl:connect("localhost", Port, Opts, 5000),
+    _ = ssl_recv_until(Sock, <<"Enter your name">>, 5000),
+    Sock.
+
+login(Config, Port, Line) ->
+    login_with(client_opts(Config), Port, Line).
+
+login_with(Opts, Port, Line) ->
+    Sock = connect_with(Opts, Port),
+    ok = ssl:send(Sock, [Line, "\r\n"]),
+    _ = ssl_recv_until(Sock, <<"> ">>, 5000),
+    Sock.
+
+%% The marker is an unknown command, so its reply ends the output of Cmd.
+cmd(Sock, Cmd) ->
+    ok = ssl:send(Sock, [Cmd, "\r\nzzmarker\r\n"]),
+    ssl_recv_until(Sock, <<"zzmarker">>, 5000).
+
+leave(Sock) ->
+    ok = ssl:send(Sock, <<"quit\r\n">>),
+    _ = ssl_recv_until(Sock, <<"Goodbye">>, 5000),
+    wait_until(fun() -> ssl:recv(Sock, 0, 100) =:= {error, closed} end).
+
+keep(Sock, Note) ->
+    _ = cmd(Sock, <<"note ", Note/binary>>),
+    {match, [Key]} = re:run(cmd(Sock, <<"journal keep">>), "[0-9a-f]{16}-[0-9a-f]{32}", [{capture, first, binary}]),
+    Key.
+
+tcp_login(Port, Name) ->
+    {ok, Sock} = uptimerl_test_client:connect_and_login(Port, Name),
+    Sock.
+
+tcp_cmd(Sock, Cmd) ->
+    ok = gen_tcp:send(Sock, [Cmd, "\r\nzzmarker\r\n"]),
+    recv_until(Sock, <<"zzmarker">>, 5000).
+
+free_port() ->
+    {ok, L} = gen_tcp:listen(0, [{ip, {127, 0, 0, 1}}]),
+    {ok, Port} = inet:port(L),
+    ok = gen_tcp:close(L),
+    Port.
+
+escript(Script, Args, Lines) ->
+    Path = filename:join(repo_root(code:lib_dir(uptimerl)), Script),
+    Port = open_port({spawn_executable, os:find_executable("escript")}, [
+        {args, [Path | Args]}, stderr_to_stdout, exit_status, binary,
+        {env, [{"ERL_LIBS", filename:dirname(code:lib_dir(uptimerl))}]}
+    ]),
+    [port_command(Port, L) || L <- Lines],
+    collect(Port, <<>>).
+
+collect(Port, Acc) ->
+    receive
+        {Port, {data, D}} -> collect(Port, <<Acc/binary, D/binary>>);
+        {Port, {exit_status, S}} -> {S, Acc}
+    after 60000 ->
+        ct:fail({script_hung, Acc})
+    end.
+
+repo_root(Start) ->
+    %% The build directory may be elsewhere, so follow the source path instead.
+    Src = proplists:get_value(source, uptimerl_config:module_info(compile), Start),
+    find_root(filename:dirname(Src)).
+
+find_root(Dir) ->
+    case filelib:is_regular(filename:join(Dir, "tools/identity.escript")) of
+        true -> Dir;
+        false ->
+            Parent = filename:dirname(Dir),
+            Parent =/= Dir orelse ct:fail(repository_not_found),
+            find_root(Parent)
+    end.

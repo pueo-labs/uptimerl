@@ -4,6 +4,9 @@
 
 -include("uptimerl.hrl").
 
+-define(MAX_FAILURES, 5).
+-define(JOURNAL_KEYS, [title, quests, deeds, notes, aliases, coins, theme, mode, hud, brief]).
+
 -export([start_link/2, activate/1]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2, code_change/3]).
 
@@ -34,6 +37,9 @@ init({Transport, Socket}) ->
         phase => awaiting_name,
         telnet => uptimerl_telnet:new(),
         name => undefined,
+        subject => guest,
+        resuming => undefined,
+        failures => 0,
         title => <<"Traveler">>,
         room => ?START_ROOM,
         region => switchyard,
@@ -77,6 +83,8 @@ handle_cast(activate, #{transport := Transport, socket := RawSock} = State) ->
                     send_raw(State1, [
                         uptimerl_telnet:greeting_negotiation(),
                         uptimerl_render:banner(Stats, ConnInfo, render_opts(State1)),
+                        [uptimerl_render:style(dim, "To resume a saved journal, type: resume <key>\r\n", plain)
+                         || Transport =/= tcp, uptimerl_store:enabled()],
                         "Enter your name (1-20 letters, digits, _ or -): "
                     ]),
                     cancel_login_timer(State1),
@@ -109,6 +117,9 @@ handle_info(login_timeout, #{phase := awaiting_name} = State) ->
     {stop, normal, State};
 handle_info(login_timeout, State) ->
     {noreply, State};
+
+handle_info(link_down, State) ->
+    {stop, normal, State};
 
 handle_info({world_msg, Role, Msg}, #{phase := playing} = State) ->
     Theme = maps:get(theme, State),
@@ -215,6 +226,9 @@ process_events([{line, Line} | Rest], #{phase := awaiting_name} = State) ->
     case handle_login(string:trim(Line), State) of
         {ok, NextState} ->
             process_events(Rest, NextState);
+        {retry, #{failures := N} = NextState} when N >= ?MAX_FAILURES ->
+            send_raw(NextState, "\r\nToo many failed attempts. Disconnecting.\r\n"),
+            {stop, normal, NextState};
         {retry, NextState} ->
             process_events(Rest, NextState)
     end;
@@ -228,20 +242,58 @@ process_events([{line, Line} | Rest], #{phase := playing} = State) ->
             process_events(Rest, NextState)
     end.
 
+handle_login(<<"resume ", _/binary>>, #{transport := tcp} = State) ->
+    send_raw(State, "Journal keys are not accepted on an unencrypted connection. Enter a name to play as a guest: "),
+    {retry, State};
+handle_login(<<"resume ", Rest/binary>>, #{failures := N} = State) ->
+    {Key, NewName} =
+        case binary:split(string:trim(Rest), <<" ">>) of
+            [K] -> {K, <<>>};
+            [K, Extra] -> {K, string:trim(Extra)}
+        end,
+    case uptimerl_store:open_journal(Key) of
+        {ok, Subject, Journal} ->
+            Name = case NewName of <<>> -> maps:get(name, Journal); _ -> NewName end,
+            login_as(Name, State#{resuming := {Subject, Journal}});
+        {error, unknown_key} ->
+            send_raw(State, "That key does not open a journal here. Try again, or enter a name to play as a guest: "),
+            {retry, State#{failures := N + 1}}
+    end;
 handle_login(Name, State) ->
+    login_as(Name, State).
+
+%% A display name grants nothing. The journal comes from a key opened just now,
+%% or from the local-name rule when the operator turned it on.
+login_subject(_Name, #{resuming := {Subject, Journal}}) ->
+    {Subject, {ok, Journal}};
+login_subject(Name, _State) ->
+    case application:get_env(uptimerl, trust_local_names, false) of
+        true -> {{local_name, Name}, uptimerl_store:load_journal({local_name, Name})};
+        _ -> {guest, not_found}
+    end.
+
+login_as(Name, State) ->
     case valid_name(Name) of
         false ->
             send_raw(State, "Invalid name. Use 1-20 ASCII letters, digits, '_' or '-': "),
             {retry, State};
         true ->
             Badge = maps:get(badge, maps:get(conn_info, State), <<"[TCP]">>),
-            case uptimerl_registry:register_session(Name, ?START_ROOM, self(), #{badge => Badge, title => <<"Traveler">>, deeds => 0}) of
+            {Subject, Saved} = login_subject(Name, State),
+            Meta = #{badge => Badge, title => <<"Traveler">>, deeds => 0, subject => Subject},
+            case uptimerl_registry:register_session(Name, ?START_ROOM, self(), Meta) of
+                {error, journal_open} ->
+                    send_raw(State, "That journal is already open in another session. Enter a name to play as a guest: "),
+                    {retry, State#{resuming := undefined}};
                 {error, name_taken} ->
                     send_raw(State, "That name is already connected. Choose another name: "),
                     {retry, State};
                 ok ->
                     cancel_login_timer(State),
-                    State1 = apply_saved_journal(Name, State#{name := Name, phase := playing, login_timer := undefined}),
+                    State1 = apply_journal(Saved, State#{
+                        name := Name, subject := Subject, resuming := undefined,
+                        phase := playing, login_timer := undefined
+                    }),
                     ok = uptimerl_registry:update_session_meta(Name, #{
                         badge => Badge,
                         title => maps:get(title, State1),
@@ -1283,7 +1335,7 @@ exec_cmd(notes, #{notes := Notes} = State) ->
         [] ->
             send_line(State, dim, <<"Your explorer notebook is empty. Use 'note <text>' to save a note.">>);
         _ ->
-            send_line(State, title, <<"EXPLORER NOTES (saved across sessions when persistence is enabled):">>),
+            send_line(State, title, <<"EXPLORER NOTES (gone when you leave unless you 'journal keep'):">>),
             lists:foreach(
                 fun({Idx, Text}) ->
                     send_line(State, normal, iolist_to_binary(io_lib:format("  ~2p. ~s", [Idx, Text])))
@@ -1306,6 +1358,45 @@ exec_cmd({note_add, Text0}, #{notes := Notes} = State) ->
     NextNotes = lists:sublist([Text | Notes], 20),
     send_line(State, accent, <<"Saved note: ", Text/binary>>),
     {continue, State#{notes := NextNotes}};
+
+exec_cmd({journal, status}, #{subject := guest} = State) ->
+    send_line(State, normal, <<"You are playing as a guest. Nothing of yours is saved when you leave. See 'help journal'.">>),
+    {continue, State};
+exec_cmd({journal, status}, #{subject := {local_name, _}} = State) ->
+    send_line(State, normal, <<"This world saves journals by name and trusts everyone on this machine. Anyone here who types your name can open yours.">>),
+    {continue, State};
+exec_cmd({journal, status}, State) ->
+    send_line(State, normal, <<"Your journal is saved when you leave. Only your key opens it.">>),
+    {continue, State};
+exec_cmd({journal, keep}, #{transport := tcp} = State) ->
+    send_line(State, dim, <<"Journal keys need an encrypted connection, so this world cannot issue one.">>),
+    {continue, State};
+exec_cmd({journal, keep}, #{subject := {journal, _}} = State) ->
+    send_line(State, dim, <<"Your journal is already kept. Its key was shown once and cannot be shown again.">>),
+    {continue, State};
+exec_cmd({journal, keep}, #{name := Name} = State) ->
+    case uptimerl_store:create_journal(journal(State)) of
+        {ok, Subject, Key} ->
+            ok = uptimerl_registry:update_session_meta(Name, #{subject => Subject}),
+            send_line(State, title, <<"Your journal key, shown once:">>),
+            send_raw(State, ["  ", Key, "\r\n"]),
+            send_line(State, normal, <<"Store it somewhere private. To return, type 'resume <key>' at the name prompt.">>),
+            {continue, State#{subject := Subject}};
+        {error, disabled} ->
+            send_line(State, dim, <<"The operator of this world has not turned on saving.">>),
+            {continue, State}
+    end;
+exec_cmd({journal, forget}, #{subject := guest} = State) ->
+    send_line(State, dim, <<"You have no saved journal.">>),
+    {continue, State};
+exec_cmd({journal, forget}, #{subject := Subject, name := Name} = State) ->
+    ok = uptimerl_store:delete_journal(Subject),
+    ok = uptimerl_registry:update_session_meta(Name, #{subject => guest}),
+    send_line(State, normal, <<"Your saved journal is deleted. You are now a guest.">>),
+    {continue, State#{subject := guest}};
+exec_cmd({journal, help}, State) ->
+    send_line(State, dim, <<"Usage: journal, journal keep, or journal forget.">>),
+    {continue, State};
 
 exec_cmd({theme, <<"plain">>}, State) ->
     Next = State#{theme := plain},
@@ -1491,8 +1582,13 @@ read_lore_volume(NumBin, State) ->
     end.
 
 send_raw(#{transport := Transport, socket := Socket}, IoData) ->
-    _ = uptimerl_transport:send(Transport, Socket, IoData),
-    ok.
+    case uptimerl_transport:send(Transport, Socket, IoData) of
+        ok ->
+            ok;
+        {error, _} ->
+            self() ! link_down,
+            ok
+    end.
 
 send_line(#{theme := Theme} = State, Role, Text) ->
     send_raw(State, [uptimerl_render:style(Role, Text, Theme), "\r\n"]).
@@ -1841,45 +1937,13 @@ apply_rewards(Rewards, State0) ->
             State3
     end.
 
-apply_saved_journal(Name, State) ->
-    case whereis(uptimerl_store) of
-        undefined ->
-            State;
-        _ ->
-            case uptimerl_store:load_journal(Name) of
-                {ok, Journal} ->
-                    State#{
-                        title := maps:get(title, Journal, maps:get(title, State)),
-                        quests := maps:get(quests, Journal, maps:get(quests, State)),
-                        deeds := maps:get(deeds, Journal, maps:get(deeds, State)),
-                        notes := maps:get(notes, Journal, maps:get(notes, State)),
-                        aliases := maps:get(aliases, Journal, maps:get(aliases, State)),
-                        coins := maps:get(coins, Journal, maps:get(coins, State)),
-                        theme := maps:get(theme, Journal, maps:get(theme, State)),
-                        mode := maps:get(mode, Journal, maps:get(mode, State)),
-                        hud := maps:get(hud, Journal, maps:get(hud, State)),
-                        brief := maps:get(brief, Journal, maps:get(brief, State))
-                    };
-                not_found ->
-                    State
-            end
-    end.
+apply_journal(not_found, State) ->
+    State;
+apply_journal({ok, Journal}, State) ->
+    maps:merge(State, maps:with(?JOURNAL_KEYS, Journal)).
 
-save_player_journal(#{name := Name, title := Title, quests := Quests, deeds := Deeds, notes := Notes, aliases := Aliases, coins := Coins, theme := Theme, mode := Mode, hud := Hud, brief := Brief}) ->
-    case whereis(uptimerl_store) of
-        undefined ->
-            ok;
-        _ ->
-            uptimerl_store:save_journal(Name, #{
-                title => Title,
-                quests => Quests,
-                deeds => Deeds,
-                notes => Notes,
-                aliases => Aliases,
-                coins => Coins,
-                theme => Theme,
-                mode => Mode,
-                hud => Hud,
-                brief => Brief
-            })
-    end.
+journal(#{name := Name} = State) ->
+    (maps:with(?JOURNAL_KEYS, State))#{name => Name}.
+
+save_player_journal(#{subject := Subject} = State) ->
+    uptimerl_store:save_journal(Subject, journal(State)).

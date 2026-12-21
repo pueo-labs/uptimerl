@@ -1,6 +1,6 @@
 # Protocol and Terminal UX
 
-uptimerl speaks classic plain-text telnet on one TCP socket, then layers thoughtful modern ergonomics on top without breaking plain clients or creating a separate agent protocol.
+uptimerl speaks one plain-text line protocol on one socket. The default profile carries it inside verified TLS 1.3, and the `retro` profile leaves it as classic Telnet on the same machine ([operations.md](operations.md)). It then layers thoughtful modern ergonomics on top without breaking plain clients or creating a separate agent protocol.
 
 ## Telnet transport
 
@@ -52,13 +52,14 @@ Display modes:
 | NPCs and quests | `talk <mob>`, `give <item> <mob>`, `list`, `buy <item>`, `sell <item>`, `quests`, `poke <target>`, `ring bell`, `rest` |
 | Combat | `attack <mob>`, `flee`, `status` |
 | World and OTP | `uptime`, `chronicle`, `laws`, `inspect <law>`, `loom` |
+| Journal | `journal`, `journal keep`, `journal forget`, and `resume <key> [new name]` at the name prompt |
 | Ergonomics | `theme <plain\|green\|amber>`, `mode <standard\|compact>`, `alias`, `unalias`, `history`, `!!`, `help [topic]`, `quit` |
 
 ## Plain-text grammar for agents (`help agents`)
 
-Humans and agents share the exact same telnet socket and commands. Typing `help agents` prints a compact, deterministic guide inside the world itself:
+Humans and agents share the same socket and commands. Typing `help agents` prints a compact, deterministic guide inside the world itself:
 
-- Connect via TCP to `127.0.0.1:4000`, enter a name (1-20 alphanumeric/underscore/hyphen characters) on the first prompt, and wait for the `> ` prompt.
+- Connect with the bundled client (or Telnet in the `retro` profile), enter a name (1-20 alphanumeric/underscore/hyphen characters) on the first prompt, and wait for the `> ` prompt.
 - Optional: send `theme plain` and `mode compact` for borderless ASCII output.
 - One command per line (terminated by `\n` or `\r\n`), or semicolon-chained up to 8 commands.
 - Inspect exits with `look`, check active goals with `quests`, inspect available actions with `help`, and exit cleanly with `quit` (which closes the session normally and is never restarted).

@@ -23,9 +23,10 @@
         ssl
     ]},
     {env, [
+        {profile, secure},
         {listen_ip, {127, 0, 0, 1}},
         {listen_port, 4000},
-        {transport, tcp},
+        {identity_dir, "data/identity"},
         {tick_ms, 15000},
         {persist_dir, undefined}
     ]},

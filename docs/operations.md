@@ -4,39 +4,58 @@
 
 By default, uptimerl opens exactly one listening TCP socket bound to `{ip, {127,0,0,1}}` on port `4000`. It makes zero outbound connections, sends no telemetry, and runs no update checks.
 
-### Quantum-resistant Telnet-over-TLS 1.3 (`tls` and `pq_tls`)
+### Profiles
 
-On Erlang/OTP 29, uptimerl natively supports **Post-Quantum Hybrid TLS 1.3 (`x25519mlkem768` = ML-KEM-768 + X25519)** using standard OTP `ssl`, `crypto`, and `public_key` applications only (still opening exactly one listening socket, still defaulting to `{127, 0, 0, 1}`).
+Set `profile` in `config/sys.config`. A world that cannot meet its profile does not start, and it says what to fix. It never falls back to a weaker one.
 
-Configure `transport` in `config/sys.config`:
+| Profile | Connection | Address | Server identity |
+|---|---|---|---|
+| `secure` (default) | TLS 1.3, `x25519mlkem768` only | loopback only | made on this machine by the setup step, or your own files |
+| `retro` | classic Telnet, **unencrypted** | loopback only | none |
+| `remote` | TLS 1.3, `x25519mlkem768` only | the address you choose | `tls_certfile` and `tls_keyfile` are required |
 
-```erlang
-[
-  {uptimerl, [
-    {listen_ip, {127, 0, 0, 1}},
-    {listen_port, 4000},
-    {transport, tls},            %% tcp (default) | tls (PQ-preferred TLS 1.3) | pq_tls (strict x25519mlkem768 only)
-    %% Optional operator certificates (if omitted, pure-Erlang ECDSA P-256 self-signed cert is generated via OTP public_key):
-    %% {tls_certfile, "/path/to/fullchain.pem"},
-    %% {tls_keyfile, "/path/to/privkey.pem"},
-    {persist_dir, undefined}
-  ]}
-].
-```
+### First start
 
-Connect using the included pure-Erlang quantum-resistant telnet client (or `openssl s_client` / Mudlet / TinTin++ with TLS):
+In a release:
 
 ```sh
-escript tools/client/pqtelnet.escript 127.0.0.1 4000 --pq-only
+bin/uptimerl setup        # once per machine
+bin/uptimerl foreground
+bin/uptimerl client       # in another terminal
 ```
 
-Inside the game, `status`, `who`, and `hud on` show the live negotiated link (`TLSv1.3 | x25519mlkem768 (post-quantum hybrid) | aes_256_gcm` when the host's OpenSSL provides ML-KEM 3.5+, or `TLSv1.3 | x25519` on older OpenSSL 3.0 hosts). In strict `{transport, pq_tls}` mode, startup fails closed with `{pq_groups_unavailable, ...}` if the host OpenSSL lacks ML-KEM rather than silently downgrading to classical key exchange.
+In a checkout, `escript tools/identity.escript` is the setup step and `escript tools/client/pqtelnet.escript` is the client.
 
-### Optional LAN or internet binding
+Setup writes three files to `data/identity`: the server certificate, its private key, and `ca.pem`, the trust anchor that clients check against. The anchor's own private key is thrown away, so nobody can use it to vouch for another server. Setup never replaces an existing identity. The certificate lasts two years.
 
-Classic `{transport, tcp}` telnet is a **cleartext protocol** by design. Anyone on the same network path can read everything typed or received on a non-loopback TCP telnet connection.
+For classic Telnet on the same machine, use `rebar3 shell --config config/retro.config`, or `UPTIMERL_CONFIG=etc/retro.config bin/uptimerl foreground` from the release directory. Then `telnet 127.0.0.1 4000`.
 
-If you explicitly opt in to exposing uptimerl beyond loopback, prefer `{transport, tls}` (or `{transport, pq_tls}`) with operator-supplied `tls_certfile` and `tls_keyfile`, or terminate TLS outside the product with `stunnel`/`haproxy` while keeping `{listen_ip, {127, 0, 0, 1}}`.
+### What the encryption does and does not prove
+
+- **Key exchange** is a hybrid of X25519 and ML-KEM-768, so recorded traffic stays private even if one of the two is broken later.
+- **Server identity** is proven by the certificate, which uses ordinary ECDSA. That part is not post-quantum.
+- **Player identity** is not proven by the connection. See journals below.
+
+### Letting other machines join
+
+Use `remote` with a certificate for the name players will type:
+
+```erlang
+{profile, remote},
+{listen_ip, {192, 168, 1, 20}},
+{tls_certfile, "/path/to/fullchain.pem"},
+{tls_keyfile, "/path/to/privkey.pem"}
+```
+
+Players connect with `pqtelnet.escript world.example 4000`, plus `--ca FILE` if your certificate comes from a private authority. Invitations and moderation tools do not exist yet ([#7](https://github.com/pueo-labs/uptimerl/issues/7)), so anyone who can reach the port can play. Use a private network you trust.
+
+### Renewing a certificate
+
+Replace both files, then run `uptimerl:reload_identity().` in the console. New connections use the new certificate and connected players are not affected.
+
+### Moving from 0.4
+
+The `transport` setting is gone. A config that still has it stops with a message, because guessing could weaken or expose a world. Remove it and pick a profile. `tcp` was `retro`, and `pq_tls` on loopback is now simply the default.
 
 ## Sysop shell commands
 
@@ -70,11 +89,13 @@ uptimerl:beam_stats().
 uptimerl_chronicle:recent_events(10).
 ```
 
-## Optional persistence (honest uptime)
+## Saving (off by default)
 
-By default, `persist_dir` is `undefined` (pure in-memory ETS). Setting `{persist_dir, "data"}` enables OTP `dets` snapshots in `data/` for community noticeboard posts and player journals.
+With `{persist_dir, "data"}`, noticeboard posts and kept journals are stored in OTP `dets` files readable only by the user who runs the world. A restart still resets node uptime to `0s`.
 
-Persistence never fakes node uptime: if the BEAM node stops and starts again, the uptime badge resets honestly to `0s`.
+**Journals.** Everyone starts as a guest, and a guest's progress is gone when they leave. A player who types `journal keep` gets a key, shown once. `resume <key>` at the name prompt brings the journal back, under any free name. Whoever has the key owns the journal. Only a hash of it is stored, so a lost key cannot be recovered. `journal forget` deletes the saved copy.
+
+**Journals from 0.4** belonged to whoever typed the name. They stay in the file and are ignored. To use them on a machine where you trust every user, set `{trust_local_names, true}`. The `remote` profile refuses that setting.
 
 ## Release upgrades
 

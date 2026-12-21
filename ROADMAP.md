@@ -94,3 +94,35 @@ Built in disciplined waves, each with runnable exit criteria. Every wave strictl
 - Boxed CRT welcome cards, toggleable phosphor HUD bar (`hud on|off`), auto-brief travel mode (`brief on|off`), 3 readable Law Hall archive volumes (`library`, `read volume 1..3`), persistent explorer notebooks (`note`, `notes`), enhanced `who` with transport security badges (`[PQ-TLS]` / `[TLS]` / `[TCP]`), and living world micro-events (`relay_chime`, `static_surge`, `dragon_rumble`).
 
 **Exit:** 15 EUnit tests and 18 Common Test suites pass locally and in CI (proving live `x25519mlkem768` TLS 1.3 handshakes, strict refusal of classical-only clients in `pq_tls` mode, chaos resilience, tactical combat, replenishment, and full UX), with 0 warnings from `audit.escript`, `compile`, `xref`, and `dialyzer`.
+
+## Wave 10: Shippable foundation
+
+- Release starts with no node name, cookie or `epmd`, so the game port is its only socket. Upgrade instructions are included in the release. OTP 29.2.1.
+
+**Exit:** CI starts the assembled release and finds one listener, on loopback.
+
+## Wave 11: Correct through interruptions ([#2](https://github.com/pueo-labs/uptimerl/issues/2), [#3](https://github.com/pueo-labs/uptimerl/issues/3))
+
+- One commit point for every room change, and a law ledger that reconciles with the code actually loaded.
+
+**Exit:** tests interrupt moves and law upgrades at each step. Connections survive and nothing is recorded twice.
+
+## Wave 12: Verified by default ([#1](https://github.com/pueo-labs/uptimerl/issues/1), [#6](https://github.com/pueo-labs/uptimerl/issues/6))
+
+- `secure`, `retro` and `remote` profiles, a local trust setup step, a client that always verifies, and journals owned by a key instead of a name.
+
+**Exit:** wrong names, unknown authorities, classical-only clients and plaintext are refused. A failed setup opens no listener. Two guests never see each other's data.
+
+## Where this goes next
+
+At its core this is a place that keeps going while it breaks and changes around you, and lets you see why. More rooms would not make it much better. These would, in this order:
+
+| Wave | Question | Work |
+|---|---|---|
+| 13 | Can people actually gather here? | Invitations, moderation and packaging ([#7](https://github.com/pueo-labs/uptimerl/issues/7), [#5](https://github.com/pueo-labs/uptimerl/issues/5)), previewing a rule ([#4](https://github.com/pueo-labs/uptimerl/issues/4)) |
+| 14 | Is the promise true, and does a newcomer see it? | Upgrade the previous release with players connected ([#12](https://github.com/pueo-labs/uptimerl/issues/12)), a real restart in the first five minutes ([#10](https://github.com/pueo-labs/uptimerl/issues/10)), screen reader mode ([#13](https://github.com/pueo-labs/uptimerl/issues/13)) |
+| 15 | Does the world outlive its machine and its mistakes? | Law probation ([#11](https://github.com/pueo-labs/uptimerl/issues/11)), world age and counted interruptions ([#14](https://github.com/pueo-labs/uptimerl/issues/14)) |
+| 16 | Do people come back? | Players decide the laws ([#16](https://github.com/pueo-labs/uptimerl/issues/16)), traces between visitors who never overlap ([#17](https://github.com/pueo-labs/uptimerl/issues/17)) |
+| Explore | Can joining need no install? | Ordinary SSH clients ([#15](https://github.com/pueo-labs/uptimerl/issues/15)) |
+
+A test can show that the first three work. Only real visitors can answer the fourth, so its exit is a small invited gathering and an honest count of who returned.

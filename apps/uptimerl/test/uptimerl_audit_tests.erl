@@ -2,87 +2,122 @@
 
 -include_lib("eunit/include/eunit.hrl").
 
+%% The timeouts only catch a hung auditor. A healthy run takes about a second,
+%% or more than ten on a saturated machine.
+-define(HANG_MS, 60000).
+
 audit_passes_on_repo_test_() ->
-    {timeout, 20, fun() ->
+    {timeout, 70, fun() ->
         {Status, Out} = run_auditor(repo_root()),
         ?assertEqual(0, Status),
         ?assertNotEqual(nomatch, string:find(Out, "audit: PASS"))
     end}.
 
 audit_rejects_planted_violations_test_() ->
-    {timeout, 45, fun() ->
-        run_planted_violations()
-    end}.
+    Planted = [
+        fun planted_nif/1,
+        fun planted_ports/1,
+        fun planted_law_code/1,
+        fun planted_deps_and_files/1,
+        fun planted_ip_and_purge/1,
+        fun planted_distribution/1,
+        fun planted_network/1
+    ],
+    {inparallel, [{timeout, 70, fun() -> with_tmp_dir(Case) end} || Case <- Planted]}.
 
-run_planted_violations() ->
+with_tmp_dir(Case) ->
     TmpBase = make_tmp_dir("uptimerl_audit_test"),
     try
-        %% 1. Planted erlang:load_nif
-        Dir1 = setup_clean_fixture(filename:join(TmpBase, "v_nif")),
-        write_src(Dir1, "bad_nif.erl",
-            "-module(bad_nif).\n"
-            "-export([f/0]).\n"
-            "f() -> erlang:load_nif(\"x\", 0).\n"),
-        {S1, O1} = run_auditor(Dir1),
-        ?assertEqual(1, S1),
-        ?assertNotEqual(nomatch, string:find(O1, "erlang:load_nif")),
-
-        %% 2. Planted open_port and os:cmd
-        Dir2 = setup_clean_fixture(filename:join(TmpBase, "v_port")),
-        write_src(Dir2, "bad_port.erl",
-            "-module(bad_port).\n"
-            "-export([f/0, g/0]).\n"
-            "f() -> open_port({spawn, \"echo\"}, []).\n"
-            "g() -> os:cmd(\"ls\").\n"),
-        {S2, O2} = run_auditor(Dir2),
-        ?assertEqual(1, S2),
-        ?assertNotEqual(nomatch, string:find(O2, "open_port")),
-        ?assertNotEqual(nomatch, string:find(O2, "os:cmd")),
-
-        %% 3. Planted code:purge and fun law_* capture
-        Dir3 = setup_clean_fixture(filename:join(TmpBase, "v_law")),
-        write_src(Dir3, "bad_law.erl",
-            "-module(bad_law).\n"
-            "-export([f/0, g/0]).\n"
-            "f() -> code:purge(law_gravity).\n"
-            "g() -> fun law_gravity:fall_damage/2.\n"),
-        {S3, O3} = run_auditor(Dir3),
-        ?assertEqual(1, S3),
-        ?assertNotEqual(nomatch, string:find(O3, "code:purge")),
-        ?assertNotEqual(nomatch, string:find(O3, "fun law_gravity:fall_damage/2")),
-
-        %% 4. Planted non-empty deps and forbidden .c file
-        Dir4 = setup_clean_fixture(filename:join(TmpBase, "v_deps")),
-        ok = file:write_file(filename:join(Dir4, "rebar.config"),
-            "{deps, [{cowboy, \"2.12.0\"}]}.\n"),
-        write_src(Dir4, "evil.c", "int main() { return 0; }\n"),
-        {S4, O4} = run_auditor(Dir4),
-        ?assertEqual(1, S4),
-        ?assertNotEqual(nomatch, string:find(O4, "non-empty deps")),
-        ?assertNotEqual(nomatch, string:find(O4, "forbidden file")),
-
-        %% 5. Planted non-loopback sys.config default and brutal_purge appup
-        Dir5 = setup_clean_fixture(filename:join(TmpBase, "v_ip")),
-        ok = file:write_file(filename:join([Dir5, "config", "sys.config"]),
-            "[{uptimerl, [{listen_ip, {0, 0, 0, 0}}]}].\n"),
-        write_src(Dir5, "uptimerl.appup.src",
-            "{\"0.1.0\", [{\"0.0.9\", [{load_module, foo, brutal_purge, soft_purge, []}]}], []}.\n"),
-        {S5, O5} = run_auditor(Dir5),
-        ?assertEqual(1, S5),
-        ?assertNotEqual(nomatch, string:find(O5, "listen_ip")),
-        ?assertNotEqual(nomatch, string:find(O5, "brutal_purge")),
-
-        %% 6. Planted distribution flags, which would open epmd and a second listener
-        Dir6 = setup_clean_fixture(filename:join(TmpBase, "v_dist")),
-        ok = file:write_file(filename:join([Dir6, "config", "vm.args"]),
-            "-sname world\n-setcookie public\n"),
-        {S6, O6} = run_auditor(Dir6),
-        ?assertEqual(1, S6),
-        ?assertNotEqual(nomatch, string:find(O6, "-sname")),
-        ?assertNotEqual(nomatch, string:find(O6, "-setcookie"))
+        Case(TmpBase)
     after
         _ = file:del_dir_r(TmpBase)
     end.
+
+%% Planted erlang:load_nif
+planted_nif(TmpBase) ->
+    Dir = setup_clean_fixture(filename:join(TmpBase, "v_nif")),
+    write_src(Dir, "bad_nif.erl",
+        "-module(bad_nif).\n"
+        "-export([f/0]).\n"
+        "f() -> erlang:load_nif(\"x\", 0).\n"),
+    {Status, Out} = run_auditor(Dir),
+    ?assertEqual(1, Status),
+    ?assertNotEqual(nomatch, string:find(Out, "erlang:load_nif")).
+
+%% Planted open_port and os:cmd
+planted_ports(TmpBase) ->
+    Dir = setup_clean_fixture(filename:join(TmpBase, "v_port")),
+    write_src(Dir, "bad_port.erl",
+        "-module(bad_port).\n"
+        "-export([f/0, g/0]).\n"
+        "f() -> open_port({spawn, \"echo\"}, []).\n"
+        "g() -> os:cmd(\"ls\").\n"),
+    {Status, Out} = run_auditor(Dir),
+    ?assertEqual(1, Status),
+    ?assertNotEqual(nomatch, string:find(Out, "open_port")),
+    ?assertNotEqual(nomatch, string:find(Out, "os:cmd")).
+
+%% Planted code:purge and fun law_* capture
+planted_law_code(TmpBase) ->
+    Dir = setup_clean_fixture(filename:join(TmpBase, "v_law")),
+    write_src(Dir, "bad_law.erl",
+        "-module(bad_law).\n"
+        "-export([f/0, g/0]).\n"
+        "f() -> code:purge(law_gravity).\n"
+        "g() -> fun law_gravity:fall_damage/2.\n"),
+    {Status, Out} = run_auditor(Dir),
+    ?assertEqual(1, Status),
+    ?assertNotEqual(nomatch, string:find(Out, "code:purge")),
+    ?assertNotEqual(nomatch, string:find(Out, "fun law_gravity:fall_damage/2")).
+
+%% Planted non-empty deps and forbidden .c file
+planted_deps_and_files(TmpBase) ->
+    Dir = setup_clean_fixture(filename:join(TmpBase, "v_deps")),
+    ok = file:write_file(filename:join(Dir, "rebar.config"),
+        "{deps, [{cowboy, \"2.12.0\"}]}.\n"),
+    write_src(Dir, "evil.c", "int main() { return 0; }\n"),
+    {Status, Out} = run_auditor(Dir),
+    ?assertEqual(1, Status),
+    ?assertNotEqual(nomatch, string:find(Out, "non-empty deps")),
+    ?assertNotEqual(nomatch, string:find(Out, "forbidden file")).
+
+%% Planted non-loopback sys.config default and brutal_purge appup
+planted_ip_and_purge(TmpBase) ->
+    Dir = setup_clean_fixture(filename:join(TmpBase, "v_ip")),
+    ok = file:write_file(filename:join([Dir, "config", "sys.config"]),
+        "[{uptimerl, [{listen_ip, {0, 0, 0, 0}}]}].\n"),
+    write_src(Dir, "uptimerl.appup.src",
+        "{\"0.1.0\", [{\"0.0.9\", [{load_module, foo, brutal_purge, soft_purge, []}]}], []}.\n"),
+    {Status, Out} = run_auditor(Dir),
+    ?assertEqual(1, Status),
+    ?assertNotEqual(nomatch, string:find(Out, "listen_ip")),
+    ?assertNotEqual(nomatch, string:find(Out, "brutal_purge")).
+
+%% Planted distribution flags, which would open epmd and a second listener
+planted_distribution(TmpBase) ->
+    Dir = setup_clean_fixture(filename:join(TmpBase, "v_dist")),
+    ok = file:write_file(filename:join([Dir, "config", "vm.args"]),
+        "-sname world\n-setcookie public\n"),
+    {Status, Out} = run_auditor(Dir),
+    ?assertEqual(1, Status),
+    ?assertNotEqual(nomatch, string:find(Out, "-sname")),
+    ?assertNotEqual(nomatch, string:find(Out, "-setcookie")).
+
+%% Planted unencrypted default, second listener and outbound connection
+planted_network(TmpBase) ->
+    Dir = setup_clean_fixture(filename:join(TmpBase, "v_net")),
+    ok = file:write_file(filename:join([Dir, "config", "sys.config"]),
+        "[{uptimerl, [{listen_ip, {127, 0, 0, 1}}, {profile, retro}]}].\n"),
+    write_src(Dir, "bad_net.erl",
+        "-module(bad_net).\n"
+        "-export([f/0, g/0]).\n"
+        "f() -> gen_tcp:listen(4001, []).\n"
+        "g() -> gen_tcp:connect(\"example.invalid\", 80, []).\n"),
+    {Status, Out} = run_auditor(Dir),
+    ?assertEqual(1, Status),
+    ?assertNotEqual(nomatch, string:find(Out, "must ship the secure profile")),
+    ?assertNotEqual(nomatch, string:find(Out, "only uptimerl_transport may open a listener")),
+    ?assertNotEqual(nomatch, string:find(Out, "forbidden outbound connection")).
 
 repo_root() ->
     {ok, Cwd} = file:get_cwd(),
@@ -136,7 +171,7 @@ collect_port(Port, Acc) ->
             collect_port(Port, [Bin | Acc]);
         {Port, {exit_status, Status}} ->
             {Status, binary_to_list(iolist_to_binary(lists:reverse(Acc)))}
-    after 15000 ->
+    after ?HANG_MS ->
         port_close(Port),
         {timeout, ""}
     end.

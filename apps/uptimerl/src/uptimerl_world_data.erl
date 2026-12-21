@@ -787,7 +787,7 @@ help_text(<<"agents">>) ->
     <<
       "AGENTS GUIDE (Plain-Text Telnet Grammar)\r\n"
       "----------------------------------------\r\n"
-      "Humans and agents share the exact same telnet port and commands.\r\n"
+      "Humans and agents share the same connection and commands.\r\n"
       "1. Protocol: send one ASCII command per line terminated by \\n or \\r\\n.\r\n"
       "   You may chain up to 8 commands with ';' (example: w; buy lantern; light lantern).\r\n"
       "2. Output format: send 'theme plain' and 'mode compact' for zero ANSI codes\r\n"
@@ -818,6 +818,19 @@ help_text(<<"laws">>) ->
       "Use 'laws' to list active versions, 'inspect <law>' for details, and\r\n"
       "'loom' to inspect supervised BEAM processes in your current region.\r\n"
     >>;
+help_text(<<"journal">>) ->
+    <<
+      "JOURNALS\r\n"
+      "--------\r\n"
+      "You are a guest unless you choose otherwise. When a guest leaves, their\r\n"
+      "quests, deeds, coins, notes and settings are gone.\r\n"
+      "  journal         say whether anything of yours is saved\r\n"
+      "  journal keep    save your journal and show its key once\r\n"
+      "  journal forget  delete your saved journal\r\n"
+      "To return, type 'resume <key>' or 'resume <key> <new name>' at the name\r\n"
+      "prompt. Whoever holds the key owns the journal. Your name never does.\r\n"
+      "Keys work only on encrypted worlds whose operator turned on saving.\r\n"
+    >>;
 help_text(<<"quests">>) ->
     <<
       "QUESTS\r\n"
@@ -840,7 +853,7 @@ help_text(_) ->
       "Social:    say <msg> ('), emote <act> (:), shout <msg>, tell <player> <msg>,\r\n"
       "           reply <msg> (r), follow <player>, unfollow, who\r\n"
       "Board/Log: board, post <title> | <body>, library, read <id|volume 1..3|monolith|codex|plaque|observatory>,\r\n"
-      "           note <text|clear>, notes\r\n"
+      "           note <text|clear>, notes, journal [keep|forget]\r\n"
       "Items:     inventory (i), get (g), drop <item> [parapet], examine (ex),\r\n"
       "           compare <item>, equip (eq), unequip <slot>, use <item>,\r\n"
       "           light <item>, extinguish <item>, weigh <item>\r\n"
@@ -852,5 +865,5 @@ help_text(_) ->
       "           loom, beam, weather\r\n"
       "Terminal:  theme <plain|green|amber>, mode <standard|compact>, hud <on|off>,\r\n"
       "           brief <on|off>, alias [name expansion], unalias <name>, history, !!, quit\r\n"
-      "Topics:    help agents | help laws | help quests\r\n"
+      "Topics:    help agents | help laws | help quests | help journal\r\n"
     >>.

@@ -105,14 +105,10 @@ cmd_v040_verbs_test() ->
     ?assertEqual({hud, <<"on">>}, uptimerl_cmd:parse(<<"hud on">>, #{})),
     ?assertEqual({brief, <<"on">>}, uptimerl_cmd:parse(<<"brief on">>, #{})).
 
-volumes_and_ephemeral_cert_test() ->
+volumes_test() ->
     ?assertEqual(3, length(uptimerl_world_data:volumes())),
     {ok, #{title := V2Title}} = uptimerl_world_data:read_volume(2),
-    ?assertNotEqual(nomatch, binary:match(V2Title, <<"Two Versions">>)),
-    CertOpts = uptimerl_cert:server_tls_opts(),
-    ?assert(is_list(CertOpts)),
-    ?assertNotEqual(false, lists:keyfind(cert, 1, CertOpts)),
-    ?assertNotEqual(false, lists:keyfind(key, 1, CertOpts)).
+    ?assertNotEqual(nomatch, binary:match(V2Title, <<"Two Versions">>)).
 
 render_phosphor_palettes_respect_color_rule_test() ->
     Plain = iolist_to_binary(uptimerl_render:style(title, <<"Hello">>, plain)),

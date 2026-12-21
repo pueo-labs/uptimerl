@@ -32,6 +32,10 @@
     yielding/3
 ]).
 
+%% At most three mobs share a region, and the tightest budget is six restarts in thirty
+%% seconds, so each may restart at most twice in that time.
+-define(REST_MS, 20000).
+
 -spec start_link(map()) -> {ok, pid()} | {error, term()}.
 start_link(Spec) ->
     gen_statem:start_link(?MODULE, Spec, []).
@@ -153,6 +157,7 @@ init(Spec) ->
         home => Home,
         patrol => maps:get(patrol, Spec, []),
         role => maps:get(role, Spec),
+        resting_until => erlang:monotonic_time(millisecond) + case Restarted of true -> ?REST_MS; false -> 0 end,
         hostile => maps:get(hostile, Spec, false),
         hp => maps:get(max_hp, Spec),
         max_hp => maps:get(max_hp, Spec),
@@ -309,14 +314,18 @@ handle_common(_StateName, {call, From}, {buy, Query}, #{shop := ShopItems} = Dat
     end;
 
 handle_common(StateName, {call, From}, {attack, PlayerName, AttackPower, PlayerArmor, Opts}, Data) ->
-    handle_attack(StateName, From, PlayerName, AttackPower, PlayerArmor, Opts, Data);
+    case resting(Data) of
+        true -> {keep_state, Data, [{reply, From, {error, resting}}]};
+        false -> handle_attack(StateName, From, PlayerName, AttackPower, PlayerArmor, Opts, Data)
+    end;
 
-handle_common(_StateName, {call, From}, {poke, PlayerName}, #{role := golem, room := Room}) ->
-    ok = uptimerl_room:broadcast(Room,
-        <<PlayerName/binary, " pokes the Paradox Golem! Its brass dial spins toward 1 div 0...">>),
-    gen_statem:reply(From, {ok, <<"The Paradox Golem sparks violently: 'COMPUTING 1 DIV 0...' ">>}),
-    %% Deliberate genuine BEAM arithmetic exception so the Foundry supervisor reconstructs it!
-    trigger_paradox();
+handle_common(_StateName, {call, From}, {poke, PlayerName}, #{role := golem, room := Room} = Data) ->
+    case resting(Data) of
+        true ->
+            {keep_state, Data, [{reply, From, {ok, <<"The Paradox Golem is still knitting itself together. Give it a moment.">>}}]};
+        false ->
+            poke_golem(From, PlayerName, Room)
+    end;
 
 handle_common(_StateName, {call, From}, {poke, _PlayerName}, #{name := Name} = Data) ->
     {keep_state, Data, [{reply, From, {ok, <<Name/binary, " gives you a puzzled look.">>}}]};
@@ -528,6 +537,20 @@ maybe_react_to_law(law_combat, NewVsn, Profile, #{role := dragon, room := Room})
     ok = uptimerl_room:broadcast(Room, Msg);
 maybe_react_to_law(_, _, _, _) ->
     ok.
+
+%% Players restart a mob by defeating or poking it. Without a rest in between,
+%% one player could use up the region's restart budget, then the world's, and
+%% disconnect everyone.
+resting(Data) ->
+    erlang:monotonic_time(millisecond) < maps:get(resting_until, Data, 0).
+
+-spec poke_golem(gen_statem:from(), binary(), atom()) -> no_return().
+poke_golem(From, PlayerName, Room) ->
+    ok = uptimerl_room:broadcast(Room,
+        <<PlayerName/binary, " pokes the Paradox Golem! Its brass dial spins toward 1 div 0...">>),
+    gen_statem:reply(From, {ok, <<"The Paradox Golem sparks violently: 'COMPUTING 1 DIV 0...' ">>}),
+    %% Deliberate genuine BEAM arithmetic exception so the Foundry supervisor reconstructs it!
+    trigger_paradox().
 
 -spec trigger_paradox() -> no_return().
 trigger_paradox() ->

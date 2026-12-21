@@ -15,6 +15,18 @@
     quit_client/1,
     recv_until/3,
     ssl_recv_until/3,
+    secure_world/2,
+    remote_world/2,
+    host_file/1,
+    persist/2,
+    client_opts/1,
+    connect/2,
+    connect_with/2,
+    enter/2,
+    login/3,
+    login_with/3,
+    cmd/2,
+    leave/1,
     wait_until/1,
     wait_new_mob_pid/3,
     wait_new_room_pid/3,
@@ -132,6 +144,71 @@ ssl_recv_loop(Sock, Needle, Deadline, Acc) ->
         _ ->
             Acc
     end.
+
+%% --- Encrypted players. Config needs `identity` and `files`. ---
+
+secure_world(Config, Env) ->
+    start_world([{profile, secure}, {identity_dir, ?config(identity, Config)} | Env]).
+
+remote_world(Config, Env) ->
+    #{cert := Cert, key := Key} = ?config(files, Config),
+    start_world([{profile, remote}, {tls_certfile, Cert}, {tls_keyfile, Key}, {host_invite_file, host_file(Config)} | Env]).
+
+host_file(Config) ->
+    filename:join(?config(priv_dir, Config), "host-invite.txt").
+
+persist(Config, Name) ->
+    {persist_dir, filename:join(?config(priv_dir, Config), Name)}.
+
+client_opts(Config) ->
+    [
+        binary,
+        {active, false},
+        {versions, ['tlsv1.3']},
+        {supported_groups, [x25519mlkem768]},
+        {verify, verify_peer},
+        {cacertfile, maps:get(ca, ?config(files, Config))},
+        {log_level, none}
+    ].
+
+connect(Config, Port) ->
+    connect_with(client_opts(Config), Port).
+
+%% Stops at the name prompt, using a fresh invitation when the world wants one.
+connect_with(Opts, Port) ->
+    {ok, Sock} = ssl:connect("localhost", Port, Opts, 5000),
+    Prompt = ssl_recv_until(Sock, [<<"Enter your name">>, <<"Invitation code: ">>], 5000),
+    case binary:match(Prompt, <<"Invitation code: ">>) of
+        nomatch ->
+            Sock;
+        _ ->
+            {ok, #{code := Code}} = uptimerl:invite(guest, 1, 1),
+            enter(Sock, Code)
+    end.
+
+enter(Sock, Code) ->
+    ok = ssl:send(Sock, [Code, "\r\n"]),
+    _ = ssl_recv_until(Sock, <<"Enter your name">>, 5000),
+    Sock.
+
+login(Config, Port, Line) ->
+    login_with(client_opts(Config), Port, Line).
+
+login_with(Opts, Port, Line) ->
+    Sock = connect_with(Opts, Port),
+    ok = ssl:send(Sock, [Line, "\r\n"]),
+    _ = ssl_recv_until(Sock, <<"> ">>, 5000),
+    Sock.
+
+%% The marker is an unknown command, so its reply ends the output of Cmd.
+cmd(Sock, Cmd) ->
+    ok = ssl:send(Sock, [Cmd, "\r\nzzmarker\r\n"]),
+    ssl_recv_until(Sock, <<"zzmarker">>, 5000).
+
+leave(Sock) ->
+    ok = ssl:send(Sock, <<"quit\r\n">>),
+    _ = ssl_recv_until(Sock, <<"Goodbye">>, 5000),
+    wait_until(fun() -> ssl:recv(Sock, 0, 100) =:= {error, closed} end).
 
 wait_new_mob_pid(MobId, OldPid, 0) ->
     ct:fail({mob_did_not_restart, MobId, OldPid});

@@ -6,6 +6,7 @@
     listen_addr/0,
     transport_mode/0,
     reload_identity/0,
+    invite/3,
     laws/0,
     upgrade_law/1,
     shift_law/2,
@@ -62,6 +63,11 @@ transport_mode() ->
 -spec reload_identity() -> ok.
 reload_identity() ->
     ssl:clear_pem_cache().
+
+%% For the operator's console. Hosts can do the same inside the world.
+-spec invite(guest | host, Seats :: pos_integer(), Hours :: pos_integer()) -> {ok, map()} | {error, term()}.
+invite(Role, Seats, Hours) ->
+    uptimerl_gate:invite(Role, Seats, Hours).
 
 -spec laws() -> [map()].
 laws() ->

@@ -28,6 +28,14 @@
     | {follow, binary()}
     | unfollow
     | who
+    | {mute, binary()}
+    | {unmute, binary()}
+    | {report, binary(), binary()}
+    | {invite, binary()}
+    | invites
+    | {revoke, binary()}
+    | {kick, binary()}
+    | reports
     | uptime
     | chronicle
     | hall
@@ -186,6 +194,16 @@ dispatch(<<"reply">>, Arg) -> {reply, Arg};
 dispatch(<<"follow">>, Arg) -> {follow, Arg};
 dispatch(<<"unfollow">>, _) -> unfollow;
 dispatch(<<"who">>, _) -> who;
+dispatch(<<"mute">>, Arg) -> {mute, Arg};
+dispatch(<<"unmute">>, Arg) -> {unmute, Arg};
+dispatch(<<"report">>, Arg) ->
+    {About, Reason} = split_first_word(Arg),
+    {report, About, Reason};
+dispatch(<<"invite">>, Arg) -> {invite, Arg};
+dispatch(<<"invites">>, _) -> invites;
+dispatch(<<"revoke">>, Arg) -> {revoke, Arg};
+dispatch(<<"kick">>, Arg) -> {kick, Arg};
+dispatch(<<"reports">>, _) -> reports;
 dispatch(<<"uptime">>, _) -> uptime;
 dispatch(<<"chronicle">>, _) -> chronicle;
 dispatch(<<"hall">>, _) -> hall;
@@ -358,6 +376,7 @@ known_verbs() ->
         <<"look">>, <<"north">>, <<"south">>, <<"east">>, <<"west">>, <<"up">>, <<"down">>,
         <<"map">>, <<"atlas">>, <<"where">>, <<"exits">>, <<"weather">>, <<"time">>,
         <<"say">>, <<"emote">>, <<"shout">>, <<"tell">>, <<"reply">>, <<"follow">>, <<"unfollow">>, <<"who">>,
+        <<"mute">>, <<"unmute">>, <<"report">>, <<"invite">>, <<"invites">>, <<"revoke">>, <<"kick">>, <<"reports">>,
         <<"uptime">>, <<"chronicle">>, <<"hall">>, <<"laws">>, <<"trian">>, <<"inspect">>, <<"attune">>, <<"loom">>, <<"beam">>,
         <<"inventory">>, <<"status">>, <<"quests">>, <<"deeds">>, <<"hint">>, <<"get">>, <<"drop">>,
         <<"examine">>, <<"compare">>, <<"equip">>, <<"unequip">>, <<"use">>, <<"light">>,

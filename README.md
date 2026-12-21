@@ -28,6 +28,7 @@ A MUD is the oldest shared online world, and it is exactly the system Erlang was
 
 - **Verified and encrypted by default:** the server proves its identity and uses TLS 1.3 with a hybrid post-quantum key exchange (`x25519mlkem768`), from OTP's own `ssl` application. If that is not possible the world does not start. Classic unencrypted Telnet is one config file away, for this machine only.
 - **Your name is not your password:** everyone starts as a guest. If the operator turns on saving, `journal keep` gives you a private key that brings your progress back under any name.
+- **Gather with people you invite:** a world open to other machines is always invite-only. Hosts hand out codes and can withdraw them, and anyone can mute or report. Talk is never written to disk or logs. See [hosting a gathering](docs/gatherings.md).
 - **The Kiln and the Loom:** a handcrafted 12-room world (plus a 13th hidden room, *The Loom Sanctum*, spawned dynamically under live supervision when the Whispering Valve is turned) across 3 supervised regions (The Switchyard, The Foundry Quarter, and The Cinder Vaults), each with its own restart intensity and blast radius.
 - **Six live laws as hot-loaded modules:** `law_gravity`, `law_weather`, `law_combat`, `law_economy`, `law_speech`, and `law_time`. A sysop patches any law live (`uptimerl:upgrade_law/1` or `uptimerl:shift_law/2`), or a Keeper of the Loom bearing the Signet of Uptime attunes laws directly from the Law Hall (`attune <law> <preset>`), and every room announces it: "The air feels lighter. Gravity is now version 2 (low_g)."
 - **Safe upgrades that refuse rather than kill:** upgrades enforce `code:soft_purge/1` and never call `code:purge/1`. If any process lingers in old code, the upgrade refuses safely and lists the lingering PIDs.
@@ -95,6 +96,7 @@ Toolchain pin: Erlang/OTP 29.2.1 (released Dec 21, 2026, [releases](https://gith
 - [docs/architecture.md](docs/architecture.md): supervision tree, visible restarts, law upgrades, and stateful `code_change/3`.
 - [docs/world-design.md](docs/world-design.md): The Kiln and the Loom (regions, rooms, mobs, laws, items, quests).
 - [docs/protocol-and-ux.md](docs/protocol-and-ux.md): Telnet RFC 854/1073, phosphor themes, ergonomics, and agent grammar.
+- [docs/gatherings.md](docs/gatherings.md): inviting people, moderation, and what is kept.
 - [docs/law-upgrades.md](docs/law-upgrades.md): the two-version limit and the zero-kill upgrade protocol.
 - [docs/research.md](docs/research.md): OTP 29.2.1 facts, RFC notes, and verification details.
 - [docs/prior-art.md](docs/prior-art.md): Erlang and Elixir MUDs and what is new here.

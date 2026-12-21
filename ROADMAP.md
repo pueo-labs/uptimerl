@@ -113,13 +113,20 @@ Built in disciplined waves, each with runnable exit criteria. Every wave strictl
 
 **Exit:** wrong names, unknown authorities, classical-only clients and plaintext are refused. A failed setup opens no listener. Two guests never see each other's data.
 
+## Wave 13: Somewhere to gather ([#4](https://github.com/pueo-labs/uptimerl/issues/4), [#7](https://github.com/pueo-labs/uptimerl/issues/7), [#5](https://github.com/pueo-labs/uptimerl/issues/5))
+
+- Done: `trian` previews a rule without changing it. Remote worlds are invite-only, with mute, report, kick and revoke, labelled player speech, and no talk in logs or files.
+- Next: a pilot with real invited guests, and packaging.
+
+**Exit:** a scripted person and agent join by invitation, talk, walk together and stay connected through a room restart. Uninvited, expired and withdrawn codes are refused. Real guests then try it.
+
 ## Where this goes next
 
 At its core this is a place that keeps going while it breaks and changes around you, and lets you see why. More rooms would not make it much better. These would, in this order:
 
 | Wave | Question | Work |
 |---|---|---|
-| 13 | Can people actually gather here? | Invitations, moderation and packaging ([#7](https://github.com/pueo-labs/uptimerl/issues/7), [#5](https://github.com/pueo-labs/uptimerl/issues/5)), previewing a rule ([#4](https://github.com/pueo-labs/uptimerl/issues/4)) |
+| 13 | Can people actually gather here? | A pilot with invited guests ([#7](https://github.com/pueo-labs/uptimerl/issues/7)), packaging ([#5](https://github.com/pueo-labs/uptimerl/issues/5)) |
 | 14 | Is the promise true, and does a newcomer see it? | Upgrade the previous release with players connected ([#12](https://github.com/pueo-labs/uptimerl/issues/12)), a real restart in the first five minutes ([#10](https://github.com/pueo-labs/uptimerl/issues/10)), screen reader mode ([#13](https://github.com/pueo-labs/uptimerl/issues/13)) |
 | 15 | Does the world outlive its machine and its mistakes? | Law probation ([#11](https://github.com/pueo-labs/uptimerl/issues/11)), world age and counted interruptions ([#14](https://github.com/pueo-labs/uptimerl/issues/14)) |
 | 16 | Do people come back? | Players decide the laws ([#16](https://github.com/pueo-labs/uptimerl/issues/16)), traces between visitors who never overlap ([#17](https://github.com/pueo-labs/uptimerl/issues/17)) |

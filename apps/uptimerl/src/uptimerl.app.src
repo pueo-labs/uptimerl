@@ -10,6 +10,7 @@
         uptimerl_world_sup,
         uptimerl_clock,
         uptimerl_session_sup,
+        uptimerl_gate,
         uptimerl_listener
     ]},
     {mod, {uptimerl_app, []}},

@@ -38,7 +38,10 @@
     t_session_from_0_4_carries_over/1
 ]).
 
--import(uptimerl_test_client, [start_world/1, try_start_world/1, stop_world/0, ssl_recv_until/3, recv_until/3, wait_until/1]).
+-import(uptimerl_test_client, [
+    start_world/1, try_start_world/1, stop_world/0, ssl_recv_until/3, recv_until/3, wait_until/1,
+    secure_world/2, remote_world/2, persist/2, client_opts/1, connect/2, login/3, login_with/3, cmd/2, leave/1
+]).
 
 all() ->
     [
@@ -134,6 +137,9 @@ t_bad_setup_opens_no_listener(Config) ->
         {"needs tls_certfile", [{profile, remote}, Any]},
         {"together", [{profile, remote}, Any, {tls_certfile, Cert}]},
         {"trust_local_names", [{trust_local_names, true} | Remote]},
+        {"always invite-only", [{invites, false} | Remote]},
+        {"unencrypted in the retro", [{profile, retro}, {invites, true}]},
+        {"must be true or false", [{profile, secure}, Id, {invites, maybe_later}]},
         {"Unknown profile", [{profile, plain}, Id]},
         {"was replaced", [{transport, tcp}]},
         {"was replaced", [{transport, tcp}, {profile, retro}]}
@@ -484,7 +490,7 @@ t_session_from_0_4_carries_over(Config) ->
     Port = secure_world(Config, [persist(Config, "carry")]),
     Sock = login(Config, Port, <<"Ada">>),
     {ok, #{pid := Pid}} = uptimerl_registry:lookup_session(<<"Ada">>),
-    New = [subject, resuming, failures, saved, pending, tokens, refilled_at, last_input_at],
+    New = [role, muted, subject, resuming, failures, saved, pending, tokens, refilled_at, last_input_at],
     ok = sys:suspend(Pid),
     _ = sys:replace_state(Pid, fun(S) -> (maps:without(New, S))#{last_tell_from := <<"Bob">>} end),
     ok = sys:change_code(Pid, uptimerl_session, "0.4.0", []),
@@ -495,54 +501,6 @@ t_session_from_0_4_carries_over(Config) ->
     leave(Sock).
 
 %% --- Helpers ---
-
-secure_world(Config, Env) ->
-    start_world([{profile, secure}, {identity_dir, ?config(identity, Config)} | Env]).
-
-remote_world(Config, Env) ->
-    #{cert := Cert, key := Key} = ?config(files, Config),
-    start_world([{profile, remote}, {tls_certfile, Cert}, {tls_keyfile, Key} | Env]).
-
-persist(Config, Name) ->
-    {persist_dir, filename:join(?config(priv_dir, Config), Name)}.
-
-client_opts(Config) ->
-    [
-        binary,
-        {active, false},
-        {versions, ['tlsv1.3']},
-        {supported_groups, [x25519mlkem768]},
-        {verify, verify_peer},
-        {cacertfile, maps:get(ca, ?config(files, Config))},
-        {log_level, none}
-    ].
-
-connect(Config, Port) ->
-    connect_with(client_opts(Config), Port).
-
-connect_with(Opts, Port) ->
-    {ok, Sock} = ssl:connect("localhost", Port, Opts, 5000),
-    _ = ssl_recv_until(Sock, <<"Enter your name">>, 5000),
-    Sock.
-
-login(Config, Port, Line) ->
-    login_with(client_opts(Config), Port, Line).
-
-login_with(Opts, Port, Line) ->
-    Sock = connect_with(Opts, Port),
-    ok = ssl:send(Sock, [Line, "\r\n"]),
-    _ = ssl_recv_until(Sock, <<"> ">>, 5000),
-    Sock.
-
-%% The marker is an unknown command, so its reply ends the output of Cmd.
-cmd(Sock, Cmd) ->
-    ok = ssl:send(Sock, [Cmd, "\r\nzzmarker\r\n"]),
-    ssl_recv_until(Sock, <<"zzmarker">>, 5000).
-
-leave(Sock) ->
-    ok = ssl:send(Sock, <<"quit\r\n">>),
-    _ = ssl_recv_until(Sock, <<"Goodbye">>, 5000),
-    wait_until(fun() -> ssl:recv(Sock, 0, 100) =:= {error, closed} end).
 
 keep(Sock, Note) ->
     _ = cmd(Sock, <<"note ", Note/binary>>),

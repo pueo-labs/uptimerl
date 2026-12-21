@@ -46,9 +46,14 @@ listen(pq_tls, #{ip := Ip, port := Port, tls := Identity}) ->
     ]).
 
 %% A client that stops reading loses its connection after send_timeout. One that
-%% reads slowly is handled by the session, which watches its own mailbox.
+%% reads slowly is handled by the session, which watches its own mailbox. One
+%% that vanishes is noticed within about a minute, so its place is free again.
 socket_opts(Ip) ->
-    [inet6 || tuple_size(Ip) =:= 8] ++ [
+    [inet6 || tuple_size(Ip) =:= 8] ++ [{user_timeout, 60000} || os:type() =:= {unix, linux}] ++ [
+        {keepalive, true},
+        {keepidle, 30},
+        {keepintvl, 10},
+        {keepcnt, 3},
         binary,
         {ip, Ip},
         {packet, raw},

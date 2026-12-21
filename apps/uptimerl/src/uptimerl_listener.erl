@@ -3,7 +3,7 @@
 -behaviour(gen_server).
 
 -export([start_link/0, listen_addr/0, transport_mode/0, profile/0]).
--export([accept_loop/2]).
+-export([accept_loop/3]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2, code_change/3]).
 
 -spec start_link() -> {ok, pid()} | {error, term()}.
@@ -45,7 +45,7 @@ init([]) ->
     end.
 
 start_acceptor(Mode, ListenSock) ->
-    spawn_link(?MODULE, accept_loop, [Mode, ListenSock]).
+    spawn_link(?MODULE, accept_loop, [Mode, ListenSock, #{}]).
 
 handle_call(listen_addr, _From, #{addr := Addr} = State) ->
     {reply, {ok, Addr}, State};
@@ -74,27 +74,38 @@ code_change(_OldVsn, #{mode := Mode, socket := ListenSock, acceptor := Old} = St
 
 %% Returns to this module by a fully qualified call at least once a second, so
 %% it always moves to new code and never lingers in the old version.
--spec accept_loop(uptimerl_transport:mode(), uptimerl_transport:socket()) -> ok.
-accept_loop(Mode, ListenSock) ->
+%% Origins maps each session this loop started to where it came from.
+-spec accept_loop(uptimerl_transport:mode(), uptimerl_transport:socket(), #{pid() => term()}) -> ok.
+accept_loop(Mode, ListenSock, Origins) ->
     case uptimerl_transport:accept(Mode, ListenSock, 1000) of
         {ok, ClientSock} ->
-            MaxSessions = application:get_env(uptimerl, max_sessions, 128),
-            Current = length(supervisor:which_children(uptimerl_session_sup)),
-            case Current >= MaxSessions of
-                true ->
-                    reject_full(Mode, ClientSock);
-                false ->
-                    start_accepted_session(Mode, ClientSock)
-            end,
-            ?MODULE:accept_loop(Mode, ListenSock);
+            Live = maps:filter(fun(Pid, _) -> is_process_alive(Pid) end, Origins),
+            ?MODULE:accept_loop(Mode, ListenSock, admit(Mode, ClientSock, Live));
         {error, closed} ->
             ok;
         {error, timeout} ->
-            ?MODULE:accept_loop(Mode, ListenSock);
+            ?MODULE:accept_loop(Mode, ListenSock, Origins);
         {error, _Reason} ->
             %% Usually out of file descriptors. Do not spin while it lasts.
             timer:sleep(200),
-            ?MODULE:accept_loop(Mode, ListenSock)
+            ?MODULE:accept_loop(Mode, ListenSock, Origins)
+    end.
+
+admit(Mode, ClientSock, Origins) ->
+    #{per_address := PerAddress} = uptimerl_config:limits(),
+    MaxSessions = application:get_env(uptimerl, max_sessions, 128),
+    Origin = uptimerl_transport:origin(Mode, ClientSock),
+    FromHere = length([Pid || {Pid, O} <- maps:to_list(Origins), O =:= Origin]),
+    Current = proplists:get_value(active, supervisor:count_children(uptimerl_session_sup)),
+    case Current >= MaxSessions orelse FromHere >= PerAddress of
+        true ->
+            ok = reject_full(Mode, ClientSock),
+            Origins;
+        false ->
+            case start_accepted_session(Mode, ClientSock) of
+                {ok, Pid} -> Origins#{Pid => Origin};
+                error -> Origins
+            end
     end.
 
 reject_full(tcp, ClientSock) ->
@@ -102,18 +113,18 @@ reject_full(tcp, ClientSock) ->
     _ = gen_tcp:close(ClientSock),
     ok;
 reject_full(Mode, ClientSock) ->
-    ok = uptimerl_transport:close(Mode, ClientSock).
+    uptimerl_transport:discard(Mode, ClientSock).
 
 start_accepted_session(Mode, ClientSock) ->
     case uptimerl_session_sup:start_session(Mode, ClientSock) of
         {ok, Pid} ->
             case uptimerl_transport:controlling_process(Mode, ClientSock, Pid) of
-                ok ->
-                    ok = uptimerl_session:activate(Pid);
-                {error, _} ->
-                    ok = uptimerl_transport:close(Mode, ClientSock),
-                    ok = uptimerl_session:activate(Pid)
-            end;
+                ok -> ok;
+                {error, _} -> uptimerl_transport:discard(Mode, ClientSock)
+            end,
+            ok = uptimerl_session:activate(Pid),
+            {ok, Pid};
         {error, _} ->
-            ok = uptimerl_transport:close(Mode, ClientSock)
+            ok = uptimerl_transport:discard(Mode, ClientSock),
+            error
     end.

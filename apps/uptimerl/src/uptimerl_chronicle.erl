@@ -2,6 +2,8 @@
 
 -behaviour(gen_server).
 
+-include("uptimerl.hrl").
+
 -export([
     start_link/0,
     stats/0,
@@ -28,7 +30,6 @@
 -type law_id() :: #{vsn := non_neg_integer(), profile := atom(), md5 := binary()}.
 
 -define(MAX_EVENTS, 50).
--define(MAX_BOARD_POSTS, 100).
 -define(MAX_TITLE_BYTES, 80).
 -define(MAX_BODY_BYTES, 400).
 
@@ -268,7 +269,7 @@ handle_call({post_board, Author, Title0, Body0}, _From, State) ->
         end,
     case whereis(uptimerl_store) of
         undefined -> ok;
-        _ -> ok = uptimerl_store:save_board_post(Post)
+        _ -> _ = uptimerl_store:save_board_post(Post), ok
     end,
     Event = iolist_to_binary(io_lib:format("~s posted notice #~p: ~s", [Author, Id, Title])),
     NewState = append_event(Event, State#{board := Board, next_post_id := Id + 1}),

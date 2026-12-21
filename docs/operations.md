@@ -47,7 +47,9 @@ Use `remote` with a certificate for the name players will type:
 {tls_keyfile, "/path/to/privkey.pem"}
 ```
 
-Players connect with `pqtelnet.escript world.example 4000`, plus `--ca FILE` if your certificate comes from a private authority. Invitations and moderation tools do not exist yet ([#7](https://github.com/pueo-labs/uptimerl/issues/7)), so anyone who can reach the port can play. Use a private network you trust.
+Players connect with `pqtelnet.escript world.example 4000`, plus `--ca FILE` if your certificate comes from a private authority. One address may hold 16 places (`max_per_address`) out of 128 (`max_sessions`), and a player who is idle for 30 minutes (`idle_ms`) gives theirs up. Everyone behind one home router shares an address, so raise the limit for a larger group in one place.
+
+Invitations and moderation tools do not exist yet ([#7](https://github.com/pueo-labs/uptimerl/issues/7)), so anyone who can reach the port can play. Use a private network you trust.
 
 ### Renewing a certificate
 
@@ -93,10 +95,10 @@ uptimerl_chronicle:recent_events(10).
 
 With `{persist_dir, "data"}`, noticeboard posts and kept journals are stored in OTP `dets` files readable only by the user who runs the world. A restart still resets node uptime to `0s`.
 
-**Journals.** Everyone starts as a guest, and a guest's progress is gone when they leave. A player who types `journal keep` gets a key, shown once. `resume <key>` at the name prompt brings the journal back, under any free name. Whoever has the key owns the journal. Only a hash of it is stored, so a lost key cannot be recovered. `journal forget` deletes the saved copy.
+**Journals.** Everyone starts as a guest, and a guest's progress is gone when they leave. A player who types `journal keep` gets a key, shown once. `resume <key>` at the name prompt brings the journal back, under any free name. Whoever has the key owns the journal. Only a hash of it is stored, so a lost key cannot be recovered. `journal forget` deletes the saved copy. Changes are written every ten seconds and when a player or the server stops, so a power cut can lose the last few seconds. A world keeps up to 1000 journals (`max_journals`).
 
 **Journals from 0.4** belonged to whoever typed the name. They stay in the file and are ignored. To use them on a machine where you trust every user, set `{trust_local_names, true}`. The `remote` profile refuses that setting.
 
 ## Release upgrades
 
-uptimerl ships with `relx` configuration in `rebar.config` and `apps/uptimerl/src/uptimerl.appup.src` using `soft_purge` exclusively (never `brutal_purge`). Stateful upgrades suspend rooms/mobs, invoke `code_change/3`, and resume without dropping connected telnet sessions.
+Laws can be upgraded live. Whole releases cannot yet: moving from 0.4.0 to 0.5.0 needs a restart, which ends connections and resets node uptime. A live path will be offered once a test upgrades the previous release with players connected ([#12](https://github.com/pueo-labs/uptimerl/issues/12)).

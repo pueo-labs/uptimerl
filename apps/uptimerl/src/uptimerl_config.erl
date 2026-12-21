@@ -9,7 +9,7 @@
 
 -include("uptimerl.hrl").
 
--export([load/0]).
+-export([load/0, limits/0]).
 -export_type([config/0, profile/0]).
 
 -type profile() :: secure | retro | remote.
@@ -49,6 +49,18 @@ load() ->
         {error, Msg} ->
             {error, Msg}
     end.
+
+%% Strangers can reach a remote world, so one address may not hold every place
+%% and an idle player gives theirs up. Integers sort below the atom infinity,
+%% so callers can compare with either.
+-spec limits() -> #{per_address := timeout(), idle_ms := timeout()}.
+limits() ->
+    {PerAddress, IdleMs} =
+        case env(profile, secure) of
+            remote -> {16, 30 * 60 * 1000};
+            _ -> {infinity, infinity}
+        end,
+    #{per_address => env(max_per_address, PerAddress), idle_ms => env(idle_ms, IdleMs)}.
 
 transport(retro) -> tcp;
 transport(_) -> pq_tls.

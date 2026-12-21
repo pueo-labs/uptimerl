@@ -3,6 +3,8 @@
 -export([
     pq_supported/0,
     listen/2,
+    discard/2,
+    origin/2,
     accept/3,
     handshake/2,
     controlling_process/3,
@@ -43,8 +45,8 @@ listen(pq_tls, #{ip := Ip, port := Port, tls := Identity}) ->
         {log_level, error}
     ]).
 
-%% A client that stops reading loses its connection after send_timeout, so it
-%% cannot hold a session process and its growing mailbox forever.
+%% A client that stops reading loses its connection after send_timeout. One that
+%% reads slowly is handled by the session, which watches its own mailbox.
 socket_opts(Ip) ->
     [inet6 || tuple_size(Ip) =:= 8] ++ [
         binary,
@@ -94,6 +96,33 @@ close(tcp, Sock) ->
 close(Mode, Sock) when Mode =:= tls; Mode =:= pq_tls ->
     _ = ssl:close(Sock),
     ok.
+
+%% Closes a connection that never reached its handshake. ssl:close/1 refuses
+%% such a socket and would leave its processes running, so let a handshake that
+%% has no time to finish clean them up.
+-spec discard(mode(), socket()) -> ok.
+discard(tcp, Sock) ->
+    close(tcp, Sock);
+discard(Mode, Sock) when Mode =:= tls; Mode =:= pq_tls ->
+    case ssl:handshake(Sock, 1) of
+        {ok, Open} -> close(Mode, Open);
+        {error, _} -> ok
+    end.
+
+%% The network a client comes from: one IPv4 address or one IPv6 /64.
+-spec origin(mode(), socket()) -> term().
+origin(Mode, Sock) ->
+    Peer =
+        case Mode of
+            tcp -> inet:peername(Sock);
+            _ -> ssl:peername(Sock)
+        end,
+    case Peer of
+        {ok, {{0, 0, 0, 0, 0, 16#ffff, _, _} = Mapped, _}} -> Mapped;
+        {ok, {{A, B, C, D, _, _, _, _}, _}} -> {A, B, C, D, prefix};
+        {ok, {Ip, _}} -> Ip;
+        {error, _} -> unknown
+    end.
 
 -spec sockname(mode(), socket()) -> {ok, {inet:ip_address(), inet:port_number()}} | {error, term()}.
 sockname(tcp, Sock) ->

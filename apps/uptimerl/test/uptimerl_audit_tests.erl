@@ -110,13 +110,16 @@ planted_network(TmpBase) ->
         "[{uptimerl, [{listen_ip, {127, 0, 0, 1}}, {profile, retro}]}].\n"),
     write_src(Dir, "bad_net.erl",
         "-module(bad_net).\n"
-        "-export([f/0, g/0]).\n"
+        "-export([f/0, g/0, h/0]).\n"
+        "h() -> {gen_udp:open(0), httpc:request(\"x\"), net_kernel:start([a])}.\n"
         "f() -> gen_tcp:listen(4001, []).\n"
         "g() -> gen_tcp:connect(\"example.invalid\", 80, []).\n"),
     {Status, Out} = run_auditor(Dir),
     ?assertEqual(1, Status),
     ?assertNotEqual(nomatch, string:find(Out, "must ship the secure profile")),
     ?assertNotEqual(nomatch, string:find(Out, "only uptimerl_transport may open a listener")),
+    [?assertNotEqual({Call, nomatch}, {Call, string:find(Out, Call)})
+     || Call <- ["gen_udp:open", "httpc:request", "net_kernel:start"]],
     ?assertNotEqual(nomatch, string:find(Out, "forbidden outbound connection")).
 
 repo_root() ->

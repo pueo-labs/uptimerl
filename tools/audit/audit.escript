@@ -233,6 +233,27 @@ has_loopback_tuple(Tuple) when is_tuple(Tuple) ->
 has_loopback_tuple(_) ->
     false.
 
+check_call(Rel, Line, Mod, Fun) ->
+    case {Mod, Fun} of
+        {erlang, load_nif} ->
+            [io_lib:format("~s:~p forbidden call erlang:load_nif", [Rel, Line])];
+        {erlang, open_port} ->
+            [io_lib:format("~s:~p forbidden call erlang:open_port", [Rel, Line])];
+        {os, cmd} ->
+            [io_lib:format("~s:~p forbidden call os:cmd", [Rel, Line])];
+        {_, listen} when Mod =:= gen_tcp; Mod =:= ssl ->
+            case filename:basename(Rel) of
+                "uptimerl_transport.erl" -> [];
+                _ -> [io_lib:format("~s:~p only uptimerl_transport may open a listener", [Rel, Line])]
+            end;
+        {_, connect} when Mod =:= gen_tcp; Mod =:= ssl ->
+            [io_lib:format("~s:~p forbidden outbound connection ~p:connect", [Rel, Line, Mod])];
+        {code, purge} ->
+            [io_lib:format("~s:~p forbidden call code:purge (use code:soft_purge)", [Rel, Line])];
+        _ ->
+            []
+    end.
+
 walk_form(Rel, Node) when is_tuple(Node) ->
     Direct = check_node(Rel, Node),
     Direct ++ lists:flatmap(fun(E) -> walk_form(Rel, E) end, tuple_to_list(Node));
@@ -243,25 +264,9 @@ walk_form(_Rel, _Other) ->
 
 check_node(Rel, {call, Anno, {remote, _, {atom, _, Mod}, {atom, _, Fun}}, _Args}) ->
     Line = erl_anno:line(Anno),
-    case {Mod, Fun} of
-        {erlang, load_nif} ->
-            [io_lib:format("~s:~p forbidden call erlang:load_nif", [Rel, Line])];
-        {erlang, open_port} ->
-            [io_lib:format("~s:~p forbidden call erlang:open_port", [Rel, Line])];
-        {os, cmd} ->
-            [io_lib:format("~s:~p forbidden call os:cmd", [Rel, Line])];
-        {_, listen} when Mod =:= gen_tcp; Mod =:= ssl; Mod =:= gen_sctp; Mod =:= socket ->
-            case filename:basename(Rel) of
-                "uptimerl_transport.erl" -> [];
-                _ -> [io_lib:format("~s:~p only uptimerl_transport may open a listener", [Rel, Line])]
-            end;
-        {_, connect} when Mod =:= gen_tcp; Mod =:= ssl; Mod =:= gen_udp; Mod =:= gen_sctp; Mod =:= socket ->
-            [io_lib:format("~s:~p forbidden outbound connection ~p:connect", [Rel, Line, Mod])];
-        {code, purge} ->
-            [io_lib:format("~s:~p forbidden call code:purge (use code:soft_purge)", [Rel, Line])];
-        _ ->
-            []
-    end;
+    Networked = [httpc, httpd, inets, ftp, tftp, ssh, ssh_sftp, net_kernel, erl_boot_server, gen_udp, gen_sctp, socket, rpc, erpc],
+    [io_lib:format("~s:~p forbidden network call ~p:~p", [Rel, Line, Mod, Fun]) || lists:member(Mod, Networked)]
+        ++ check_call(Rel, Line, Mod, Fun);
 check_node(Rel, {call, Anno, {atom, _, Fun}, _Args}) ->
     Line = erl_anno:line(Anno),
     case Fun of

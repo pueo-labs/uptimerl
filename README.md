@@ -79,7 +79,7 @@ rebar3 dialyzer
 rebar3 xref
 ```
 
-Toolchain pin: Erlang/OTP 29.1.3 (released Nov 24, 2026, [releases](https://github.com/erlang/otp/releases)) and rebar3 3.28.1 (released Dec 7, 2026, [releases](https://github.com/erlang/rebar3/releases)).
+Toolchain pin: Erlang/OTP 29.2.1 (released Dec 21, 2026, [releases](https://github.com/erlang/otp/releases)) and rebar3 3.28.1 (released Dec 7, 2026, [releases](https://github.com/erlang/rebar3/releases)).
 
 ## Docs
 
@@ -90,7 +90,7 @@ Toolchain pin: Erlang/OTP 29.1.3 (released Nov 24, 2026, [releases](https://gith
 - [docs/world-design.md](docs/world-design.md): The Kiln and the Loom (regions, rooms, mobs, laws, items, quests).
 - [docs/protocol-and-ux.md](docs/protocol-and-ux.md): Telnet RFC 854/1073, phosphor themes, ergonomics, and agent grammar.
 - [docs/law-upgrades.md](docs/law-upgrades.md): the two-version limit and the zero-kill upgrade protocol.
-- [docs/research.md](docs/research.md): OTP 29.1.3 facts, RFC notes, and verification details.
+- [docs/research.md](docs/research.md): OTP 29.2.1 facts, RFC notes, and verification details.
 - [docs/prior-art.md](docs/prior-art.md): Erlang and Elixir MUDs and what is new here.
 
 ## License

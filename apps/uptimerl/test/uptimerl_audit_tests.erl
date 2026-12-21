@@ -70,7 +70,16 @@ run_planted_violations() ->
         {S5, O5} = run_auditor(Dir5),
         ?assertEqual(1, S5),
         ?assertNotEqual(nomatch, string:find(O5, "listen_ip")),
-        ?assertNotEqual(nomatch, string:find(O5, "brutal_purge"))
+        ?assertNotEqual(nomatch, string:find(O5, "brutal_purge")),
+
+        %% 6. Planted distribution flags, which would open epmd and a second listener
+        Dir6 = setup_clean_fixture(filename:join(TmpBase, "v_dist")),
+        ok = file:write_file(filename:join([Dir6, "config", "vm.args"]),
+            "-sname world\n-setcookie public\n"),
+        {S6, O6} = run_auditor(Dir6),
+        ?assertEqual(1, S6),
+        ?assertNotEqual(nomatch, string:find(O6, "-sname")),
+        ?assertNotEqual(nomatch, string:find(O6, "-setcookie"))
     after
         _ = file:del_dir_r(TmpBase)
     end.

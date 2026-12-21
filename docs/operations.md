@@ -40,7 +40,7 @@ If you explicitly opt in to exposing uptimerl beyond loopback, prefer `{transpor
 
 ## Sysop shell commands
 
-Connect to a running node via `rebar3 shell` or `_build/default/rel/uptimerl/bin/uptimerl remote_console`:
+Use the shell of `rebar3 shell` or `bin/uptimerl console`. For a world started with `bin/uptimerl daemon`, run `bin/uptimerl attach` as the same user and press Ctrl-D to detach. There is no `remote_console`: releases start no node name, cookie or `epmd`, so the game port is the only socket.
 
 ```erlang
 %% Operational dashboard (uptime, sessions, regions, laws, restarts)

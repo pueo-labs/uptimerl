@@ -2,7 +2,7 @@
 
 Built in disciplined waves, each with runnable exit criteria. Every wave strictly follows the language rule in [README.md](README.md) and the repository gates in [AGENTS.md](AGENTS.md).
 
-**CI.** Public repository CI runs on GitHub-hosted `ubuntu-latest` runners using user-space installs of Erlang/OTP 29.1.3 and rebar3 3.28.1 (`.github/workflows/ci.yml`), running the AST auditor, compile, EUnit, Common Test, xref, dialyzer, and release assembly on every push and PR.
+**CI.** Public repository CI runs on GitHub-hosted `ubuntu-26.04` runners (OpenSSL 3.5, so ML-KEM is really exercised) using checksum-verified user-space installs of Erlang/OTP 29.2.1 and rebar3 3.28.1 (`.github/workflows/ci.yml`), running the AST auditor, compile, EUnit, Common Test, xref, dialyzer, and release assembly on every push and PR.
 
 ## Wave 0: Docs, architecture, and world design
 

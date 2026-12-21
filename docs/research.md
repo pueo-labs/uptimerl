@@ -1,12 +1,12 @@
 # OTP research
 
-Facts read from the linked Erlang/OTP documentation and verified on Erlang/OTP 29.1.3 (Erts 17.1.2) and rebar3 3.28.1.
+Facts read from the linked Erlang/OTP documentation and verified on Erlang/OTP 29.2.1 (Erts 17.1.4) and rebar3 3.28.1.
 
 ## Versions
 
 | item | value | source |
 |---|---|---|
-| Latest Erlang/OTP | 29.1.3, Nov 24, 2026 (GitHub marks a 27.3 maintenance patch as "latest" by date; the highest release tag is 29.1.3) | [erlang/otp releases](https://github.com/erlang/otp/releases) |
+| Latest Erlang/OTP | 29.2.1, Dec 21, 2026 | [erlang/otp releases](https://github.com/erlang/otp/releases) |
 | Latest rebar3 | 3.28.1, Dec 7, 2026 | [erlang/rebar3 releases](https://github.com/erlang/rebar3/releases) |
 
 ## Code loading and the two-version limit
@@ -43,8 +43,8 @@ How uptimerl lives with this: [law-upgrades.md](law-upgrades.md) and [architectu
 ## OTP 29 notes
 
 - Erlang/OTP 29 adds `-unsafe` compiler warnings, stricter obsolete boolean/catch warnings, native `ignore_xref` support in `xref`, and `is_integer/3` guard support.
-- OTP 29's standard `ssl` application (11.7.9) prioritizes post-quantum hybrid key exchange **`x25519mlkem768`** (ML-KEM-768 + X25519) as the #1 group in `ssl:groups(default)` and exposes the negotiated group via `ssl:connection_information(Socket, [protocol, selected_cipher_suite, selected_group])`.
-- Verified live on OTP 29.1.3: a pure-Erlang ECDSA P-256 / SHA-256 certificate generated via `public_key` completes TLS 1.3 (`aes_256_gcm` / `sha384`) handshakes with `selected_group =:= x25519mlkem768` and rejects non-PQ clients when `{supported_groups, [x25519mlkem768]}` is enforced (`pq_tls` mode).
+- OTP 29's standard `ssl` application (11.8.1) prioritizes post-quantum hybrid key exchange **`x25519mlkem768`** (ML-KEM-768 + X25519) as the #1 group in `ssl:groups(default)` and exposes the negotiated group via `ssl:connection_information(Socket, [protocol, selected_cipher_suite, selected_group])`.
+- Verified live on OTP 29.2.1 with OpenSSL 3.5.5: a pure-Erlang ECDSA P-256 / SHA-256 certificate generated via `public_key` completes TLS 1.3 (`aes_256_gcm` / `sha384`) handshakes with `selected_group =:= x25519mlkem768` and rejects non-PQ clients when `{supported_groups, [x25519mlkem768]}` is enforced (`pq_tls` mode).
 - In OTP 29, `.` moved to the end of the default code path for security.
 - Source code in uptimerl stays clean under OTP 29 compiler warnings (`warnings_as_errors` in CI/dev checks), `dialyzer`, and `xref`.
 

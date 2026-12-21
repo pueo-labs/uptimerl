@@ -56,7 +56,7 @@ Toolchain versions are pinned in the README. Do not restate them here.
 
 ## Repository gates
 - **Language rule:** Erlang and OTP standard applications only. No NIFs, no ports, no `os:cmd`, no Elixir, no dependencies in `rebar.config`.
-- **Network:** one listening socket, default `{ip, {127,0,0,1}}`. Never add outbound connections, telemetry or update checks. LAN or internet binding stays an explicit opt-in.
+- **Network:** one listening socket, default `{ip, {127,0,0,1}}`. Never add outbound connections, telemetry or update checks. Never enable Erlang distribution (`-name`, `-sname`, `-setcookie`) in shipped config: it opens `epmd` and a second listener. LAN or internet binding stays an explicit opt-in.
 - **Upgrades:** never call `code:purge/1` from product code. Law modules stay stateless; world processes call them only with fully qualified calls and never store law funs.
 - **Leaving:** sessions are `transient` and exit `normal` on quit. Never change a session to `permanent`.
 - **Restarts are visible:** every supervisor restart of a world process is announced and counted.

@@ -30,6 +30,7 @@
     t_server_stop_saves_journals/1,
     t_reconnect_race_keeps_newest_journal/1,
     t_store_outage_is_survivable/1,
+    t_failed_disk_costs_only_saving/1,
     t_crash_reports_hold_no_secrets/1,
     t_journals_are_limited/1,
     t_keeping_ends_name_ownership/1,
@@ -63,6 +64,7 @@ all() ->
         t_server_stop_saves_journals,
         t_reconnect_race_keeps_newest_journal,
         t_store_outage_is_survivable,
+        t_failed_disk_costs_only_saving,
         t_crash_reports_hold_no_secrets,
         t_journals_are_limited,
         t_keeping_ends_name_ownership,
@@ -374,6 +376,8 @@ t_store_outage_is_survivable(Config) ->
     B = connect(Config, Port),
     ok = ssl:send(B, [<<"resume ">>, Key, "\r\n"]),
     _ = ssl_recv_until(B, <<"cannot be read right now">>, 9000),
+    ok = ssl:send(A, <<"post Hello | everyone\r\n">>),
+    _ = ssl_recv_until(A, <<"Posted notice">>, 9000),
     ok = sys:resume(Pid),
     %% Both players are still here, and saving picks up where it left off.
     _ = cmd(A, <<"note two">>),
@@ -381,6 +385,39 @@ t_store_outage_is_survivable(Config) ->
     wait_until(fun() ->
         {ok, #{notes := Notes}} = uptimerl_store:load_journal({journal, Id}),
         lists:member(<<"two">>, Notes)
+    end).
+
+%% Pull the files out from under both tables, then block reopening one.
+t_failed_disk_costs_only_saving(Config) ->
+    {persist_dir, Dir} = Persist = persist(Config, "disk"),
+    Port = secure_world(Config, [Persist, {housekeeping_ms, 100}]),
+    A = login(Config, Port, <<"Ada">>),
+    Guest = login(Config, Port, <<"Bea">>),
+    Key = keep(A, <<"one">>),
+    [Id, _] = binary:split(Key, <<"-">>),
+    Store = whereis(uptimerl_store),
+    %% Only the owner can close a table, so ask from inside it.
+    _ = sys:replace_state(Store, fun(S) ->
+        [ok = dets:close(maps:get(T, S)) || T <- [board, journals]],
+        S
+    end),
+    File = filename:join(Dir, "uptimerl_journals.dets"),
+    Aside = File ++ ".aside",
+    ok = file:rename(File, Aside),
+    ok = file:make_dir(File),
+    _ = cmd(A, <<"note two">>),
+    _ = cmd(Guest, <<"post Hello | everyone">>),
+    wait_until(fun() -> uptimerl_store:load_journal({journal, Id}) =:= {error, unavailable} end),
+    ?assertMatch({_, _}, binary:match(cmd(Guest, <<"journal keep">>), <<"could not be saved">>)),
+    ?assertEqual(Store, whereis(uptimerl_store)),
+    %% The disk comes back, and the waiting note is written.
+    ok = file:del_dir(File),
+    ok = file:rename(Aside, File),
+    wait_until(fun() ->
+        case uptimerl_store:load_journal({journal, Id}) of
+            {ok, #{notes := Notes}} -> lists:member(<<"two">>, Notes);
+            _ -> false
+        end
     end).
 
 %% Crash a session while it handles a key and holds a note and unread chat.

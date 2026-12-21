@@ -269,7 +269,7 @@ handle_call({post_board, Author, Title0, Body0}, _From, State) ->
         end,
     case whereis(uptimerl_store) of
         undefined -> ok;
-        _ -> _ = uptimerl_store:save_board_post(Post), ok
+        _ -> ok = uptimerl_store:save_board_post(Post)
     end,
     Event = iolist_to_binary(io_lib:format("~s posted notice #~p: ~s", [Author, Id, Title])),
     NewState = append_event(Event, State#{board := Board, next_post_id := Id + 1}),

@@ -42,9 +42,10 @@ enabled() ->
 load_board() ->
     gen_server:call(?MODULE, load_board).
 
--spec save_board_post(map()) -> ok | {error, term()}.
+%% Does not wait: the board in memory is what players see.
+-spec save_board_post(map()) -> ok.
 save_board_post(Post) ->
-    call({save_board_post, Post}).
+    gen_server:cast(?MODULE, {save_board_post, Post}).
 
 %% Returns the key once. It cannot be recovered from the store. The secret is
 %% hashed here, so it never enters a message, a log or the store's state.
@@ -90,18 +91,61 @@ call(Request) ->
 init([]) ->
     case application:get_env(uptimerl, persist_dir, undefined) of
         undefined ->
-            {ok, #{enabled => false, board_tab => undefined, journal_tab => undefined}};
+            {ok, #{enabled => false}};
         Dir when is_list(Dir) ->
-            ok = filelib:ensure_path(Dir),
-            Board = open_table(uptimerl_board_dets, filename:join(Dir, "uptimerl_board.dets")),
-            Journals = open_table(uptimerl_journals_dets, filename:join(Dir, "uptimerl_journals.dets")),
-            {ok, #{enabled => true, board_tab => Board, journal_tab => Journals}}
+            State = #{enabled => true, dir => Dir, board => closed, journals => closed},
+            {ok, open(journals, open(board, State))}
     end.
 
-open_table(Name, File) ->
-    {ok, Tab} = dets:open_file(Name, [{file, File}, {type, set}]),
-    ok = file:change_mode(File, 8#600),
-    Tab.
+%% A disk that fails costs players their saving and nothing else. A table that
+%% returns an error is closed, and every request until it opens again gets
+%% {error, unavailable}. Nothing on disk is replaced.
+open(Which, #{dir := Dir} = State) ->
+    {Name, Base} =
+        case Which of
+            board -> {uptimerl_board_dets, "uptimerl_board.dets"};
+            journals -> {uptimerl_journals_dets, "uptimerl_journals.dets"}
+        end,
+    File = filename:join(Dir, Base),
+    Opened =
+        maybe
+            ok ?= filelib:ensure_path(Dir),
+            {ok, Tab} ?= dets:open_file(Name, [{file, File}, {type, set}]),
+            ok ?= file:change_mode(File, 8#600),
+            {ok, Tab}
+        end,
+    case Opened of
+        {ok, _} ->
+            State#{Which := Name};
+        {error, _} ->
+            logger:error("cannot open ~ts, so it is not being saved to", [File]),
+            State#{Which := closed}
+    end.
+
+with_journals(Fun, #{journals := closed} = State) ->
+    case open(journals, State) of
+        #{journals := closed} = Still -> {reply, {error, unavailable}, Still};
+        Opened -> with_journals(Fun, Opened)
+    end;
+with_journals(Fun, #{journals := Tab} = State) ->
+    case attempt(fun() -> Fun(Tab) end) of
+        {error, Known} = Reply when Known =:= full; Known =:= unknown_key ->
+            {reply, Reply, State};
+        {error, _} ->
+            {reply, {error, unavailable}, fail(journals, State)};
+        Reply ->
+            {reply, Reply, State}
+    end.
+
+%% dets returns an error for a bad file and raises badarg for a lost table.
+attempt(Fun) ->
+    try Fun() catch error:badarg -> {error, unavailable} end.
+
+fail(Which, State) ->
+    Tab = maps:get(Which, State),
+    logger:error("the ~p file failed, so it is not being saved to", [Which]),
+    _ = dets:close(Tab),
+    State#{Which := closed}.
 
 handle_call(Req, _From, #{enabled := false} = State) ->
     Reply =
@@ -113,71 +157,106 @@ handle_call(Req, _From, #{enabled := false} = State) ->
             _ -> ok
         end,
     {reply, Reply, State};
-handle_call(load_board, _From, #{board_tab := Tab} = State) ->
-    Rows = dets:foldl(fun({_Id, Post}, Acc) -> [Post | Acc] end, [], Tab),
-    Sorted = lists:sort(fun(A, B) -> maps:get(id, A) =< maps:get(id, B) end, Rows),
-    {reply, Sorted, State};
-handle_call({save_board_post, #{id := Id} = Post}, _From, #{board_tab := Tab} = State) ->
-    %% Keep as many notices on disk as the board shows.
-    _ = dets:delete(Tab, Id - ?MAX_BOARD_POSTS),
-    {reply, put_row(Tab, {Id, Post}), State};
-handle_call({create_journal, Id, Hash, Journal}, _From, #{journal_tab := Tab} = State) ->
+handle_call(load_board, _From, #{board := closed} = State) ->
+    {reply, [], State};
+handle_call(load_board, _From, #{board := Tab} = State) ->
+    case attempt(fun() -> dets:foldl(fun({_Id, Post}, Acc) -> [Post | Acc] end, [], Tab) end) of
+        Rows when is_list(Rows) ->
+            {reply, lists:sort(fun(A, B) -> maps:get(id, A) =< maps:get(id, B) end, Rows), State};
+        {error, _} ->
+            {reply, [], fail(board, State)}
+    end;
+handle_call({create_journal, Id, Hash, Journal}, _From, State) ->
     Max = application:get_env(uptimerl, max_journals, 1000),
-    Reply =
-        case dets:info(Tab, size) of
-            N when is_integer(N), N < Max ->
-                put_row(Tab, {{journal, Id}, #{hash => Hash, journal => Journal}});
-            _ ->
-                {error, full}
+    with_journals(
+        fun(Tab) ->
+            case dets:info(Tab, size) of
+                N when is_integer(N), N < Max ->
+                    put_row(Tab, {{journal, Id}, #{hash => Hash, journal => Journal}});
+                N when is_integer(N) ->
+                    {error, full};
+                _ ->
+                    {error, unavailable}
+            end
         end,
-    {reply, Reply, State};
-handle_call({open_journal, Id, Hash}, _From, #{journal_tab := Tab} = State) ->
-    Reply =
-        case dets:lookup(Tab, {journal, Id}) of
-            [{Subject, #{hash := Stored, journal := #{name := Name}}}] ->
-                case crypto:hash_equals(Stored, Hash) of
-                    true -> {ok, Subject, Name};
-                    false -> {error, unknown_key}
-                end;
-            [] ->
-                {error, unknown_key}
+        State
+    );
+handle_call({open_journal, Id, Hash}, _From, State) ->
+    with_journals(
+        fun(Tab) ->
+            case dets:lookup(Tab, {journal, Id}) of
+                [{Subject, #{hash := Stored, journal := #{name := Name}}}] ->
+                    case crypto:hash_equals(Stored, Hash) of
+                        true -> {ok, Subject, Name};
+                        false -> {error, unknown_key}
+                    end;
+                [] ->
+                    {error, unknown_key};
+                {error, _} = Err ->
+                    Err
+            end
         end,
-    {reply, Reply, State};
-handle_call({load_journal, Subject}, _From, #{journal_tab := Tab} = State) ->
-    Reply =
-        case dets:lookup(Tab, row_key(Subject)) of
-            [{{journal, _}, #{journal := Journal}}] -> {ok, Journal};
-            [{_Name, Journal}] -> {ok, Journal};
-            [] -> not_found
+        State
+    );
+handle_call({load_journal, Subject}, _From, State) ->
+    with_journals(
+        fun(Tab) ->
+            case dets:lookup(Tab, row_key(Subject)) of
+                [{{journal, _}, #{journal := Journal}}] -> {ok, Journal};
+                [{_Name, Journal}] -> {ok, Journal};
+                [] -> not_found;
+                {error, _} = Err -> Err
+            end
         end,
-    {reply, Reply, State};
-handle_call({save_journal, {journal, _} = Subject, Journal}, _From, #{journal_tab := Tab} = State) ->
+        State
+    );
+handle_call({save_journal, {journal, _} = Subject, Journal}, _From, State) ->
     %% Only an existing journal is updated, so a forgotten one stays forgotten.
-    Reply =
-        case dets:lookup(Tab, Subject) of
-            [{Subject, Row}] -> put_row(Tab, {Subject, Row#{journal := Journal}});
-            [] -> ok
+    with_journals(
+        fun(Tab) ->
+            case dets:lookup(Tab, Subject) of
+                [{Subject, Row}] -> put_row(Tab, {Subject, Row#{journal := Journal}});
+                [] -> ok;
+                {error, _} = Err -> Err
+            end
         end,
-    {reply, Reply, State};
-handle_call({save_journal, Subject, Journal}, _From, #{journal_tab := Tab} = State) ->
-    {reply, put_row(Tab, {row_key(Subject), Journal}), State};
-handle_call({delete_journal, Subject}, _From, #{journal_tab := Tab} = State) ->
-    Reply =
-        maybe
-            ok ?= dets:delete(Tab, row_key(Subject)),
-            dets:sync(Tab)
+        State
+    );
+handle_call({save_journal, Subject, Journal}, _From, State) ->
+    with_journals(fun(Tab) -> put_row(Tab, {row_key(Subject), Journal}) end, State);
+handle_call({delete_journal, Subject}, _From, State) ->
+    with_journals(
+        fun(Tab) ->
+            maybe
+                ok ?= dets:delete(Tab, row_key(Subject)),
+                dets:sync(Tab)
+            end
         end,
-    {reply, Reply, State}.
+        State
+    ).
 
+%% The board file is not reopened after a failure. Notice numbers restart when
+%% it could not be read, and would then overwrite older notices.
+handle_cast({save_board_post, #{id := Id} = Post}, #{enabled := true, board := Tab} = State) when Tab =/= closed ->
+    %% Keep as many notices on disk as the board shows.
+    Saved = attempt(fun() ->
+        maybe
+            ok ?= dets:delete(Tab, Id - ?MAX_BOARD_POSTS),
+            put_row(Tab, {Id, Post})
+        end
+    end),
+    case Saved of
+        ok -> {noreply, State};
+        {error, _} -> {noreply, fail(board, State)}
+    end;
 handle_cast(_Msg, State) ->
     {noreply, State}.
 
 handle_info(_Info, State) ->
     {noreply, State}.
 
-terminate(_Reason, #{enabled := true, board_tab := B, journal_tab := J}) ->
-    _ = dets:close(B),
-    _ = dets:close(J),
+terminate(_Reason, #{enabled := true} = State) ->
+    _ = [dets:close(Tab) || Tab <- [maps:get(board, State), maps:get(journals, State)], Tab =/= closed],
     ok;
 terminate(_Reason, _State) ->
     ok.
@@ -189,7 +268,6 @@ code_change(_OldVsn, State, _Extra) ->
 format_status(Status) ->
     maps:map(fun(message, _) -> redacted; (log, _) -> []; (_, V) -> V end, Status).
 
-%% A full disk is reported to the caller. It must not stop the world.
 put_row(Tab, Row) ->
     maybe
         ok ?= dets:insert(Tab, Row),

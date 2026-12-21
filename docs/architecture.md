@@ -100,7 +100,7 @@ Rooms (`uptimerl_room`), mobs (`uptimerl_mob`), and sessions (`uptimerl_session`
 - Version 1 room state holds `{schema_vsn => 1, id, region, title, desc, exits, items, players, mobs, fixtures, lit, tags}`.
 - Version 2 room state adds structured `ambience` metadata and `visit_count`.
 - `code_change/3` handles both upward (`1 -> 2`) and downward (`{down, _}`) migrations without dropping connected players or losing room contents.
-- Upgrading a whole release live is not offered yet ([#12](https://github.com/pueo-labs/uptimerl/issues/12)). Upgrade instructions may use `soft_purge` only, never `brutal_purge`, and the auditor checks this.
+- `uptimerl_upgrade` moves a running installation to another release through OTP's release handler, or refuses ([operations.md](operations.md#release-upgrades)). Upgrade instructions may use `soft_purge` only, never `brutal_purge`, and the auditor checks this.
 
 ## Concurrency, safety, and limits
 

@@ -9,13 +9,17 @@ ROOT=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd -P)
 read -r ERTS VSN < "$ROOT/releases/start_erl.data" || [ -n "$VSN" ]
 REL="$ROOT/releases/$VSN"
 CONFIG=$(readlink -f "${UPTIMERL_CONFIG:-$REL/sys.config}")
-RUN_DIR=$(readlink -m "${UPTIMERL_RUN_DIR:-$ROOT/run}")
+# Everything the world writes goes below here, so the release can be read-only.
+WORLD=$(readlink -m "${UPTIMERL_HOME:-$ROOT}")
+RUN_DIR=$(readlink -m "${UPTIMERL_RUN_DIR:-$WORLD/run}")
 
 ROOTDIR=$ROOT
 BINDIR="$ROOT/erts-$ERTS/bin"
 EMU=beam
 PROGNAME=erl
 export ROOTDIR BINDIR EMU PROGNAME
+# A crash dump is a copy of memory, including what players said.
+export ERL_CRASH_DUMP_SECONDS="${ERL_CRASH_DUMP_SECONDS:-0}"
 
 usage() {
     cat <<USAGE
@@ -26,13 +30,14 @@ Usage: uptimerl <command>
   daemon             run the world in the background
   attach             open the console of a background world (Ctrl-D detaches)
   client [args]      join a world (default localhost 4000), always verified
-Set UPTIMERL_CONFIG to use another config file.
+UPTIMERL_CONFIG  use another config file
+UPTIMERL_HOME    keep data in another directory (default: the release directory)
 USAGE
 }
 
-# Relative paths in the config, such as data/identity, belong to the release.
+# Relative paths in the config, such as data/identity, start here.
 world() {
-    cd "$ROOT"
+    cd "$WORLD"
     exec "$BINDIR/erlexec" -boot "$REL/start" -mode embedded \
         -config "$CONFIG" -args_file "$REL/vm.args" "$@"
 }
@@ -46,7 +51,7 @@ script() {
 cmd=${1:-help}
 [ $# -eq 0 ] || shift
 case "$cmd" in
-    setup) script identity.escript "$ROOT/data/identity" ;;
+    setup) script identity.escript "$WORLD/data/identity" ;;
     client) script client/pqtelnet.escript "$@" ;;
     foreground) world -noinput "$@" ;;
     console) world "$@" ;;

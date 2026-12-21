@@ -1,0 +1,50 @@
+# Sample unit for a release in /opt/uptimerl. See docs/operations.md.
+[Unit]
+Description=uptimerl world
+After=network.target
+
+[Service]
+User=uptimerl
+StateDirectory=uptimerl
+StateDirectoryMode=0750
+Environment=UPTIMERL_HOME=/var/lib/uptimerl
+ExecStart=/opt/uptimerl/bin/uptimerl foreground
+Restart=on-failure
+RestartSec=5
+UMask=0077
+
+MemoryMax=512M
+CPUQuota=100%
+TasksMax=256
+LimitNOFILE=4096
+LimitCORE=0
+
+# One port and nothing else. Change it here too if you change listen_port.
+SocketBindDeny=any
+SocketBindAllow=tcp:4000
+
+# MemoryDenyWriteExecute is left out because Erlang compiles to machine code
+# as it runs.
+CapabilityBoundingSet=
+LockPersonality=yes
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHome=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectProc=invisible
+ProtectSystem=strict
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target

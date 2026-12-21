@@ -51,6 +51,47 @@ Players connect with `pqtelnet.escript world.example 4000`, plus `--ca FILE` if 
 
 A remote world is always invite-only. On every start it writes a new host code to `data/host-invite.txt` (`host_invite_file`), and the host invites everyone else from inside the world. `uptimerl:invite(guest, 1, 24).` in the console does the same for one person and 24 hours. See [gatherings.md](gatherings.md).
 
+### Running it as a service
+
+The release needs no installed Erlang. On x86_64 Linux with OpenSSL 3.5 (such as Ubuntu 26.04), with the release copied to `/opt/uptimerl`:
+
+```sh
+sudo useradd --system --home-dir /var/lib/uptimerl uptimerl
+sudo install -d -o uptimerl -g uptimerl -m 750 /var/lib/uptimerl
+sudo -u uptimerl env UPTIMERL_HOME=/var/lib/uptimerl /opt/uptimerl/bin/uptimerl setup
+sudo cp /opt/uptimerl/etc/uptimerl.service /etc/systemd/system/
+sudo systemctl enable --now uptimerl
+```
+
+The [sample unit](../deploy/uptimerl.service) runs as its own user with no privileges, can write only to `/var/lib/uptimerl`, can listen only on port 4000, and is limited to 512 MB and one core. To change the config, copy `releases/<version>/sys.config` and point `UPTIMERL_CONFIG` at the copy with `systemctl edit uptimerl`.
+
+### Running it in a container
+
+```sh
+docker build -f deploy/Containerfile -t uptimerl .
+docker volume create world
+docker run --rm -v world:/world uptimerl setup
+docker run -d --name world -v world:/world -p 127.0.0.1:4000:4000 \
+  --read-only --cap-drop ALL --security-opt no-new-privileges \
+  --memory 512m --cpus 1 --pids-limit 256 uptimerl
+docker exec world cat data/host-invite.txt     # the host's invitation
+docker exec -it world /opt/uptimerl/bin/uptimerl client
+```
+
+Keep `127.0.0.1:` in the port. Without it, Docker opens the port to other machines and can bypass the host's firewall. Inside a container the world has to listen on more than loopback, so it uses the `remote` profile and is invite-only. The identity from `setup` is valid only for `localhost`. To let other machines in, put your own certificate and config in the volume and set `UPTIMERL_CONFIG`.
+
+There is no Compose file, because there is only one container and it would not save a step. There is no published image. Only x86_64 is tested.
+
+### What survives
+
+| Event | Connections and uptime | Invitations | Identity | Notices and kept journals |
+|---|---|---|---|---|
+| A room or creature crashes | kept | kept | kept | kept |
+| A law is upgraded | kept | kept | kept | kept |
+| The process, service or container restarts | lost, uptime starts at zero | lost | kept in the data directory or volume | kept only with `persist_dir` |
+
+[`deploy/check.sh`](../deploy/check.sh) installs the service or container on a disposable machine, has two players meet, replaces it, removes it and checks that nothing is left. CI runs both on every change. A local container run on 2026-12-21 measured 139 MB of memory and 0.8% of one core with one quiet player, and sent 2 KB of text for a short visit. That is a starting point for sizing, not a capacity test.
+
 ### Renewing a certificate
 
 Replace both files, then run `uptimerl:reload_identity().` in the console. New connections use the new certificate and connected players are not affected.

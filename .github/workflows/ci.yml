@@ -93,6 +93,7 @@ jobs:
           test -f "$REL"/lib/uptimerl-*/ebin/uptimerl.appup
           "$REL/bin/uptimerl" foreground > world.log 2>&1 &
           for _ in $(seq 1 40); do ss -Hltn 'sport = :4000' | grep -q . && break; sleep 0.25; done
+          cat world.log
           LISTENERS=$(ss -Hltnp | grep -E 'beam|epmd' || true)
           echo "$LISTENERS"
           test "$(echo "$LISTENERS" | wc -l)" -eq 1

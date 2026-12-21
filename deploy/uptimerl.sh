@@ -5,7 +5,8 @@
 set -eu
 
 ROOT=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd -P)
-read -r ERTS VSN < "$ROOT/releases/start_erl.data"
+# The file has no trailing newline, so read reports end of file on success.
+read -r ERTS VSN < "$ROOT/releases/start_erl.data" || [ -n "$VSN" ]
 REL="$ROOT/releases/$VSN"
 CONFIG=${UPTIMERL_CONFIG:-$REL/sys.config}
 RUN_DIR=${UPTIMERL_RUN_DIR:-$ROOT/run}

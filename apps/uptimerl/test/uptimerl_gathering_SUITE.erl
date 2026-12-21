@@ -201,7 +201,9 @@ t_mute_hides_one_player(Config) ->
 t_reports_reach_only_the_host(Config) ->
     Port = remote_world(Config, []),
     Host = host(Config, Port, <<"Hana">>),
-    [Ada, Mal] = [login(Config, Port, N) || N <- [<<"Ada">>, <<"Mal">>]],
+    %% Both use one code, which is the harder case.
+    {ok, #{code := Code}} = uptimerl:invite(guest, 50, 1),
+    [Ada, Mal] = [login_code(Config, Port, Code, N) || N <- [<<"Ada">>, <<"Mal">>]],
     ?assertMatch({_, _}, binary:match(cmd(Ada, <<"report Mal keeps insulting me">>), <<"waiting for the host">>)),
     see(Host, <<"A player sent a report">>),
     ?assertMatch({_, _}, binary:match(cmd(Host, <<"reports">>), <<"Ada about Mal: keeps insulting me">>)),
@@ -211,7 +213,6 @@ t_reports_reach_only_the_host(Config) ->
     %% The person reported cannot bury it, even by coming back.
     [_ = cmd(Mal, <<"report Ada noise">>) || _ <- lists:seq(1, 5)],
     ?assertMatch({_, _}, binary:match(cmd(Mal, <<"report Ada noise">>), <<"already sent five">>)),
-    {ok, #{code := Code}} = uptimerl:invite(guest, 60, 1),
     Again = fun(Self) ->
         {ok, _} = uptimerl_gate:redeem(Code),
         [ok = uptimerl_gate:report(<<"Mal">>, <<"Ada">>, <<"noise">>) || _ <- lists:seq(1, 5)],
@@ -353,11 +354,13 @@ t_fighting_cannot_wear_out_the_world(Config) ->
     ?assert(lists:all(fun is_pid/1, Before)),
     #{restarts := 0} = uptimerl_chronicle:stats(),
     Mobs = [mara, wren, vex, brass_automaton, paradox_golem, cinder_wisp, vaelith],
-    [_ = uptimerl_mob:attack(M, <<"Mal">>, 1000, 1000, #{}) || _ <- lists:seq(1, 60), M <- Mobs],
-    #{restarts := Restarts} = uptimerl_chronicle:stats(),
-    %% Every mob fell once, and none fell twice.
-    ?assertEqual(length(Mobs), Restarts),
-    ?assertEqual({error, resting}, uptimerl_mob:attack(mara, <<"Mal">>, 1000, 1000, #{})),
+    Attack = fun() -> [uptimerl_mob:attack(M, <<"Mal">>, 1000, 1000, #{}) || M <- Mobs] end,
+    Fallen = fun() -> maps:get(restarts, uptimerl_chronicle:stats()) end,
+    %% Every mob falls once and comes back.
+    wait_until(fun() -> _ = Attack(), Fallen() >= length(Mobs) end),
+    %% Now all of them are resting, so nothing more can be broken.
+    [?assertEqual([{error, resting}], lists:usort(Attack())) || _ <- lists:seq(1, 60)],
+    ?assertEqual(length(Mobs), Fallen()),
     ?assertEqual(Before, Sups()).
 
 t_local_play_needs_no_invitation(Config) ->

@@ -205,15 +205,19 @@ add(Role, Seats, Expires, Hash, #{next := Id, invites := Invites} = State) ->
 inside(Id, #{seats := Taken}) ->
     [Pid || {Pid, I} <- maps:values(Taken), I =:= Id].
 
-%% When full, whoever sent the most loses their oldest, so nobody can push out
-%% what others said about them.
+%% When full, the busiest connection on the busiest invitation loses its oldest,
+%% so sending many reports, even by coming back, does not push out other people's.
 make_room(Reports) when length(Reports) =< ?MAX_REPORTS ->
     Reports;
 make_room(Reports) ->
-    Counts = maps:groups_from_list(fun(#{by := By}) -> By end, Reports),
-    {_, Most} = lists:max([{length(Rs), By} || By := Rs <- Counts]),
-    {Newer, [_ | Older]} = lists:splitwith(fun(#{by := By}) -> By =/= Most end, lists:reverse(Reports)),
-    lists:reverse(Newer ++ Older).
+    [#{pid := Busiest} | _] = largest(pid, largest(by, Reports)),
+    {Older, [_ | Newer]} = lists:splitwith(fun(#{pid := Pid}) -> Pid =/= Busiest end, lists:reverse(Reports)),
+    lists:reverse(Older ++ Newer).
+
+largest(Key, Reports) ->
+    Groups = maps:values(maps:groups_from_list(fun(R) -> maps:get(Key, R) end, Reports)),
+    {_, Largest} = lists:max([{length(G), G} || G <- Groups]),
+    Largest.
 
 %% An expired invitation admits nobody new, but its guests may finish.
 usable(#{hash := _} = Invite, #{invites := Invites} = State) ->

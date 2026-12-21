@@ -266,7 +266,7 @@ on_info({leader_moved, LeaderName, Dir, DestRoom}, #{phase := playing, following
                                     send_raw(NextState, prompt(NextState)),
                                     {noreply, NextState};
                                 {error, _} ->
-                                    send_line(State, alert, <<LeaderName/binary, " went ", DirBin/binary,
+                                    send_line(State, alert, <<(tag(<<"WORLD: ">>, State))/binary, LeaderName/binary, " went ", DirBin/binary,
                                         ", but that room is being rebuilt. You are still here. Try '", DirBin/binary, "' in a moment.">>),
                                     send_raw(State, prompt(State)),
                                     {noreply, State}

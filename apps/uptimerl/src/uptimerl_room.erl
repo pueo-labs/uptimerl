@@ -41,8 +41,13 @@ enter(RoomId, PlayerName, SessionPid) ->
 -spec leave(atom(), binary()) -> ok.
 leave(RoomId, PlayerName) ->
     case uptimerl_registry:lookup_room(RoomId) of
-        {ok, Pid} -> gen_server:call(Pid, {leave, PlayerName});
-        error -> ok
+        {ok, Pid} ->
+            %% A room that dies here rebuilds its players from the registry.
+            try gen_server:call(Pid, {leave, PlayerName, self()})
+            catch exit:_ -> ok
+            end;
+        error ->
+            ok
     end.
 
 -spec look(atom(), boolean()) -> {ok, map()} | {error, term()}.
@@ -185,7 +190,7 @@ init(Spec) ->
         incarnation => Incarnation,
         title => maps:get(title, Spec),
         desc => maps:get(desc, Spec),
-        exits => maps:get(exits, Spec, #{}),
+        exits => maps:merge(maps:get(exits, Spec, #{}), uptimerl_registry:recorded_exits(Id)),
         outdoor => maps:get(outdoor, Spec, false),
         dark => maps:get(dark, Spec, false),
         tags => maps:get(tags, Spec, []),
@@ -199,6 +204,9 @@ init(Spec) ->
     },
     {ok, State}.
 
+handle_call({enter, Name, SessionPid}, _From, #{players := Players} = State)
+  when map_get(Name, Players) =:= SessionPid ->
+    {reply, {ok, room_meta(State)}, State};
 handle_call({enter, Name, SessionPid}, _From, #{players := Players, monitors := Mons} = State) ->
     notify_players(maps:remove(Name, Players), dim, <<Name/binary, " arrives.">>),
     MRef = erlang:monitor(process, SessionPid),
@@ -208,10 +216,15 @@ handle_call({enter, Name, SessionPid}, _From, #{players := Players, monitors := 
     NewState = maybe_inc_visits(NewState0),
     {reply, {ok, room_meta(NewState)}, NewState};
 
-handle_call({leave, Name}, _From, #{players := Players} = State) ->
-    NewPlayers = maps:remove(Name, Players),
-    notify_players(NewPlayers, dim, <<Name/binary, " leaves.">>),
-    {reply, ok, State#{players := NewPlayers}};
+handle_call({leave, Name, SessionPid}, _From, #{players := Players, monitors := Mons} = State) ->
+    case Players of
+        #{Name := SessionPid} ->
+            NewPlayers = maps:remove(Name, Players),
+            notify_players(NewPlayers, dim, <<Name/binary, " leaves.">>),
+            {reply, ok, State#{players := NewPlayers, monitors := drop_monitors(Name, Mons)}};
+        _ ->
+            {reply, ok, State}
+    end;
 
 handle_call({look, HasLight}, _From, State) ->
     View = build_view(State, HasLight),
@@ -284,7 +297,8 @@ handle_call(mobs_here, _From, #{mobs := Mobs} = State) ->
 handle_call(exits, _From, #{exits := Exits} = State) ->
     {reply, {ok, Exits}, State};
 
-handle_call({add_exit, Dir, DestRoom}, _From, #{exits := Exits, players := Players} = State) ->
+handle_call({add_exit, Dir, DestRoom}, _From, #{id := Id, exits := Exits, players := Players} = State) ->
+    ok = uptimerl_registry:record_exit(Id, Dir, DestRoom),
     NewExits = maps:put(Dir, DestRoom, Exits),
     Msg = iolist_to_binary(io_lib:format(
         "A hidden passage grinds open to the ~p (~p)!", [Dir, DestRoom])),
@@ -348,10 +362,15 @@ handle_cast({ambient_weather, Line}, #{outdoor := true, players := Players} = St
 handle_cast({ambient_weather, _Line}, State) ->
     {noreply, State}.
 
-handle_info({'DOWN', MRef, process, _Pid, _Reason}, #{monitors := Mons, players := Players} = State) ->
+handle_info({'DOWN', MRef, process, Pid, _Reason}, #{monitors := Mons, players := Players} = State) ->
     case maps:take(MRef, Mons) of
         {Name, RestMons} ->
-            NewPlayers = maps:remove(Name, Players),
+            %% The name may already belong to a newer session.
+            NewPlayers =
+                case Players of
+                    #{Name := Pid} -> maps:remove(Name, Players);
+                    _ -> Players
+                end,
             {noreply, State#{monitors := RestMons, players := NewPlayers}};
         error ->
             {noreply, State}
@@ -377,6 +396,15 @@ code_change(_OldVsn, #{schema_vsn := 2} = State, v1) ->
     {ok, State1#{schema_vsn := 1}};
 code_change(_OldVsn, State, _Extra) ->
     {ok, State}.
+
+drop_monitors(Name, Mons) ->
+    maps:filter(
+        fun
+            (MRef, N) when N =:= Name -> not erlang:demonitor(MRef, [flush]);
+            (_MRef, _N) -> true
+        end,
+        Mons
+    ).
 
 maybe_inc_visits(#{schema_vsn := 2, visit_count := C} = State) ->
     State#{visit_count := C + 1};
@@ -446,27 +474,10 @@ item_name(ItemId) ->
         error -> atom_to_binary(ItemId, utf8)
     end.
 
-match_ground_item(Query0, Items) ->
-    Query = string:lowercase(string:trim(Query0)),
-    match_ground_loop(Query, Items, []).
-
-match_ground_loop(_Query, [], _Seen) ->
-    error;
-match_ground_loop(Query, [ItemId | Rest], Seen) ->
-    case uptimerl_world_data:item_spec(ItemId) of
-        {ok, #{name := Name, keywords := Kws}} ->
-            LowName = string:lowercase(Name),
-            Match =
-                Query =:= LowName orelse
-                Query =:= atom_to_binary(ItemId, utf8) orelse
-                lists:member(Query, Kws) orelse
-                string:find(LowName, Query) =/= nomatch,
-            case Match of
-                true -> {ok, ItemId, lists:reverse(Seen) ++ Rest};
-                false -> match_ground_loop(Query, Rest, [ItemId | Seen])
-            end;
-        error ->
-            match_ground_loop(Query, Rest, [ItemId | Seen])
+match_ground_item(Query, Items) ->
+    case uptimerl_world_data:best_item(Query, Items) of
+        {ok, ItemId} -> {ok, ItemId, lists:delete(ItemId, Items)};
+        error -> error
     end.
 
 notify_players(Players, Role, Msg) ->

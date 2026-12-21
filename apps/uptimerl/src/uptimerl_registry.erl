@@ -19,6 +19,8 @@
     all_mobs/0,
     who/0,
     occupants_of_room/1,
+    record_exit/3,
+    recorded_exits/1,
     region_processes/1,
     broadcast_all/1,
     broadcast_room/2,
@@ -152,6 +154,15 @@ occupants_of_room(RoomId) ->
         ?TAB
     ).
 
+%% Exits opened while the world runs are kept here so a restarted room still has them.
+-spec record_exit(atom(), atom(), atom()) -> ok.
+record_exit(RoomId, Dir, DestRoom) ->
+    gen_server:call(?MODULE, {record_exit, RoomId, Dir, DestRoom}).
+
+-spec recorded_exits(atom()) -> #{atom() => atom()}.
+recorded_exits(RoomId) ->
+    maps:from_list([{Dir, Dest} || [Dir, Dest] <- ets:match(?TAB, {{exit, RoomId, '$1'}, '$2'})]).
+
 -spec region_processes(atom()) -> [map()].
 region_processes(Region) ->
     Entries = ets:foldl(
@@ -260,6 +271,10 @@ handle_call({register_mob, MobId, Name, Region, RoomId, Pid}, _From, #{monitors 
     end,
     NewMons = maps:put(MRef, {mob, MobId, Region, Pid}, Mons),
     {reply, {ok, Inc, Restarted}, State#{monitors := NewMons}};
+
+handle_call({record_exit, RoomId, Dir, DestRoom}, _From, State) ->
+    ets:insert(?TAB, {{exit, RoomId, Dir}, DestRoom}),
+    {reply, ok, State};
 
 handle_call({update_mob_room, MobId, RoomId}, _From, State) ->
     case ets:lookup(?TAB, {mob, MobId}) of

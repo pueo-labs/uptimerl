@@ -19,7 +19,6 @@ init([]) ->
         worker(uptimerl_store),
         worker(uptimerl_chronicle),
         worker(uptimerl_registry),
-        worker(uptimerl_law_mgr),
         #{
             id => uptimerl_world_sup,
             start => {uptimerl_world_sup, start_link, []},
@@ -37,7 +36,10 @@ init([]) ->
             type => supervisor,
             modules => [uptimerl_session_sup]
         },
-        worker(uptimerl_listener)
+        worker(uptimerl_listener),
+        %% Last, so an interrupted law upgrade restarts only the law manager and
+        %% never the sessions, rooms or listener started before it.
+        worker(uptimerl_law_mgr)
     ],
     {ok, {SupFlags, Children}}.
 

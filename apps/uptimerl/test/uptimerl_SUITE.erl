@@ -3,6 +3,17 @@
 -include_lib("common_test/include/ct.hrl").
 -include_lib("stdlib/include/assert.hrl").
 
+-import(uptimerl_test_client, [
+    connect_and_login/2,
+    send_cmd/2,
+    quit_client/1,
+    recv_until/3,
+    ssl_recv_until/3,
+    wait_new_mob_pid/3,
+    wait_new_room_pid/3,
+    compile_and_load_linger_mod/2
+]).
+
 -export([
     all/0,
     init_per_suite/1,
@@ -815,117 +826,3 @@ t_hud_brief_notes_library_and_events(Config) ->
     ?assert(MC >= 7),
 
     ok = quit_client(Sock).
-
-%% Test helpers
-connect_and_login(Port, Name) ->
-    {ok, Sock} = gen_tcp:connect({127, 0, 0, 1}, Port, [binary, {packet, raw}, {active, false}], 3000),
-    _ = recv_until(Sock, <<"Enter your name">>, 3000),
-    ok = gen_tcp:send(Sock, <<Name/binary, "\r\n">>),
-    _ = recv_until(Sock, <<"> ">>, 3000),
-    {ok, Sock}.
-
-send_cmd(Sock, Cmd) ->
-    gen_tcp:send(Sock, <<Cmd/binary, "\r\n">>).
-
-quit_client(Sock) ->
-    ok = send_cmd(Sock, <<"quit">>),
-    _ = recv_until(Sock, <<"Goodbye">>, 3000),
-    _ = gen_tcp:close(Sock),
-    ok.
-
-recv_until(Sock, Needle, TimeoutMs) ->
-    Deadline = erlang:monotonic_time(millisecond) + TimeoutMs,
-    recv_loop(Sock, Needle, Deadline, <<>>).
-
-recv_loop(Sock, Needle, Deadline, Acc) ->
-    case binary:match(Acc, Needle) of
-        nomatch ->
-            Rem = Deadline - erlang:monotonic_time(millisecond),
-            case Rem =< 0 of
-                true ->
-                    ct:fail({timeout_waiting_for, Needle, got, Acc});
-                false ->
-                    case gen_tcp:recv(Sock, 0, min(Rem, 500)) of
-                        {ok, Chunk} ->
-                            recv_loop(Sock, Needle, Deadline, <<Acc/binary, Chunk/binary>>);
-                        {error, timeout} ->
-                            recv_loop(Sock, Needle, Deadline, Acc);
-                        {error, closed} ->
-                            Acc
-                    end
-            end;
-        _ ->
-            Acc
-    end.
-
-ssl_recv_until(Sock, Needle, TimeoutMs) ->
-    Deadline = erlang:monotonic_time(millisecond) + TimeoutMs,
-    ssl_recv_loop(Sock, Needle, Deadline, <<>>).
-
-ssl_recv_loop(Sock, Needle, Deadline, Acc) ->
-    case binary:match(Acc, Needle) of
-        nomatch ->
-            Rem = Deadline - erlang:monotonic_time(millisecond),
-            case Rem =< 0 of
-                true ->
-                    ct:fail({timeout_waiting_for_ssl, Needle, got, Acc});
-                false ->
-                    case ssl:recv(Sock, 0, min(Rem, 500)) of
-                        {ok, Chunk} ->
-                            ssl_recv_loop(Sock, Needle, Deadline, <<Acc/binary, Chunk/binary>>);
-                        {error, timeout} ->
-                            ssl_recv_loop(Sock, Needle, Deadline, Acc);
-                        {error, closed} ->
-                            Acc
-                    end
-            end;
-        _ ->
-            Acc
-    end.
-
-wait_new_mob_pid(MobId, OldPid, 0) ->
-    ct:fail({mob_did_not_restart, MobId, OldPid});
-wait_new_mob_pid(MobId, OldPid, Attempts) ->
-    case uptimerl_registry:lookup_mob(MobId) of
-        {ok, NewPid} when NewPid =/= OldPid ->
-            NewPid;
-        _ ->
-            timer:sleep(50),
-            wait_new_mob_pid(MobId, OldPid, Attempts - 1)
-    end.
-
-wait_new_room_pid(RoomId, OldPid, 0) ->
-    ct:fail({room_did_not_restart, RoomId, OldPid});
-wait_new_room_pid(RoomId, OldPid, Attempts) ->
-    case uptimerl_registry:lookup_room(RoomId) of
-        {ok, NewPid} when NewPid =/= OldPid ->
-            NewPid;
-        _ ->
-            timer:sleep(50),
-            wait_new_room_pid(RoomId, OldPid, Attempts - 1)
-    end.
-
-compile_and_load_linger_mod(Mod, Vsn) ->
-    Src = io_lib:format(
-        "-module(~p).\n"
-        "-export([vsn/0, profile/0, describe/0, announcement/0, hold/0]).\n"
-        "vsn() -> ~p.\n"
-        "profile() -> linger.\n"
-        "describe() -> <<\"test\">>.\n"
-        "announcement() -> <<\"test\">>.\n"
-        "hold() -> receive stop -> ok after 100 -> hold() end.\n",
-        [Mod, Vsn]
-    ),
-    {ok, Toks, _} = erl_scan:string(lists:flatten(Src)),
-    Forms = parse_forms(Toks, [], []),
-    {ok, Mod, Bin} = compile:forms(Forms, []),
-    {module, Mod} = code:load_binary(Mod, atom_to_list(Mod) ++ ".beam", Bin),
-    ok.
-
-parse_forms([], [], Acc) ->
-    lists:reverse(Acc);
-parse_forms([{dot, _} = Dot | Rest], Cur, Acc) ->
-    {ok, Form} = erl_parse:parse_form(lists:reverse([Dot | Cur])),
-    parse_forms(Rest, [], [Form | Acc]);
-parse_forms([Tok | Rest], Cur, Acc) ->
-    parse_forms(Rest, [Tok | Cur], Acc).

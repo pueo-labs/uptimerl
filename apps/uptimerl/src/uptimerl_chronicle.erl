@@ -9,7 +9,10 @@
     record_entity_start/3,
     record_entity_crash/3,
     incarnation/2,
+    law_ledger/0,
+    record_law_baseline/2,
     record_law_upgrade/4,
+    mark_law_announced/1,
     record_event/1,
     recent_events/1,
     list_board/0,
@@ -18,6 +21,11 @@
 ]).
 
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2, code_change/3]).
+
+-export_type([law_id/0]).
+
+%% The md5 identifies the exact code, so a retry of one change is not a new one.
+-type law_id() :: #{vsn := non_neg_integer(), profile := atom(), md5 := binary()}.
 
 -define(MAX_EVENTS, 50).
 -define(MAX_BOARD_POSTS, 100).
@@ -48,9 +56,23 @@ record_entity_crash(Kind, Id, Region) ->
 incarnation(Kind, Id) ->
     gen_server:call(?MODULE, {incarnation, Kind, Id}).
 
--spec record_law_upgrade(atom(), pos_integer(), pos_integer(), atom()) -> ok.
-record_law_upgrade(Mod, OldVsn, NewVsn, Profile) ->
-    gen_server:call(?MODULE, {law_upgrade, Mod, OldVsn, NewVsn, Profile}).
+%% What the chronicle has recorded for each law, which can lag the loaded code
+%% when an upgrade is interrupted. The loaded code is always the authority.
+-spec law_ledger() -> #{atom() => map()}.
+law_ledger() ->
+    gen_server:call(?MODULE, law_ledger).
+
+-spec record_law_baseline(atom(), law_id()) -> ok.
+record_law_baseline(Mod, Id) ->
+    gen_server:call(?MODULE, {law_baseline, Mod, Id}).
+
+-spec record_law_upgrade(atom(), non_neg_integer(), law_id(), live | recovered) -> recorded | already_recorded.
+record_law_upgrade(Mod, OldVsn, Id, Origin) ->
+    gen_server:call(?MODULE, {law_upgrade, Mod, OldVsn, Id, Origin}).
+
+-spec mark_law_announced(atom()) -> ok.
+mark_law_announced(Mod) ->
+    gen_server:call(?MODULE, {law_announced, Mod}).
 
 -spec record_event(binary()) -> ok.
 record_event(Text) ->
@@ -103,6 +125,7 @@ init([]) ->
         pending_crashes => #{},
         law_upgrades => 0,
         law_history => [],
+        law_ledger => #{},
         events => [<<"The Loom spun up. Node boot complete; uptime counter started at 0s.">>],
         board => Posts,
         next_post_id => NextPostId
@@ -185,16 +208,35 @@ handle_call({incarnation, Kind, Id}, _From, State) ->
     Inc = maps:get({Kind, Id}, maps:get(incarnations, State), 1),
     {reply, Inc, State};
 
-handle_call({law_upgrade, Mod, OldVsn, NewVsn, Profile}, _From, State) ->
+handle_call(law_ledger, _From, State) ->
+    {reply, maps:get(law_ledger, State), State};
+
+handle_call({law_baseline, Mod, Id}, _From, #{law_ledger := Ledger} = State) ->
+    {reply, ok, State#{law_ledger := maps:merge(#{Mod => Id#{announced => true}}, Ledger)}};
+
+handle_call({law_announced, Mod}, _From, #{law_ledger := Ledger} = State) ->
+    Entry = maps:get(Mod, Ledger),
+    {reply, ok, State#{law_ledger := Ledger#{Mod := Entry#{announced := true}}}};
+
+handle_call({law_upgrade, Mod, _OldVsn, #{md5 := Md5}, _Origin}, _From, #{law_ledger := Ledger} = State)
+  when map_get(md5, map_get(Mod, Ledger)) =:= Md5 ->
+    {reply, already_recorded, State};
+handle_call({law_upgrade, Mod, OldVsn, #{vsn := NewVsn, profile := Profile} = Id, Origin}, _From, State) ->
+    Ledger = maps:get(law_ledger, State),
+    Note = case Origin of live -> ""; recovered -> " Recorded after an interrupted upgrade." end,
     Count = maps:get(law_upgrades, State) + 1,
     Entry = #{module => Mod, from => OldVsn, to => NewVsn, profile => Profile},
     Hist = lists:sublist([Entry | maps:get(law_history, State)], 25),
     Event = iolist_to_binary(io_lib:format(
-        "Law ~p upgraded live: v~p -> v~p (~p).",
-        [Mod, OldVsn, NewVsn, Profile]
+        "Law ~p upgraded live: v~p -> v~p (~p).~s",
+        [Mod, OldVsn, NewVsn, Profile, Note]
     )),
-    NewState = append_event(Event, State#{law_upgrades := Count, law_history := Hist}),
-    {reply, ok, NewState};
+    NewState = append_event(Event, State#{
+        law_upgrades := Count,
+        law_history := Hist,
+        law_ledger := Ledger#{Mod => Id#{announced => false}}
+    }),
+    {reply, recorded, NewState};
 
 handle_call({event, Text}, _From, State) ->
     {reply, ok, append_event(Text, State)};
@@ -241,6 +283,10 @@ handle_info(_Info, State) ->
 terminate(_Reason, _State) ->
     ok.
 
+code_change({down, _Vsn}, State, _Extra) ->
+    {ok, maps:remove(law_ledger, State)};
+code_change(_OldVsn, State, _Extra) when not is_map_key(law_ledger, State) ->
+    {ok, State#{law_ledger => #{}}};
 code_change(_OldVsn, State, _Extra) ->
     {ok, State}.
 

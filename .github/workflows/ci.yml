@@ -86,11 +86,16 @@ jobs:
       - name: Assemble OTP release
         run: rebar3 release
 
-      - name: Check the release opens only the game port
+      - name: Install, join and check the release opens only the game port
         run: |
           set -euo pipefail
-          REL=_build/default/rel/uptimerl
+          # The release brings its own runtime, so hide the build tools.
+          REL="$RUNNER_TEMP/world" && cp -r _build/default/rel/uptimerl "$REL"
+          export PATH=/usr/bin:/bin
           test -f "$REL"/lib/uptimerl-*/ebin/uptimerl.appup
+          if timeout 30 "$REL/bin/uptimerl" foreground > refused.log 2>&1; then echo "started without an identity"; exit 1; fi
+          grep "bin/uptimerl setup" refused.log
+          "$REL/bin/uptimerl" setup
           "$REL/bin/uptimerl" foreground > world.log 2>&1 &
           for _ in $(seq 1 40); do ss -Hltn 'sport = :4000' | grep -q . && break; sleep 0.25; done
           cat world.log
@@ -99,4 +104,7 @@ jobs:
           test "$(echo "$LISTENERS" | wc -l)" -eq 1
           echo "$LISTENERS" | grep -q '127.0.0.1:4000'
           ! pgrep epmd
+          printf 'Visitor\nlook\nquit\n' | "$REL/bin/uptimerl" client | tee visit.log
+          grep "x25519mlkem768" visit.log
+          grep "Goodbye, Visitor" visit.log
           kill %1

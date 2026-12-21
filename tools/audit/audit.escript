@@ -4,7 +4,8 @@
 %% Language-rule and repository-gate auditor for uptimerl.
 %% Pure Erlang/OTP AST inspection: verifies zero external deps, allowed file
 %% extensions under apps/, no NIF/port/os:cmd/code:purge calls, no fun law_*
-%% captures, no brutal_purge in appup, and loopback listener defaults.
+%% captures, no brutal_purge in appup, one listener module, no outbound
+%% connections, and secure loopback defaults.
 
 -mode(compile).
 
@@ -56,17 +57,22 @@ check_sys_config(RootDir) ->
     case file:consult(Path) of
         {ok, [ConfigList]} when is_list(ConfigList) ->
             AppCfg = proplists:get_value(uptimerl, ConfigList, []),
-            case proplists:get_value(listen_ip, AppCfg, undefined) of
-                {127, 0, 0, 1} ->
-                    [];
-                Other ->
-                    [io_lib:format("config/sys.config listen_ip default must be {127,0,0,1}, got ~p", [Other])]
-            end;
+            [
+                io_lib:format("config/sys.config listen_ip default must be {127,0,0,1}, got ~p", [Ip])
+                || Ip <- [proplists:get_value(listen_ip, AppCfg)], Ip =/= {127, 0, 0, 1}
+            ] ++ check_profile("config/sys.config", AppCfg);
         {error, enoent} ->
             [];
         {error, Reason} ->
             [io_lib:format("cannot consult config/sys.config: ~p", [Reason])]
     end.
+
+%% An absent profile means secure, so only an explicit other value is wrong.
+check_profile(Where, Env) ->
+    [
+        io_lib:format("~s must ship the secure profile, got ~p", [Where, P])
+        || P <- [proplists:get_value(profile, Env, secure)], P =/= secure
+    ].
 
 %% Erlang distribution opens epmd and a second listener, and a cookie in this
 %% repository would be public. Either one breaks the one-socket gate.
@@ -172,10 +178,10 @@ check_src_meta(File, Rel) ->
                     case file:consult(File) of
                         {ok, [{application, uptimerl, Props}]} ->
                             Env = proplists:get_value(env, Props, []),
-                            case proplists:get_value(listen_ip, Env, {127, 0, 0, 1}) of
-                                {127, 0, 0, 1} -> [];
-                                Other -> [io_lib:format("~s listen_ip default must be {127,0,0,1}, got ~p", [Rel, Other])]
-                            end;
+                            [
+                                io_lib:format("~s listen_ip default must be {127,0,0,1}, got ~p", [Rel, Ip])
+                                || Ip <- [proplists:get_value(listen_ip, Env, {127, 0, 0, 1})], Ip =/= {127, 0, 0, 1}
+                            ] ++ check_profile(Rel, Env);
                         _ ->
                             []
                     end;
@@ -209,7 +215,7 @@ check_erl_source(File, Rel) ->
 
 check_listener_default(File, Rel, Forms) ->
     case filename:basename(File) of
-        "uptimerl_listener.erl" ->
+        "uptimerl_config.erl" ->
             case has_loopback_tuple(Forms) of
                 true -> [];
                 false -> [io_lib:format("~s must default listen IP to {127,0,0,1}", [Rel])]
@@ -227,6 +233,27 @@ has_loopback_tuple(Tuple) when is_tuple(Tuple) ->
 has_loopback_tuple(_) ->
     false.
 
+check_call(Rel, Line, Mod, Fun) ->
+    case {Mod, Fun} of
+        {erlang, load_nif} ->
+            [io_lib:format("~s:~p forbidden call erlang:load_nif", [Rel, Line])];
+        {erlang, open_port} ->
+            [io_lib:format("~s:~p forbidden call erlang:open_port", [Rel, Line])];
+        {os, cmd} ->
+            [io_lib:format("~s:~p forbidden call os:cmd", [Rel, Line])];
+        {_, listen} when Mod =:= gen_tcp; Mod =:= ssl ->
+            case filename:basename(Rel) of
+                "uptimerl_transport.erl" -> [];
+                _ -> [io_lib:format("~s:~p only uptimerl_transport may open a listener", [Rel, Line])]
+            end;
+        {_, connect} when Mod =:= gen_tcp; Mod =:= ssl ->
+            [io_lib:format("~s:~p forbidden outbound connection ~p:connect", [Rel, Line, Mod])];
+        {code, purge} ->
+            [io_lib:format("~s:~p forbidden call code:purge (use code:soft_purge)", [Rel, Line])];
+        _ ->
+            []
+    end.
+
 walk_form(Rel, Node) when is_tuple(Node) ->
     Direct = check_node(Rel, Node),
     Direct ++ lists:flatmap(fun(E) -> walk_form(Rel, E) end, tuple_to_list(Node));
@@ -237,18 +264,9 @@ walk_form(_Rel, _Other) ->
 
 check_node(Rel, {call, Anno, {remote, _, {atom, _, Mod}, {atom, _, Fun}}, _Args}) ->
     Line = erl_anno:line(Anno),
-    case {Mod, Fun} of
-        {erlang, load_nif} ->
-            [io_lib:format("~s:~p forbidden call erlang:load_nif", [Rel, Line])];
-        {erlang, open_port} ->
-            [io_lib:format("~s:~p forbidden call erlang:open_port", [Rel, Line])];
-        {os, cmd} ->
-            [io_lib:format("~s:~p forbidden call os:cmd", [Rel, Line])];
-        {code, purge} ->
-            [io_lib:format("~s:~p forbidden call code:purge (use code:soft_purge)", [Rel, Line])];
-        _ ->
-            []
-    end;
+    Networked = [httpc, httpd, inets, ftp, tftp, ssh, ssh_sftp, net_kernel, erl_boot_server, gen_udp, gen_sctp, socket, rpc, erpc],
+    [io_lib:format("~s:~p forbidden network call ~p:~p", [Rel, Line, Mod, Fun]) || lists:member(Mod, Networked)]
+        ++ check_call(Rel, Line, Mod, Fun);
 check_node(Rel, {call, Anno, {atom, _, Fun}, _Args}) ->
     Line = erl_anno:line(Anno),
     case Fun of

@@ -5,6 +5,7 @@
     beam_stats/0,
     listen_addr/0,
     transport_mode/0,
+    reload_identity/0,
     laws/0,
     upgrade_law/1,
     shift_law/2,
@@ -21,6 +22,7 @@ status() ->
     {ok, Addr} = uptimerl_listener:listen_addr(),
     Stats#{
         listen_addr => Addr,
+        profile => uptimerl_listener:profile(),
         transport => uptimerl_listener:transport_mode(),
         laws => uptimerl_law_mgr:list_laws(),
         players => [maps:get(name, P) || P <- uptimerl_registry:who()]
@@ -54,6 +56,12 @@ listen_addr() ->
 -spec transport_mode() -> uptimerl_transport:mode().
 transport_mode() ->
     uptimerl_listener:transport_mode().
+
+%% After replacing the certificate files, new connections use them at once.
+%% Connected players are not affected.
+-spec reload_identity() -> ok.
+reload_identity() ->
+    ssl:clear_pem_cache().
 
 -spec laws() -> [map()].
 laws() ->

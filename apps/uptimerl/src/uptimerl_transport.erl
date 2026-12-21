@@ -1,11 +1,11 @@
 -module(uptimerl_transport).
 
 -export([
-    mode/0,
     pq_supported/0,
-    available_pq_groups/0,
-    listen/3,
-    accept/2,
+    listen/2,
+    discard/2,
+    origin/2,
+    accept/3,
     handshake/2,
     controlling_process/3,
     setopts/3,
@@ -17,6 +17,9 @@
 
 -export_type([mode/0, socket/0, conn_info/0]).
 
+-define(GROUP, x25519mlkem768).
+
+%% tls is only seen on sessions opened by 0.4 and carried through a live upgrade.
 -type mode() :: tcp | tls | pq_tls.
 -type socket() :: gen_tcp:socket() | ssl:sslsocket().
 -type conn_info() :: #{
@@ -28,66 +31,39 @@
     badge := binary()
 }.
 
--spec mode() -> mode().
-mode() ->
-    case application:get_env(uptimerl, transport, tcp) of
-        tls -> tls;
-        pq_tls -> pq_tls;
-        _ -> tcp
-    end.
-
--spec available_pq_groups() -> [atom()].
-available_pq_groups() ->
-    [G || G <- ssl:groups(default), is_pq_group(G)].
-
 -spec pq_supported() -> boolean().
 pq_supported() ->
-    available_pq_groups() =/= [].
+    lists:member(?GROUP, ssl:groups(default)).
 
--spec listen(mode(), inet:ip_address(), inet:port_number()) -> {ok, socket()} | {error, term()}.
-listen(tcp, Ip, Port) ->
-    Opts = [
-        binary,
-        {ip, Ip},
-        {packet, raw},
-        {active, false},
-        {reuseaddr, true},
-        {nodelay, true}
-    ],
-    gen_tcp:listen(Port, Opts);
-listen(pq_tls, Ip, Port) ->
-    case available_pq_groups() of
-        [] ->
-            {error, {pq_groups_unavailable, ssl:groups(default)}};
-        PqGroups ->
-            listen_tls_with_groups(Ip, Port, PqGroups)
-    end;
-listen(tls, Ip, Port) ->
-    Avail = ssl:groups(default),
-    Preferred = [G || G <- [x25519mlkem768, x25519, secp256r1], lists:member(G, Avail)],
-    Groups = case Preferred of [] -> Avail; _ -> Preferred end,
-    listen_tls_with_groups(Ip, Port, Groups).
+-spec listen(tcp | pq_tls, uptimerl_config:config()) -> {ok, socket()} | {error, term()}.
+listen(tcp, #{ip := Ip, port := Port}) ->
+    gen_tcp:listen(Port, socket_opts(Ip));
+listen(pq_tls, #{ip := Ip, port := Port, tls := Identity}) ->
+    ssl:listen(Port, socket_opts(Ip) ++ Identity ++ [
+        {versions, ['tlsv1.3']},
+        {supported_groups, [?GROUP]},
+        {log_level, error}
+    ]).
 
-listen_tls_with_groups(Ip, Port, Groups) ->
-    CertOpts = uptimerl_cert:server_tls_opts(),
-    Opts = [
+%% A client that stops reading loses its connection after send_timeout. One that
+%% reads slowly is handled by the session, which watches its own mailbox.
+socket_opts(Ip) ->
+    [inet6 || tuple_size(Ip) =:= 8] ++ [
         binary,
         {ip, Ip},
         {packet, raw},
         {active, false},
         {reuseaddr, true},
         {nodelay, true},
-        {versions, ['tlsv1.3']},
-        {supported_groups, Groups}
-        | CertOpts
-    ],
-    ssl:listen(Port, Opts).
+        {send_timeout, 5000},
+        {send_timeout_close, true}
+    ].
 
--spec accept(mode(), socket()) -> {ok, socket()} | {error, term()}.
-accept(tcp, ListenSock) ->
-    gen_tcp:accept(ListenSock);
-accept(Mode, ListenSock) when Mode =:= tls; Mode =:= pq_tls ->
-    ssl:transport_accept(ListenSock).
+-spec accept(mode(), socket(), timeout()) -> {ok, socket()} | {error, term()}.
+accept(tcp, ListenSock, Timeout) ->
+    gen_tcp:accept(ListenSock, Timeout);
+accept(Mode, ListenSock, Timeout) when Mode =:= tls; Mode =:= pq_tls ->
+    ssl:transport_accept(ListenSock, Timeout).
 
 -spec handshake(mode(), socket()) -> {ok, socket()} | {error, term()}.
 handshake(tcp, Sock) ->
@@ -120,6 +96,33 @@ close(tcp, Sock) ->
 close(Mode, Sock) when Mode =:= tls; Mode =:= pq_tls ->
     _ = ssl:close(Sock),
     ok.
+
+%% Closes a connection that never reached its handshake. ssl:close/1 refuses
+%% such a socket and would leave its processes running, so let a handshake that
+%% has no time to finish clean them up.
+-spec discard(mode(), socket()) -> ok.
+discard(tcp, Sock) ->
+    close(tcp, Sock);
+discard(Mode, Sock) when Mode =:= tls; Mode =:= pq_tls ->
+    case ssl:handshake(Sock, 1) of
+        {ok, Open} -> close(Mode, Open);
+        {error, _} -> ok
+    end.
+
+%% The network a client comes from: one IPv4 address or one IPv6 /64.
+-spec origin(mode(), socket()) -> term().
+origin(Mode, Sock) ->
+    Peer =
+        case Mode of
+            tcp -> inet:peername(Sock);
+            _ -> ssl:peername(Sock)
+        end,
+    case Peer of
+        {ok, {{0, 0, 0, 0, 0, 16#ffff, _, _} = Mapped, _}} -> Mapped;
+        {ok, {{A, B, C, D, _, _, _, _}, _}} -> {A, B, C, D, prefix};
+        {ok, {Ip, _}} -> Ip;
+        {error, _} -> unknown
+    end.
 
 -spec sockname(mode(), socket()) -> {ok, {inet:ip_address(), inet:port_number()}} | {error, term()}.
 sockname(tcp, Sock) ->

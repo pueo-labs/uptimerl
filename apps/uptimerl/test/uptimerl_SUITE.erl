@@ -8,7 +8,6 @@
     send_cmd/2,
     quit_client/1,
     recv_until/3,
-    ssl_recv_until/3,
     wait_new_mob_pid/3,
     wait_new_room_pid/3,
     compile_and_load_linger_mod/2
@@ -39,7 +38,6 @@
     t_lore_fixtures_hint_and_hall/1,
     t_tactical_combat_and_dragon_breath/1,
     t_replenish_and_chaos_resilience/1,
-    t_pq_tls_13_x25519mlkem768_session/1,
     t_hud_brief_notes_library_and_events/1
 ]).
 
@@ -61,7 +59,6 @@ all() ->
         t_lore_fixtures_hint_and_hall,
         t_tactical_combat_and_dragon_breath,
         t_replenish_and_chaos_resilience,
-        t_pq_tls_13_x25519mlkem768_session,
         t_hud_brief_notes_library_and_events
     ].
 
@@ -71,37 +68,11 @@ init_per_suite(Config) ->
 end_per_suite(_Config) ->
     ok.
 
-init_per_testcase(t_dets_persistence_honest_uptime, Config) ->
-    _ = application:stop(uptimerl),
-    Config;
-init_per_testcase(t_pq_tls_13_x25519mlkem768_session, Config) ->
-    _ = application:stop(uptimerl),
-    Config;
 init_per_testcase(_TC, Config) ->
-    _ = application:stop(uptimerl),
-    _ = application:load(uptimerl),
-    application:set_env(uptimerl, listen_ip, {127, 0, 0, 1}),
-    application:set_env(uptimerl, listen_port, 0),
-    application:set_env(uptimerl, transport, tcp),
-    application:set_env(uptimerl, tick_ms, 60000),
-    application:set_env(uptimerl, persist_dir, undefined),
-    {ok, _} = application:ensure_all_started(uptimerl),
-    {ok, {{127, 0, 0, 1}, Port}} = uptimerl:listen_addr(),
-    [{port, Port} | Config].
+    [{port, uptimerl_test_client:start_world()} | Config].
 
 end_per_testcase(_TC, _Config) ->
-    _ = application:stop(uptimerl),
-    application:set_env(uptimerl, max_sessions, 128),
-    application:set_env(uptimerl, transport, tcp),
-    %% Restore base law modules from disk if shifted during test
-    lists:foreach(
-        fun(Mod) ->
-            _ = code:soft_purge(Mod),
-            _ = code:load_file(Mod)
-        end,
-        [law_gravity, law_economy, law_combat, law_speech]
-    ),
-    ok.
+    uptimerl_test_client:stop_world().
 
 %% Wave 2: loopback bind, RFC 854/1073 NAWS, two-client chat, themes, ergonomics
 t_loopback_bind_and_chat(Config) ->
@@ -371,13 +342,7 @@ t_agent_plays_full_quests_over_telnet(Config) ->
 t_dets_persistence_honest_uptime(Config) ->
     PrivDir = proplists:get_value(priv_dir, Config),
     PersistDir = filename:join(PrivDir, "persist_data"),
-    _ = application:load(uptimerl),
-    application:set_env(uptimerl, listen_ip, {127, 0, 0, 1}),
-    application:set_env(uptimerl, listen_port, 0),
-    application:set_env(uptimerl, tick_ms, 60000),
-    application:set_env(uptimerl, persist_dir, PersistDir),
-
-    {ok, _} = application:ensure_all_started(uptimerl),
+    _ = uptimerl_test_client:start_world([{persist_dir, PersistDir}]),
     {ok, PostId} = uptimerl_chronicle:post_board(<<"Archivist">>, <<"Persist Test">>, <<"Still here after host reboot">>),
     timer:sleep(120),
     #{uptime_ms := Up1} = uptimerl_chronicle:stats(),
@@ -700,91 +665,6 @@ t_replenish_and_chaos_resilience(Config) ->
 
     ok = quit_client(S1),
     ok = quit_client(S2).
-
-%% Wave 9: native Erlang/OTP 29 Telnet-over-TLS 1.3 (x25519mlkem768 PQ-hybrid on OpenSSL 3.5+, fail-closed on pq_tls if unavailable)
-t_pq_tls_13_x25519mlkem768_session(_Config) ->
-    _ = application:load(uptimerl),
-    {ok, _} = application:ensure_all_started(ssl),
-    HasPQ = uptimerl_transport:pq_supported(),
-    Mode = case HasPQ of true -> pq_tls; false -> tls end,
-
-    %% When host OpenSSL lacks ML-KEM (< 3.5), strict pq_tls MUST fail closed instead of downgrading!
-    case HasPQ of
-        false ->
-            ?assertMatch({error, {pq_groups_unavailable, _}},
-                uptimerl_transport:listen(pq_tls, {127, 0, 0, 1}, 0));
-        true ->
-            ok
-    end,
-
-    application:set_env(uptimerl, listen_ip, {127, 0, 0, 1}),
-    application:set_env(uptimerl, listen_port, 0),
-    application:set_env(uptimerl, transport, Mode),
-    application:set_env(uptimerl, tick_ms, 60000),
-    application:set_env(uptimerl, persist_dir, undefined),
-    {ok, _} = application:ensure_all_started(uptimerl),
-
-    ?assertEqual(Mode, uptimerl:transport_mode()),
-    {ok, {{127, 0, 0, 1}, Port}} = uptimerl:listen_addr(),
-
-    %% When strict pq_tls is active (OpenSSL 3.5+), classical-only TLS 1.3 client is refused!
-    case HasPQ of
-        true ->
-            ?assertMatch({error, _}, ssl:connect({127, 0, 0, 1}, Port, [
-                binary, {packet, raw}, {active, false},
-                {versions, ['tlsv1.3']},
-                {supported_groups, [x25519]},
-                {verify, verify_none}
-            ], 3000));
-        false ->
-            ok
-    end,
-
-    ClientGroups =
-        case HasPQ of
-            true -> [x25519mlkem768];
-            false -> [x25519, secp256r1]
-        end,
-    {ok, SS} = ssl:connect({127, 0, 0, 1}, Port, [
-        binary, {packet, raw}, {active, false},
-        {versions, ['tlsv1.3']},
-        {supported_groups, ClientGroups},
-        {verify, verify_none}
-    ], 3000),
-    {ok, ConnInfo} = ssl:connection_information(SS, [protocol, selected_group]),
-    ?assertEqual('tlsv1.3', proplists:get_value(protocol, ConnInfo)),
-    case HasPQ of
-        true -> ?assertEqual(x25519mlkem768, proplists:get_value(selected_group, ConnInfo));
-        false -> ?assertEqual(x25519, proplists:get_value(selected_group, ConnInfo))
-    end,
-
-    Banner = ssl_recv_until(SS, <<"Enter your name">>, 3000),
-    ?assertNotEqual(nomatch, binary:match(Banner, <<"tlsv1.3">>)),
-    case HasPQ of
-        true -> ?assertNotEqual(nomatch, binary:match(Banner, <<"x25519mlkem768 (post-quantum hybrid)">>));
-        false -> ok
-    end,
-
-    ok = ssl:send(SS, <<"QuantumPlayer\r\n">>),
-    _ = ssl_recv_until(SS, <<"> ">>, 3000),
-
-    ok = ssl:send(SS, <<"status; who; hud on\r\n">>),
-    Out = ssl_recv_until(SS, <<"Phosphor HUD bar enabled">>, 3000),
-    ExpectedBadge = case HasPQ of true -> <<"[PQ-TLS]">>; false -> <<"[TLS]">> end,
-    ?assertNotEqual(nomatch, binary:match(Out, ExpectedBadge)),
-
-    %% Verify quit exits normal and is never restarted over TLS 1.3
-    [#{name := <<"QuantumPlayer">>, pid := SessPid}] = uptimerl_registry:who(),
-    MRef = erlang:monitor(process, SessPid),
-    ok = ssl:send(SS, <<"quit\r\n">>),
-    _ = ssl_recv_until(SS, <<"Goodbye">>, 3000),
-    receive
-        {'DOWN', MRef, process, SessPid, Reason} -> ?assertEqual(normal, Reason)
-    after 3000 ->
-        ct:fail("TLS 1.3 session did not exit normal on quit")
-    end,
-    _ = ssl:close(SS),
-    ok = application:stop(uptimerl).
 
 %% Wave 9: HUD bar, brief travel mode, Law Hall lore volumes, personal notes, and living world events
 t_hud_brief_notes_library_and_events(Config) ->

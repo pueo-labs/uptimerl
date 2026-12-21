@@ -73,6 +73,7 @@
     | {read, binary()}
     | {note_add, binary()}
     | note_clear
+    | {journal, status | keep | forget | help}
     | notes
     | {theme, binary()}
     | {mode, binary()}
@@ -265,6 +266,13 @@ dispatch(<<"note">>, Arg) ->
         <<"clear">> -> note_clear;
         _ -> {note_add, string:trim(Arg)}
     end;
+dispatch(<<"journal">>, Arg) ->
+    case string:lowercase(Arg) of
+        <<>> -> {journal, status};
+        <<"keep">> -> {journal, keep};
+        <<"forget">> -> {journal, forget};
+        _ -> {journal, help}
+    end;
 dispatch(<<"theme">>, Arg) -> {theme, string:lowercase(Arg)};
 dispatch(<<"mode">>, Arg) -> {mode, string:lowercase(Arg)};
 dispatch(<<"hud">>, Arg) -> {hud, string:lowercase(Arg)};
@@ -353,7 +361,7 @@ known_verbs() ->
         <<"examine">>, <<"compare">>, <<"equip">>, <<"unequip">>, <<"use">>, <<"light">>,
         <<"extinguish">>, <<"weigh">>, <<"recipes">>, <<"craft">>, <<"turn">>, <<"talk">>, <<"ask">>, <<"give">>, <<"list">>,
         <<"buy">>, <<"sell">>, <<"attack">>, <<"feint">>, <<"brace">>, <<"flee">>, <<"poke">>, <<"ring">>,
-        <<"rest">>, <<"board">>, <<"post">>, <<"library">>, <<"read">>, <<"note">>, <<"notes">>,
+        <<"rest">>, <<"board">>, <<"post">>, <<"library">>, <<"read">>, <<"note">>, <<"notes">>, <<"journal">>,
         <<"theme">>, <<"mode">>, <<"hud">>, <<"brief">>,
         <<"alias">>, <<"unalias">>, <<"history">>, <<"help">>, <<"quit">>
     ].

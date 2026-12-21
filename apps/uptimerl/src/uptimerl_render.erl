@@ -148,7 +148,7 @@ format_sec_summary(#{pq := true, protocol := Proto, group := Group, cipher := Ci
 format_sec_summary(#{transport := Mode, protocol := Proto, group := Group}) when Mode =:= tls; Mode =:= pq_tls ->
     io_lib:format("~s | ~s", [Proto, Group]);
 format_sec_summary(_) ->
-    "telnet/tcp (loopback cleartext)".
+    "Telnet, UNENCRYPTED, this machine only".
 
 box_row(Text, BoxW, Role, Theme) ->
     InnerW = BoxW - 4,

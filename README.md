@@ -1,6 +1,6 @@
 # uptimerl
 
-**A MUD that has never rebooted, and does not plan to start.** uptimerl is a text world in 100% Erlang/OTP where every region is a supervisor, every room is a `gen_server`, every mob is a `gen_statem`, and every law of physics is a stateless module patched live while you stand in it. Humans connect with telnet like it is 1993. Agents connect the same way and speak the same plain text. The uptime counter is the high score.
+**A MUD that has never rebooted, and does not plan to start.** uptimerl is a text world in 100% Erlang/OTP where every region is a supervisor, every room is a `gen_server`, every mob is a `gen_statem`, and every law of physics is a stateless module patched live while you stand in it. Humans and agents join the same way and type the same plain text, like it is 1993, over a connection that is verified and encrypted. The uptime counter is the high score.
 
 ```
 > be Erlang
@@ -12,7 +12,7 @@
 
 ## Live terminal previews
 
-Captured from a live local telnet session against `127.0.0.1:4000` (optional P1 green or P3 amber phosphor palettes; `theme plain` emits zero ANSI escape sequences):
+Captured from live local sessions (optional P1 green or P3 amber phosphor palettes; `theme plain` emits zero ANSI escape sequences):
 
 ![uptimerl P1 green phosphor session showing Process Sight, live Paradox Golem supervisor reconstruction, and live law_gravity v2 hot upgrade](docs/assets/terminal-green.svg)
 
@@ -26,7 +26,8 @@ A MUD is the oldest shared online world, and it is exactly the system Erlang was
 
 ## What makes it special
 
-- **Quantum-resistant Telnet for 2026+ (100% pure Erlang/OTP 29):** classic cleartext telnet (`{transport, tcp}`) works out of the box on `127.0.0.1:4000`, and setting `{transport, tls}` or `{transport, pq_tls}` enables native OTP 29 TLS 1.3 prioritizing **`x25519mlkem768`** (post-quantum hybrid ML-KEM-768 + X25519) with pure-Erlang ECDSA P-256 certificates (`public_key`) or operator-supplied certs, plus the included pure-Erlang PQ client `tools/client/pqtelnet.escript`.
+- **Verified and encrypted by default:** the server proves its identity and uses TLS 1.3 with a hybrid post-quantum key exchange (`x25519mlkem768`), from OTP's own `ssl` application. If that is not possible the world does not start. Classic unencrypted Telnet is one config file away, for this machine only.
+- **Your name is not your password:** everyone starts as a guest. If the operator turns on saving, `journal keep` gives you a private key that brings your progress back under any name.
 - **The Kiln and the Loom:** a handcrafted 12-room world (plus a 13th hidden room, *The Loom Sanctum*, spawned dynamically under live supervision when the Whispering Valve is turned) across 3 supervised regions (The Switchyard, The Foundry Quarter, and The Cinder Vaults), each with its own restart intensity and blast radius.
 - **Six live laws as hot-loaded modules:** `law_gravity`, `law_weather`, `law_combat`, `law_economy`, `law_speech`, and `law_time`. A sysop patches any law live (`uptimerl:upgrade_law/1` or `uptimerl:shift_law/2`), or a Keeper of the Loom bearing the Signet of Uptime attunes laws directly from the Law Hall (`attune <law> <preset>`), and every room announces it: "The air feels lighter. Gravity is now version 2 (low_g)."
 - **Safe upgrades that refuse rather than kill:** upgrades enforce `code:soft_purge/1` and never call `code:purge/1`. If any process lingers in old code, the upgrade refuses safely and lists the lingering PIDs.
@@ -34,7 +35,7 @@ A MUD is the oldest shared online world, and it is exactly the system Erlang was
 - **Crashes you can watch:** every abnormal exit of a room or mob is monitored, counted, and announced in-world with an incarnation number (`#2`, `#3`, ...). Even if a room crashes underneath players, its restarted process seamlessly re-attaches live players and mobs.
 - **Process Sight (`loom`), BEAM Observatory (`beam`), and Hall of Keepers (`hall`):** inspect live OTP supervision trees, real Erlang PIDs, incarnations, queue depth, OTP/ERTS release, scheduler count, memory breakdown, reductions, GC cycles, and the world's reconstruction ledger.
 - **Rich lore, tactical combat, co-op, crafting, and deeds:** deep `ask <mob> <topic>` OTP folklore, 3 readable Law Hall archive volumes (`library`, `read volume 1..3`), interactive fixtures in every room, tactical `feint` and `brace` against Vaelith's telegraphed phosphor breath, living world micro-events, workbench crafting (`recipes`, `craft`), gear `compare`, private `tell`/`reply`, `follow`/`unfollow`, player-to-player `give`, explorer `notes`, context-aware `hint`, and persistent `deeds`.
-- **Modern UX over classic telnet:** RFC 854 + RFC 1073 (NAWS) dynamic terminal sizing + RFC 1091 (TTYPE) terminal detection, boxed CRT cards, toggleable phosphor `hud on|off`, auto-brief travel (`brief on|off`), P1 green / P3 amber phosphor palettes plus pure plain text (`theme plain|green|amber`), `mode compact`, live 2D ASCII minimap (`map`, `map world`), command chaining (`;`), custom aliases, command history (`!!`), and edit-distance typo suggestions.
+- **Modern UX over a classic line protocol:** RFC 854 + RFC 1073 (NAWS) dynamic terminal sizing + RFC 1091 (TTYPE) terminal detection, boxed CRT cards, toggleable phosphor `hud on|off`, auto-brief travel (`brief on|off`), P1 green / P3 amber phosphor palettes plus pure plain text (`theme plain|green|amber`), `mode compact`, live 2D ASCII minimap (`map`, `map world`), command chaining (`;`), custom aliases, command history (`!!`), and edit-distance typo suggestions.
 - **Leaving is respected:** sessions are `transient` and exit `normal` on `quit`. Supervisors restart only abnormal exits.
 - **One protocol for humans and agents:** no agent API, no side channel. Type `help agents` inside the game for the complete plain-text grammar.
 - **The uptime badge:** `uptime` and `chronicle` report exact BEAM node uptime, law upgrades absorbed, crashes shrugged off, and recent world events.
@@ -45,7 +46,7 @@ A MUD is the oldest shared online world, and it is exactly the system Erlang was
 
 - **Product:** Erlang source in `apps/` using only OTP standard applications (`kernel`, `stdlib`, `sasl`, `compiler`, `crypto`, `public_key`, `ssl`). No NIFs, no port programs, no `os:cmd`, no hex dependencies.
 - **Tooling, labeled as tooling:** `rebar3` builds, EUnit and Common Test run tests, `dialyzer` and `xref` check types and calls, and `tools/audit/audit.escript` audits the source AST against the language rule.
-- **Network:** opens exactly one listening TCP socket, bound to `{ip, {127,0,0,1}}` on port `4000` by default. Listening on a LAN address or the internet is an explicit opt-in setting, documented with a plain warning that telnet is cleartext. No outbound connections, no telemetry, no update checks, no account server.
+- **Network:** opens exactly one listening TCP socket, on `127.0.0.1:4000` by default. Accepting other machines is an explicit choice that requires your own certificate ([docs/operations.md](docs/operations.md)). No outbound connections, no telemetry, no update checks, no account server.
 
 ## Not AgentCiv
 
@@ -54,10 +55,15 @@ uptimerl is a game world, not a protocol. It does not implement or extend the Ag
 ## Running and verifying
 
 ```sh
-rebar3 shell                                           # start the world on 127.0.0.1:4000
-telnet 127.0.0.1 4000                                  # classic telnet (default {transport, tcp})
-escript tools/client/pqtelnet.escript 127.0.0.1 4000   # PQ-TLS 1.3 client ({transport, tls | pq_tls})
+rebar3 compile
+escript tools/identity.escript            # once: make this machine's server identity
+rebar3 shell                              # start the world on 127.0.0.1:4000
+escript tools/client/pqtelnet.escript     # join it from another terminal
 ```
+
+Prefer real Telnet? `rebar3 shell --config config/retro.config`, then `telnet 127.0.0.1 4000`. That connection is not encrypted and works only on the same machine.
+
+An assembled release (`rebar3 release`) brings its own Erlang runtime and has the same steps built in: `bin/uptimerl setup`, `foreground` and `client`.
 
 From the Erlang shell while players are connected:
 

@@ -48,11 +48,11 @@ register_mob(MobId, Name, Region, RoomId, Pid) ->
 update_mob_room(MobId, RoomId) ->
     gen_server:call(?MODULE, {update_mob_room, MobId, RoomId}).
 
--spec register_session(binary(), atom(), pid()) -> ok | {error, name_taken}.
+-spec register_session(binary(), atom(), pid()) -> ok | {error, name_taken | journal_open}.
 register_session(Name, RoomId, Pid) ->
     register_session(Name, RoomId, Pid, #{}).
 
--spec register_session(binary(), atom(), pid(), map()) -> ok | {error, name_taken}.
+-spec register_session(binary(), atom(), pid(), map()) -> ok | {error, name_taken | journal_open}.
 register_session(Name, RoomId, Pid, Meta) ->
     gen_server:call(?MODULE, {register_session, Name, RoomId, Pid, Meta}).
 
@@ -291,11 +291,16 @@ handle_call({register_session, Name, RoomId, Pid, Meta}, _From, #{monitors := Mo
         [{_, _}] ->
             {reply, {error, name_taken}, State};
         [] ->
-            MRef = erlang:monitor(process, Pid),
-            Entry = Meta#{name => Name, room => RoomId, pid => Pid},
-            ets:insert(?TAB, {{session, Key}, Entry}),
-            NewMons = maps:put(MRef, {session, Key, Name, Pid}, Mons),
-            {reply, ok, State#{monitors := NewMons}}
+            case journal_open(maps:get(subject, Meta, guest)) of
+                true ->
+                    {reply, {error, journal_open}, State};
+                false ->
+                    MRef = erlang:monitor(process, Pid),
+                    Entry = Meta#{name => Name, room => RoomId, pid => Pid},
+                    ets:insert(?TAB, {{session, Key}, Entry}),
+                    NewMons = maps:put(MRef, {session, Key, Name, Pid}, Mons),
+                    {reply, ok, State#{monitors := NewMons}}
+            end
     end;
 
 handle_call({update_session_room, Name, RoomId}, _From, State) ->
@@ -359,6 +364,12 @@ terminate(_Reason, _State) ->
 
 code_change(_OldVsn, State, _Extra) ->
     {ok, State}.
+
+%% One journal has at most one live session, so two copies cannot diverge.
+journal_open({journal, _} = Subject) ->
+    lists:any(fun(Info) -> maps:get(subject, Info, guest) =:= Subject end, who());
+journal_open(_) ->
+    false.
 
 record_if_abnormal(_Kind, _Id, _Region, normal) ->
     ok;

@@ -8,8 +8,8 @@ ROOT=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd -P)
 # The file has no trailing newline, so read reports end of file on success.
 read -r ERTS VSN < "$ROOT/releases/start_erl.data" || [ -n "$VSN" ]
 REL="$ROOT/releases/$VSN"
-CONFIG=${UPTIMERL_CONFIG:-$REL/sys.config}
-RUN_DIR=${UPTIMERL_RUN_DIR:-$ROOT/run}
+CONFIG=$(readlink -f "${UPTIMERL_CONFIG:-$REL/sys.config}")
+RUN_DIR=$(readlink -m "${UPTIMERL_RUN_DIR:-$ROOT/run}")
 
 ROOTDIR=$ROOT
 BINDIR="$ROOT/erts-$ERTS/bin"
@@ -20,22 +20,34 @@ export ROOTDIR BINDIR EMU PROGNAME
 usage() {
     cat <<USAGE
 Usage: uptimerl <command>
+  setup              create this machine's server identity (once, before starting)
   foreground         run the world in this terminal, for service managers
   console            run the world with an Erlang shell attached
   daemon             run the world in the background
   attach             open the console of a background world (Ctrl-D detaches)
+  client [args]      join a world (default localhost 4000), always verified
 Set UPTIMERL_CONFIG to use another config file.
 USAGE
 }
 
+# Relative paths in the config, such as data/identity, belong to the release.
 world() {
+    cd "$ROOT"
     exec "$BINDIR/erlexec" -boot "$REL/start" -mode embedded \
         -config "$CONFIG" -args_file "$REL/vm.args" "$@"
+}
+
+script() {
+    file=$1
+    shift
+    exec "$BINDIR/escript" "$ROOT/tools/$file" "$@"
 }
 
 cmd=${1:-help}
 [ $# -eq 0 ] || shift
 case "$cmd" in
+    setup) script identity.escript "$ROOT/data/identity" ;;
+    client) script client/pqtelnet.escript "$@" ;;
     foreground) world -noinput "$@" ;;
     console) world "$@" ;;
     daemon)

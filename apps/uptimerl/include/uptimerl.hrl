@@ -23,5 +23,6 @@
 -define(DEFAULT_LISTEN_IP, {127, 0, 0, 1}).
 -define(DEFAULT_LISTEN_PORT, 4000).
 -define(START_ROOM, switchyard_gate).
+-define(MAX_BOARD_POSTS, 100).
 
 -endif.

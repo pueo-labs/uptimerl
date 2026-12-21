@@ -8,6 +8,7 @@
 -export([
     start_world/0,
     start_world/1,
+    try_start_world/1,
     stop_world/0,
     connect_and_login/2,
     send_cmd/2,
@@ -25,18 +26,21 @@ start_world() ->
 
 %% Starts a fresh loopback world on a free port. Env overrides the defaults.
 start_world(Env) ->
+    {ok, _} = try_start_world(Env),
+    {ok, {_Ip, Port}} = uptimerl:listen_addr(),
+    Port.
+
+try_start_world(Env) ->
     stop_world(),
     _ = application:load(uptimerl),
     Defaults = [
         {listen_ip, {127, 0, 0, 1}},
         {listen_port, 0},
-        {transport, tcp},
+        {profile, retro},
         {tick_ms, 60000}
     ],
     [application:set_env(uptimerl, K, V) || {K, V} <- Defaults ++ Env],
-    {ok, _} = application:ensure_all_started(uptimerl),
-    {ok, {_Ip, Port}} = uptimerl:listen_addr(),
-    Port.
+    application:ensure_all_started(uptimerl).
 
 %% Stops the world, drops every setting and reloads the law modules from disk.
 stop_world() ->

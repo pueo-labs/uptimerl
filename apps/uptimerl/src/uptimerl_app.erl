@@ -6,7 +6,13 @@
 
 -spec start(application:start_type(), term()) -> {ok, pid()} | {error, term()}.
 start(_StartType, _StartArgs) ->
-    uptimerl_sup:start_link().
+    case uptimerl_config:load() of
+        {ok, _} ->
+            uptimerl_sup:start_link();
+        {error, Msg} ->
+            logger:error("uptimerl did not start. ~ts", [Msg]),
+            {error, {setup, Msg}}
+    end.
 
 -spec stop(term()) -> ok.
 stop(_State) ->

@@ -67,6 +67,16 @@ cmd_v030_verbs_test() ->
     ?assertEqual(hint, uptimerl_cmd:parse(<<"hint">>, #{})),
     ?assertEqual(hall, uptimerl_cmd:parse(<<"hall">>, #{})).
 
+item_names_prefer_exact_over_partial_test() ->
+    %% "oil" is inside "coil". The keyword must win in any order.
+    Ids = [resonant_coil, lamp_oil],
+    ?assertEqual({ok, lamp_oil}, uptimerl_world_data:best_item(<<"oil">>, Ids)),
+    ?assertEqual({ok, lamp_oil}, uptimerl_world_data:best_item(<<"Oil ">>, lists:reverse(Ids))),
+    ?assertEqual({ok, resonant_coil}, uptimerl_world_data:best_item(<<"reson">>, Ids)),
+    ?assertEqual({ok, lamp_oil}, uptimerl_world_data:find_item_id(<<"oil">>)),
+    ?assertEqual(error, uptimerl_world_data:best_item(<<" ">>, Ids)),
+    ?assertEqual(error, uptimerl_world_data:best_item(<<"anvil">>, Ids)).
+
 lore_topics_and_fixtures_test() ->
     {ok, PurgeLore} = uptimerl_world_data:ask_npc(wren, <<"about purge">>),
     ?assertNotEqual(nomatch, binary:match(PurgeLore, <<"soft_purge">>)),

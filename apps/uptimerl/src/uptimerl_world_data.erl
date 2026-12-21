@@ -12,6 +12,7 @@
     items/0,
     item_spec/1,
     find_item_id/1,
+    best_item/2,
     recipes/0,
     find_recipe/1,
     npc_topics/1,
@@ -748,23 +749,37 @@ item_spec(Id) ->
     maps:find(Id, items()).
 
 -spec find_item_id(binary()) -> {ok, atom()} | error.
-find_item_id(Query0) ->
-    Query = string:lowercase(string:trim(Query0)),
-    case Query of
-        <<>> -> error;
-        _ ->
-            All = maps:to_list(items()),
-            Matches = [
-                Id || {Id, #{name := Name, keywords := Kws}} <- All,
-                Query =:= string:lowercase(Name) orelse
-                Query =:= atom_to_binary(Id, utf8) orelse
-                lists:member(Query, Kws) orelse
-                string:find(string:lowercase(Name), Query) =/= nomatch
-            ],
-            case Matches of
-                [First | _] -> {ok, First};
-                [] -> error
+find_item_id(Query) ->
+    best_item(Query, lists:sort(maps:keys(items()))).
+
+%% The item among Ids that Query names. A full name, id or keyword always beats
+%% a partial match, so "oil" is lamp oil and never the resonant coil.
+-spec best_item(binary(), [atom()]) -> {ok, atom()} | error.
+best_item(Query0, Ids) ->
+    case string:lowercase(string:trim(Query0)) of
+        <<>> ->
+            error;
+        Query ->
+            Named = [{Id, item_match(Query, Id)} || Id <- Ids],
+            case {lists:keyfind(exact, 2, Named), lists:keyfind(partial, 2, Named)} of
+                {{Id, exact}, _} -> {ok, Id};
+                {false, {Id, partial}} -> {ok, Id};
+                {false, false} -> error
             end
+    end.
+
+item_match(Query, Id) ->
+    case item_spec(Id) of
+        {ok, #{name := Name0, keywords := Kws}} ->
+            Name = string:lowercase(Name0),
+            Exact = Query =:= Name orelse Query =:= atom_to_binary(Id, utf8) orelse lists:member(Query, Kws),
+            case Exact orelse string:find(Name, Query) of
+                true -> exact;
+                nomatch -> none;
+                _ -> partial
+            end;
+        error ->
+            none
     end.
 
 -spec help_text(binary()) -> binary().

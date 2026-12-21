@@ -177,9 +177,10 @@ patrolling(enter, _OldState, _Data) ->
     keep_state_and_data;
 patrolling(cast, tick, #{patrol := [_, _ | _] = Route, room := CurRoom, id := Id, name := Name} = Data) ->
     NextRoom = next_patrol_room(CurRoom, Route),
+    %% Commit first: a room that is restarting rebuilds its mobs from the registry.
+    ok = uptimerl_registry:update_mob_room(Id, NextRoom),
     ok = uptimerl_room:mob_leave(CurRoom, Id),
     ok = uptimerl_room:mob_enter(NextRoom, Id, Name),
-    ok = uptimerl_registry:update_mob_room(Id, NextRoom),
     maybe_patrol_bark(Data#{room := NextRoom}),
     {keep_state, Data#{room := NextRoom}};
 patrolling(EventType, EventContent, Data) ->

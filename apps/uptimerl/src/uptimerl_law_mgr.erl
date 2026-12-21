@@ -11,7 +11,7 @@
     shift_law/2
 ]).
 
--export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2, code_change/3]).
+-export([init/1, handle_continue/2, handle_call/3, handle_cast/2, handle_info/2, terminate/2, code_change/3]).
 
 -define(LAWS, [
     law_gravity,
@@ -32,34 +32,48 @@ law_modules() ->
 
 -spec list_laws() -> [map()].
 list_laws() ->
-    [law_info(M) || M <- ?LAWS].
+    Ledger = uptimerl_chronicle:law_ledger(),
+    [law_info(M, Ledger) || M <- ?LAWS].
 
 -spec inspect_law(atom()) -> {ok, map()} | {error, unknown_law}.
 inspect_law(Mod) ->
     case lists:member(Mod, ?LAWS) of
-        true -> {ok, law_info(Mod)};
+        true -> {ok, law_info(Mod, uptimerl_chronicle:law_ledger())};
         false -> {error, unknown_law}
     end.
 
--spec upgrade_law(atom()) -> {ok, #{module := atom(), from := pos_integer(), to := pos_integer(), profile := atom()}} | {error, term()}.
+%% Asking for the code that is already loaded changes nothing and returns
+%% `unchanged => true', so a caller can safely retry after an interruption.
+-spec upgrade_law(atom()) -> {ok, map()} | {error, term()}.
 upgrade_law(Mod) ->
-    gen_server:call(?MODULE, {upgrade_law, Mod}).
+    call({upgrade_law, Mod}).
 
--spec shift_law(atom(), atom()) -> {ok, #{module := atom(), from := pos_integer(), to := pos_integer(), profile := atom()}} | {error, term()}.
+-spec shift_law(atom(), atom()) -> {ok, map()} | {error, term()}.
 shift_law(Mod, Preset) ->
-    gen_server:call(?MODULE, {shift_law, Mod, Preset}).
+    call({shift_law, Mod, Preset}).
+
+call(Req) ->
+    try gen_server:call(?MODULE, Req, 15000)
+    catch exit:_ -> {error, interrupted}
+    end.
 
 init([]) ->
-    %% Ensure all law modules are loaded on startup
     lists:foreach(fun(M) -> _ = code:ensure_loaded(M) end, ?LAWS),
-    {ok, #{}}.
+    {ok, #{}, {continue, reconcile}}.
+
+%% Runs at boot and after every restart of this process.
+handle_continue(reconcile, State) ->
+    Ledger = uptimerl_chronicle:law_ledger(),
+    lists:foreach(
+        fun(Mod) -> reconcile(Mod, loaded_id(Mod), maps:get(Mod, Ledger, undefined)) end,
+        lists:usort(?LAWS ++ maps:keys(Ledger))
+    ),
+    {noreply, State}.
 
 handle_call({upgrade_law, Mod}, _From, State) ->
-    Reply = do_upgrade_from_disk(Mod),
-    {reply, Reply, State};
+    {reply, do_upgrade_from_disk(Mod), State};
 handle_call({shift_law, Mod, Preset}, _From, State) ->
-    Reply = do_shift_law(Mod, Preset),
-    {reply, Reply, State}.
+    {reply, do_shift_law(Mod, Preset), State}.
 
 handle_cast(_Msg, State) ->
     {noreply, State}.
@@ -73,8 +87,33 @@ terminate(_Reason, _State) ->
 code_change(_OldVsn, State, _Extra) ->
     {ok, State}.
 
-law_info(Mod) ->
+%% The loaded module is the truth. A recorded version that lags it means an
+%% upgrade was interrupted and is about to be reconciled.
+reconcile(_Mod, undefined, _Recorded) ->
+    ok;
+reconcile(Mod, Id, undefined) ->
+    ok = uptimerl_chronicle:record_law_baseline(Mod, Id);
+reconcile(_Mod, #{md5 := Md5}, #{md5 := Md5, announced := true}) ->
+    ok;
+reconcile(Mod, #{md5 := Md5}, #{md5 := Md5, announced := false}) ->
+    %% Recorded, but some travelers may have missed the notice. Repeat it as a
+    %% repeat, not as a second upgrade.
+    ok = uptimerl_registry:broadcast_all(<<"[Notice repeated] ", (Mod:announcement())/binary>>),
+    ok = uptimerl_chronicle:mark_law_announced(Mod);
+reconcile(Mod, Id, #{vsn := RecordedVsn}) ->
+    publish(Mod, RecordedVsn, Id, recovered).
+
+loaded_id(Mod) ->
+    case erlang:function_exported(Mod, vsn, 0) of
+        true -> #{vsn => Mod:vsn(), profile => Mod:profile(), md5 => Mod:module_info(md5)};
+        false -> undefined
+    end.
+
+law_info(Mod, Ledger) ->
+    Loaded = Mod:module_info(md5),
+    Recorded = case Ledger of #{Mod := #{md5 := Loaded}} -> true; _ -> false end,
     #{
+        recorded => Recorded,
         module => Mod,
         vsn => Mod:vsn(),
         profile => Mod:profile(),
@@ -95,11 +134,14 @@ do_upgrade_from_disk(Mod) ->
             OldVsn = safe_vsn(Mod),
             case ensure_soft_purge(Mod) of
                 ok ->
-                    case code:load_file(Mod) of
-                        {module, Mod} ->
-                            finish_upgrade(Mod, OldVsn);
-                        {error, Reason} ->
-                            {error, {load_failed, Mod, Reason}}
+                    case disk_md5(Mod) =:= loaded_md5(Mod) of
+                        true ->
+                            unchanged(Mod);
+                        false ->
+                            case code:load_file(Mod) of
+                                {module, Mod} -> finish_upgrade(Mod, OldVsn);
+                                {error, Reason} -> {error, {load_failed, Mod, Reason}}
+                            end
                     end;
                 {error, _} = Err ->
                     Err
@@ -113,23 +155,48 @@ do_shift_law(Mod, Preset) ->
         true ->
             OldVsn = safe_vsn(Mod),
             NextVsn = OldVsn + 1,
-            case uptimerl_law_compiler:compile_preset(Mod, NextVsn, Preset) of
-                {ok, Bin} ->
-                    case ensure_soft_purge(Mod) of
-                        ok ->
-                            FileName = atom_to_list(Mod) ++ ".beam",
-                            case code:load_binary(Mod, FileName, Bin) of
-                                {module, Mod} ->
-                                    finish_upgrade(Mod, OldVsn);
-                                {error, Reason} ->
-                                    {error, {load_failed, Mod, Reason}}
-                            end;
-                        {error, _} = Err ->
-                            Err
+            case current_profile(Mod) =:= Preset of
+                true -> unchanged(Mod);
+                false -> do_shift_law(Mod, Preset, OldVsn, NextVsn)
+            end
+    end.
+
+do_shift_law(Mod, Preset, OldVsn, NextVsn) ->
+    case uptimerl_law_compiler:compile_preset(Mod, NextVsn, Preset) of
+        {ok, Bin} ->
+            case ensure_soft_purge(Mod) of
+                ok ->
+                    case code:load_binary(Mod, atom_to_list(Mod) ++ ".beam", Bin) of
+                        {module, Mod} -> finish_upgrade(Mod, OldVsn);
+                        {error, Reason} -> {error, {load_failed, Mod, Reason}}
                     end;
                 {error, _} = Err ->
                     Err
-            end
+            end;
+        {error, _} = Err ->
+            Err
+    end.
+
+unchanged(Mod) ->
+    Vsn = safe_vsn(Mod),
+    {ok, #{module => Mod, from => Vsn, to => Vsn, profile => current_profile(Mod), unchanged => true}}.
+
+current_profile(Mod) ->
+    case erlang:function_exported(Mod, profile, 0) of
+        true -> Mod:profile();
+        false -> undefined
+    end.
+
+loaded_md5(Mod) ->
+    case erlang:module_loaded(Mod) of
+        true -> Mod:module_info(md5);
+        false -> not_loaded
+    end.
+
+disk_md5(Mod) ->
+    case code:get_object_code(Mod) of
+        {Mod, Bin, _File} -> code:module_md5(Bin);
+        error -> not_on_disk
     end.
 
 ensure_soft_purge(Mod) ->
@@ -151,11 +218,15 @@ safe_vsn(Mod) ->
     end.
 
 finish_upgrade(Mod, OldVsn) ->
-    NewVsn = Mod:vsn(),
-    Profile = Mod:profile(),
-    Ann = Mod:announcement(),
-    ok = uptimerl_chronicle:record_law_upgrade(Mod, OldVsn, NewVsn, Profile),
-    ok = uptimerl_registry:broadcast_all(Ann),
+    #{vsn := NewVsn, profile := Profile} = Id = loaded_id(Mod),
+    ok = publish(Mod, OldVsn, Id, live),
+    {ok, #{module => Mod, from => OldVsn, to => NewVsn, profile => Profile}}.
+
+%% Record first, notify second, then mark the notice as delivered. A crash
+%% between any two of these is picked up by reconcile/3.
+publish(Mod, OldVsn, #{vsn := NewVsn, profile := Profile} = Id, Origin) ->
+    _ = uptimerl_chronicle:record_law_upgrade(Mod, OldVsn, Id, Origin),
+    ok = uptimerl_registry:broadcast_all(Mod:announcement()),
     ok = uptimerl_registry:notify_all_sessions({seam_witnessed, law, Mod, NewVsn}),
     lists:foreach(
         fun({_MobId, Pid, _Reg}) ->
@@ -163,4 +234,4 @@ finish_upgrade(Mod, OldVsn) ->
         end,
         uptimerl_registry:all_mobs()
     ),
-    {ok, #{module => Mod, from => OldVsn, to => NewVsn, profile => Profile}}.
+    ok = uptimerl_chronicle:mark_law_announced(Mod).

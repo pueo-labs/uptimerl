@@ -16,6 +16,9 @@ activate(Pid) ->
     gen_server:cast(Pid, activate).
 
 init({Transport, Socket}) ->
+    %% A session restarted after a crash has a dead socket and is never activated.
+    %% The timer ends it normally instead of letting it hold a slot forever.
+    ActivateMs = application:get_env(uptimerl, activate_ms, 20000),
     State = #{
         schema_vsn => 1,
         transport => Transport,
@@ -56,7 +59,7 @@ init({Transport, Socket}) ->
         brief => false,
         aliases => #{},
         history => [],
-        login_timer => undefined
+        login_timer => erlang:send_after(ActivateMs, self(), login_timeout)
     },
     {ok, State}.
 
@@ -76,6 +79,7 @@ handle_cast(activate, #{transport := Transport, socket := RawSock} = State) ->
                         uptimerl_render:banner(Stats, ConnInfo, render_opts(State1)),
                         "Enter your name (1-20 letters, digits, _ or -): "
                     ]),
+                    cancel_login_timer(State1),
                     Timer = erlang:send_after(60000, self(), login_timeout),
                     {noreply, State1#{login_timer := Timer}};
                 {error, _} ->
@@ -124,7 +128,7 @@ handle_info({receive_item, FromName, ItemId}, #{phase := playing, inventory := I
     send_raw(State, ["\r\n", uptimerl_render:style(accent, Msg, Theme), "\r\n", prompt(State)]),
     {noreply, State#{inventory := [ItemId | Inv]}};
 
-handle_info({leader_moved, LeaderName, Dir, DestRoom}, #{phase := playing, following := Following, room := CurRoom, name := Name} = State)
+handle_info({leader_moved, LeaderName, Dir, DestRoom}, #{phase := playing, following := Following, room := CurRoom} = State)
   when is_binary(Following) ->
     case string:lowercase(LeaderName) =:= string:lowercase(Following) andalso DestRoom =/= CurRoom of
         true ->
@@ -137,14 +141,20 @@ handle_info({leader_moved, LeaderName, Dir, DestRoom}, #{phase := playing, follo
                             send_raw(State, prompt(State)),
                             {noreply, State};
                         ok ->
-                            ok = uptimerl_room:leave(CurRoom, Name),
-                            {ok, Meta} = uptimerl_room:enter(DestRoom, Name, self()),
-                            ok = uptimerl_registry:update_session_room(Name, DestRoom),
-                            NextState = grant_deed(first_steps, State#{room := DestRoom, region := maps:get(region, Meta)}),
-                            send_line(NextState, dim, <<"You follow ", LeaderName/binary, " ", (atom_to_binary(Dir, utf8))/binary, ".">>),
-                            ok = show_room(NextState),
-                            send_raw(NextState, prompt(NextState)),
-                            {noreply, NextState}
+                            DirBin = atom_to_binary(Dir, utf8),
+                            case relocate(DestRoom, State) of
+                                {ok, _Meta, Moved} ->
+                                    NextState = grant_deed(first_steps, Moved),
+                                    send_line(NextState, dim, <<"You follow ", LeaderName/binary, " ", DirBin/binary, ".">>),
+                                    ok = show_room(NextState),
+                                    send_raw(NextState, prompt(NextState)),
+                                    {noreply, NextState};
+                                {error, _} ->
+                                    send_line(State, alert, <<LeaderName/binary, " went ", DirBin/binary,
+                                        ", but that room is being rebuilt. You are still here. Try '", DirBin/binary, "' in a moment.">>),
+                                    send_raw(State, prompt(State)),
+                                    {noreply, State}
+                            end
                     end;
                 _ ->
                     {noreply, State}
@@ -237,8 +247,10 @@ handle_login(Name, State) ->
                         title => maps:get(title, State1),
                         deeds => length(maps:get(deeds, State1))
                     }),
-                    {ok, Meta} = uptimerl_room:enter(?START_ROOM, Name, self()),
-                    State2 = State1#{room := ?START_ROOM, region := maps:get(region, Meta), visited := [?START_ROOM]},
+                    %% Registration already committed the start room, so a restarting
+                    %% gate picks this session up from the registry.
+                    _ = uptimerl_room:enter(?START_ROOM, Name, self()),
+                    State2 = State1#{room := ?START_ROOM, region := switchyard, visited := [?START_ROOM]},
                     send_line(State2, accent, <<"Welcome, ", Name/binary, ". Type 'help', 'hint', or 'help agents' at any time.">>),
                     ok = show_room(State2, false),
                     send_raw(State2, prompt(State2)),
@@ -297,8 +309,9 @@ exec_cmd({look, Target}, State) ->
     exec_cmd({examine, Target}, State);
 
 exec_cmd({move, Dir}, #{room := CurRoom, name := Name} = State) ->
-    Exits = uptimerl_room:exits(CurRoom),
-    case maps:find(Dir, Exits) of
+    case find_exit(CurRoom, Dir) of
+        unavailable ->
+            {continue, room_unavailable(State)};
         error ->
             send_line(State, dim, <<"There is no exit in that direction.">>),
             {continue, State};
@@ -308,18 +321,23 @@ exec_cmd({move, Dir}, #{room := CurRoom, name := Name} = State) ->
                     send_line(State, alert, OverMsg),
                     {continue, State};
                 ok ->
-                    ok = uptimerl_room:leave(CurRoom, Name),
-                    {ok, Meta} = uptimerl_room:enter(DestRoom, Name, self()),
-                    ok = uptimerl_registry:update_session_room(Name, DestRoom),
-                    notify_followers(CurRoom, Name, Dir, DestRoom),
-                    Visited = maps:get(visited, State, []),
-                    AlreadyVisited = lists:member(DestRoom, Visited),
-                    NextVisited = case AlreadyVisited of true -> Visited; false -> [DestRoom | Visited] end,
-                    NextState = grant_deed(first_steps, State#{room := DestRoom, region := maps:get(region, Meta), visited := NextVisited}),
-                    UseBrief = maps:get(brief, NextState, false) andalso AlreadyVisited,
-                    ok = show_room(NextState, UseBrief),
-                    maybe_gravity_stair_note(Meta, NextState),
-                    {continue, NextState}
+                    case relocate(DestRoom, State) of
+                        {ok, Meta, Moved} ->
+                            notify_followers(CurRoom, Name, Dir, DestRoom),
+                            Visited = maps:get(visited, State, []),
+                            AlreadyVisited = lists:member(DestRoom, Visited),
+                            NextVisited = case AlreadyVisited of true -> Visited; false -> [DestRoom | Visited] end,
+                            NextState = grant_deed(first_steps, Moved#{visited := NextVisited}),
+                            UseBrief = maps:get(brief, NextState, false) andalso AlreadyVisited,
+                            ok = show_room(NextState, UseBrief),
+                            maybe_gravity_stair_note(Meta, NextState),
+                            {continue, NextState};
+                        {error, _} ->
+                            DirBin = atom_to_binary(Dir, utf8),
+                            send_line(State, alert, <<"The room to the ", DirBin/binary,
+                                " is being rebuilt by the Loom. You are still where you were. Try '", DirBin/binary, "' again in a moment.">>),
+                            {continue, State}
+                    end
             end
     end;
 
@@ -332,14 +350,18 @@ exec_cmd({map, world}, #{room := Room} = State) ->
     {continue, State};
 
 exec_cmd(where, #{room := Room, region := Region} = State) ->
-    {ok, #{title := Title, schema_vsn := SV}} = uptimerl_room:info(Room),
-    Phase = uptimerl_clock:current_phase(),
-    Msg = iolist_to_binary(io_lib:format(
-        "You are in ~s (~p, region ~p, room schema v~p). World time phase: ~p.",
-        [Title, Room, Region, SV, Phase]
-    )),
-    send_line(State, accent, Msg),
-    {continue, State};
+    case uptimerl_room:info(Room) of
+        {ok, #{title := Title, schema_vsn := SV}} ->
+            Phase = uptimerl_clock:current_phase(),
+            Msg = iolist_to_binary(io_lib:format(
+                "You are in ~s (~p, region ~p, room schema v~p). World time phase: ~p.",
+                [Title, Room, Region, SV, Phase]
+            )),
+            send_line(State, accent, Msg),
+            {continue, State};
+        {error, _} ->
+            {continue, room_unavailable(State)}
+    end;
 
 exec_cmd(exits, #{room := Room} = State) ->
     Exits = uptimerl_room:exits(Room),
@@ -369,22 +391,19 @@ exec_cmd({say, <<>>}, State) ->
     send_line(State, dim, <<"Say what?">>),
     {continue, State};
 exec_cmd({say, Text}, #{room := Room, name := Name} = State) ->
-    ok = uptimerl_room:say(Room, Name, Text),
-    {continue, State};
+    {continue, room_result(uptimerl_room:say(Room, Name, Text), State)};
 
 exec_cmd({emote, <<>>}, State) ->
     send_line(State, dim, <<"Emote what?">>),
     {continue, State};
 exec_cmd({emote, Action}, #{room := Room, name := Name} = State) ->
-    ok = uptimerl_room:emote(Room, Name, Action),
-    {continue, State};
+    {continue, room_result(uptimerl_room:emote(Room, Name, Action), State)};
 
 exec_cmd({shout, <<>>}, State) ->
     send_line(State, dim, <<"Shout what?">>),
     {continue, State};
 exec_cmd({shout, Text}, #{room := Room, name := Name} = State) ->
-    ok = uptimerl_room:shout(Room, Name, Text),
-    {continue, State};
+    {continue, room_result(uptimerl_room:shout(Room, Name, Text), State)};
 
 exec_cmd({tell, <<>>, _}, State) ->
     send_line(State, dim, <<"Usage: tell <player> <message>">>),
@@ -521,9 +540,10 @@ exec_cmd(laws, State) ->
     Laws = uptimerl_law_mgr:list_laws(),
     send_line(State, title, <<"ACTIVE WORLD LAWS (hot-loadable OTP modules):">>),
     lists:foreach(
-        fun(#{module := Mod, vsn := Vsn, profile := Prof, describe := Desc}) ->
-            Line = iolist_to_binary(io_lib:format("  ~-14s v~-3s (~-12s) - ~s",
-                [Mod, integer_to_list(Vsn), Prof, Desc])),
+        fun(#{module := Mod, vsn := Vsn, profile := Prof, describe := Desc, recorded := Recorded}) ->
+            Note = case Recorded of true -> ""; false -> " [in force, not yet in the chronicle]" end,
+            Line = iolist_to_binary(io_lib:format("  ~-14s v~-3s (~-12s) - ~s~s",
+                [Mod, integer_to_list(Vsn), Prof, Desc, Note])),
             send_line(State, normal, Line)
         end,
         Laws
@@ -562,6 +582,13 @@ exec_cmd({attune, LawBin, PresetBin}, #{room := Room} = State) ->
             case resolve_preset_atom(Mod, PresetBin) of
                 {ok, Preset} ->
                     case uptimerl:shift_law(Mod, Preset) of
+                        {ok, #{unchanged := true, to := Vsn}} ->
+                            send_line(State, dim, iolist_to_binary(io_lib:format(
+                                "~p is already ~p at version ~p. Nothing changed.", [Mod, Preset, Vsn]))),
+                            {continue, State};
+                        {error, interrupted} ->
+                            send_line(State, alert, <<"The upgrade was interrupted. Type 'laws' to see the version in force.">>),
+                            {continue, State};
                         {ok, #{from := OldVsn, to := NewVsn}} ->
                             send_line(State, title, iolist_to_binary(io_lib:format(
                                 "Codex Pedestal resonates! ~p shifted live v~p -> v~p (~p).",
@@ -705,10 +732,14 @@ exec_cmd({get, Query}, #{room := Room, inventory := Inv} = State) ->
 exec_cmd({drop, Query, ground}, #{room := Room, inventory := Inv} = State) ->
     case take_from_inventory(Query, Inv) of
         {ok, ItemId, RestInv} ->
-            ok = uptimerl_room:drop_item(Room, ItemId),
-            {ok, #{name := IName}} = uptimerl_world_data:item_spec(ItemId),
-            send_line(State, normal, <<"You drop ", IName/binary, ".">>),
-            {continue, State#{inventory := RestInv}};
+            case uptimerl_room:drop_item(Room, ItemId) of
+                ok ->
+                    {ok, #{name := IName}} = uptimerl_world_data:item_spec(ItemId),
+                    send_line(State, normal, <<"You drop ", IName/binary, ".">>),
+                    {continue, State#{inventory := RestInv}};
+                {error, _} ->
+                    {continue, room_unavailable(State)}
+            end;
         error ->
             send_line(State, dim, <<"You are not carrying that in your pack.">>),
             {continue, State}
@@ -724,7 +755,9 @@ exec_cmd({drop, Query, parapet}, #{room := Room, name := Name, inventory := Inv}
                     {continue, State#{inventory := RestInv}};
                 {error, no_parapet} ->
                     send_line(State, dim, <<"There is no parapet here. Climb up to the Relay Tower first.">>),
-                    {continue, State}
+                    {continue, State};
+                {error, _} ->
+                    {continue, room_unavailable(State)}
             end;
         error ->
             send_line(State, dim, <<"You are not carrying that in your pack.">>),
@@ -945,11 +978,15 @@ exec_cmd({turn, Target}, #{room := sunken_cistern, name := Name} = State) ->
                     send_line(State, dim, <<"The Whispering Valve is already open; the northern passage leads into the Loom Sanctum.">>),
                     {continue, State};
                 error ->
-                    {ok, _Pid} = uptimerl:add_room(uptimerl_world_data:loom_sanctum_spec()),
-                    ok = uptimerl:link_rooms(sunken_cistern, north, loom_sanctum),
-                    ok = uptimerl_chronicle:record_event(<<Name/binary, " turned the Whispering Valve, spawning loom_sanctum live under foundry.">>),
-                    send_line(State, title, <<"With a groan of ancient brass, the Whispering Valve unlocks! A brand-new supervised room (loom_sanctum) spins up to the north!">>),
-                    {continue, grant_deed(valve_opener, State)}
+                    case open_loom_sanctum() of
+                        ok ->
+                            ok = uptimerl_chronicle:record_event(<<Name/binary, " turned the Whispering Valve, spawning loom_sanctum live under foundry.">>),
+                            send_line(State, title, <<"With a groan of ancient brass, the Whispering Valve unlocks! A brand-new supervised room (loom_sanctum) spins up to the north!">>),
+                            {continue, grant_deed(valve_opener, State)};
+                        {error, _} ->
+                            send_line(State, alert, <<"The valve shudders and sticks. Try 'turn valve' again in a moment.">>),
+                            {continue, State}
+                    end
             end;
         false ->
             send_line(State, dim, <<"Turn what? Try 'turn valve'.">>),
@@ -1044,16 +1081,20 @@ exec_cmd({give, ItemQuery, TargetQuery}, #{room := Room, name := Name, inventory
 exec_cmd(list_shop, #{room := Room} = State) ->
     case find_merchant_in_room(Room) of
         {ok, MobId} ->
-            {ok, Listing} = uptimerl_mob:shop_list(MobId),
-            send_line(State, title, iolist_to_binary(io_lib:format(
-                "MERCHANT CATALOG (law_economy v~p ~p):", [law_economy:vsn(), law_economy:profile()]))),
-            lists:foreach(
-                fun(#{name := IName, price := Price, desc := Desc}) ->
-                    send_line(State, normal, iolist_to_binary(io_lib:format(
-                        "  ~-16s ~3p copper  - ~s", [IName, Price, Desc])))
-                end,
-                Listing
-            ),
+            case uptimerl_mob:shop_list(MobId) of
+                {ok, Listing} ->
+                    send_line(State, title, iolist_to_binary(io_lib:format(
+                        "MERCHANT CATALOG (law_economy v~p ~p):", [law_economy:vsn(), law_economy:profile()]))),
+                    lists:foreach(
+                        fun(#{name := IName, price := Price, desc := Desc}) ->
+                            send_line(State, normal, iolist_to_binary(io_lib:format(
+                                "  ~-16s ~3p copper  - ~s", [IName, Price, Desc])))
+                        end,
+                        Listing
+                    );
+                {error, _} ->
+                    send_line(State, dim, <<"The merchant is being rebuilt by the Loom. Try 'list' again in a moment.">>)
+            end,
             {continue, State};
         error ->
             send_line(State, dim, <<"There is no merchant here. Visit Barkeep Mara in Hearth Tavern.">>),
@@ -1114,7 +1155,7 @@ exec_cmd({feint, Target}, State) ->
 exec_cmd({attack, Target}, State) ->
     do_combat_action(Target, false, State);
 
-exec_cmd(flee, #{room := Room, name := Name} = State) ->
+exec_cmd(flee, #{room := Room} = State) ->
     Exits = uptimerl_room:exits(Room),
     case maps:to_list(Exits) of
         [] ->
@@ -1125,13 +1166,16 @@ exec_cmd(flee, #{room := Room, name := Name} = State) ->
             Roll = (erlang:unique_integer([positive]) rem 100) + 1,
             case Roll =< Chance of
                 true ->
-                    send_line(State, accent, iolist_to_binary(io_lib:format("You bolt ~p!", [Dir]))),
-                    ok = uptimerl_room:leave(Room, Name),
-                    {ok, Meta} = uptimerl_room:enter(Dest, Name, self()),
-                    ok = uptimerl_registry:update_session_room(Name, Dest),
-                    NextState = State#{room := Dest, region := maps:get(region, Meta)},
-                    ok = show_room(NextState),
-                    {continue, NextState};
+                    case relocate(Dest, State) of
+                        {ok, _Meta, NextState} ->
+                            send_line(NextState, accent, iolist_to_binary(io_lib:format("You bolt ~p!", [Dir]))),
+                            ok = show_room(NextState),
+                            {continue, NextState};
+                        {error, _} ->
+                            send_line(State, alert, iolist_to_binary(io_lib:format(
+                                "The way ~p is being rebuilt by the Loom. You are still here.", [Dir]))),
+                            {continue, State}
+                    end;
                 false ->
                     send_line(State, alert, <<"You stumble and fail to break away!">>),
                     {continue, State}
@@ -1472,6 +1516,32 @@ show_room(#{room := Room} = State, UseBrief) ->
             ok
     end.
 
+%% Every change of room goes through uptimerl_presence. On error nothing moved.
+relocate(Dest, #{room := From, name := Name} = State) ->
+    case uptimerl_presence:move(Name, From, Dest) of
+        {ok, #{region := Region} = Meta} -> {ok, Meta, State#{room := Dest, region := Region}};
+        {error, _} = Err -> Err
+    end.
+
+find_exit(Room, Dir) ->
+    case uptimerl_room:info(Room) of
+        {ok, #{exits := Exits}} -> maps:find(Dir, Exits);
+        {error, _} -> unavailable
+    end.
+
+room_result(ok, State) -> State;
+room_result({error, _}, State) -> room_unavailable(State).
+
+room_unavailable(State) ->
+    send_line(State, alert, <<"This room is being rebuilt by the Loom. You are still here. Try again in a moment.">>),
+    State.
+
+open_loom_sanctum() ->
+    case uptimerl:add_room(uptimerl_world_data:loom_sanctum_spec()) of
+        {ok, _Pid} -> uptimerl:link_rooms(sunken_cistern, north, loom_sanctum);
+        {error, _} = Err -> Err
+    end.
+
 find_merchant_in_room(Room) ->
     MobsHere = uptimerl_room:mobs_here(Room),
     Merchants = [
@@ -1486,27 +1556,10 @@ find_merchant_in_room(Room) ->
         [] -> error
     end.
 
-take_from_inventory(Query0, Inv) ->
-    Query = string:lowercase(string:trim(Query0)),
-    take_inv_loop(Query, Inv, []).
-
-take_inv_loop(_Query, [], _Seen) ->
-    error;
-take_inv_loop(Query, [ItemId | Rest], Seen) ->
-    case uptimerl_world_data:item_spec(ItemId) of
-        {ok, #{name := Name, keywords := Kws}} ->
-            Low = string:lowercase(Name),
-            Match =
-                Query =:= Low orelse
-                Query =:= atom_to_binary(ItemId, utf8) orelse
-                lists:member(Query, Kws) orelse
-                string:find(Low, Query) =/= nomatch,
-            case Match of
-                true -> {ok, ItemId, lists:reverse(Seen) ++ Rest};
-                false -> take_inv_loop(Query, Rest, [ItemId | Seen])
-            end;
-        error ->
-            take_inv_loop(Query, Rest, [ItemId | Seen])
+take_from_inventory(Query, Inv) ->
+    case uptimerl_world_data:best_item(Query, Inv) of
+        {ok, ItemId} -> {ok, ItemId, lists:delete(ItemId, Inv)};
+        error -> error
     end.
 
 has_item(ItemId, #{inventory := Inv, equipment := Eq}) ->
@@ -1695,13 +1748,16 @@ do_combat_action(Target, IsFeint, #{room := Room, name := Name, hp := Hp, max_hp
                         end,
                     case NewHp of
                         0 ->
-                            send_line(State1, alert, <<"You collapse from the blow and wake up beside the warm hearth in Hearth Tavern!">>),
-                            ok = uptimerl_room:leave(Room, Name),
-                            {ok, Meta} = uptimerl_room:enter(hearth_tavern, Name, self()),
-                            ok = uptimerl_registry:update_session_room(Name, hearth_tavern),
-                            State2 = State1#{room := hearth_tavern, region := maps:get(region, Meta), hp := MaxHp},
-                            ok = show_room(State2),
-                            {continue, State2};
+                            case relocate(hearth_tavern, State1) of
+                                {ok, _Meta, Moved} ->
+                                    State2 = Moved#{hp := MaxHp},
+                                    send_line(State2, alert, <<"You collapse from the blow and wake up beside the warm hearth in Hearth Tavern!">>),
+                                    ok = show_room(State2),
+                                    {continue, State2};
+                                {error, _} ->
+                                    send_line(State1, alert, <<"You collapse, but the tavern is being rebuilt. You come round where you fell, barely standing.">>),
+                                    {continue, State1#{hp := 1}}
+                            end;
                         _ ->
                             {continue, State1}
                     end;

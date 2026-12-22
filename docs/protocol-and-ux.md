@@ -1,6 +1,6 @@
 # Protocol and Terminal UX
 
-uptimerl speaks one plain-text line protocol on one socket. The default profile carries it inside verified TLS 1.3, and the `retro` profile leaves it as classic Telnet on the same machine, and the `ssh` profile carries it over SSH ([operations.md](operations.md)). It then layers thoughtful modern ergonomics on top without breaking plain clients or creating a separate agent protocol.
+uptimerl speaks one plain-text line protocol on one socket. The default profile carries it inside verified TLS 1.3, the `retro` profile leaves it as classic Telnet on the same machine, and the `ssh` profile carries it over SSH ([operations.md](operations.md)). It then layers thoughtful modern ergonomics on top without breaking plain clients or creating a separate agent protocol.
 
 ## Telnet transport
 

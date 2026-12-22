@@ -428,7 +428,7 @@ room_meta(State) ->
         title => maps:get(title, State),
         exits => maps:get(exits, State),
         tags => maps:get(tags, State),
-        fixtures => maps:get(fixtures, State),
+        fixtures => as_written(fixtures, State),
         coords => maps:get(coords, State),
         incarnation => maps:get(incarnation, State),
         schema_vsn => maps:get(schema_vsn, State),
@@ -458,9 +458,9 @@ build_view(State, HasLight) ->
         id => maps:get(id, State),
         region => maps:get(region, State),
         title => maps:get(title, State),
-        desc => described(State),
+        desc => as_written(desc, State),
         exits => maps:get(exits, State),
-        fixtures => maps:get(fixtures, State),
+        fixtures => as_written(fixtures, State),
         items => Items,
         mobs => MobLabels,
         players => lists:sort(maps:keys(maps:get(players, State))),
@@ -470,10 +470,14 @@ build_view(State, HasLight) ->
     }.
 
 %% Read from the world data each time, so a live upgrade reaches every room at once.
-described(#{id := Id, desc := Desc}) ->
-    case uptimerl_world_data:room_spec(Id) of
-        {ok, #{desc := Current}} -> Current;
-        error -> Desc
+as_written(Field, #{id := Id} = State) ->
+    Written = case Id of
+        loom_sanctum -> {ok, uptimerl_world_data:loom_sanctum_spec()};
+        _ -> uptimerl_world_data:room_spec(Id)
+    end,
+    case Written of
+        {ok, #{Field := Current}} -> Current;
+        error -> maps:get(Field, State)
     end.
 
 format_mob_presence(MobId, MobName) ->

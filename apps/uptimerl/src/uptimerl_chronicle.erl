@@ -447,6 +447,13 @@ terminate(Reason, State) ->
 code_change({down, _Vsn}, State, _Extra) ->
     %% The older release never writes this, so nothing may be left waiting.
     _ = save(State, false),
+    ok = case State of
+        #{save_timer := Timer} when is_reference(Timer) ->
+            _ = erlang:cancel_timer(Timer),
+            receive save -> ok after 0 -> ok end;
+        _ ->
+            ok
+    end,
     {ok, maps:without([world, saving, save_timer], State)};
 code_change(_OldVsn, State, _Extra) when is_map_key(world, State) ->
     {ok, State};

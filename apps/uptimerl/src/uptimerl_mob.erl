@@ -280,9 +280,9 @@ handle_common(_StateName, {call, From}, {ask, Topic}, #{id := Id} = Data) ->
 handle_common(_StateName, {call, From}, {give, PlayerName, ItemId}, #{role := tinker, room := Room} = Data) ->
     case ItemId of
         resonant_coil ->
-            ok = uptimerl_room:broadcast(Room,
-                <<"Vex drops the Resonant Coil into a mold and hits it twice. The humming stops. Somewhere above you, a barkeep sits down.">>),
-            Msg = <<"'One Harmonic Key, ", PlayerName/binary, ",' says Vex. It's stamped OFF. 'That's the maker,' he says. You ask who the maker is. 'Me.' "
+            Making = <<"Vex drops the Resonant Coil into a mold and hits it twice. The humming stops. A few streets away, a barkeep sits down.">>,
+            ok = uptimerl_room:broadcast_except(Room, PlayerName, Making),
+            Msg = <<Making/binary, " 'One Harmonic Key, ", PlayerName/binary, ",' says Vex. It's stamped OFF. 'That's the maker,' he says. You ask who the maker is. 'Me.' "
                     "He turns it over, and back. 'Take it to Vaelith in the Furnace Crown. She collects them.'">>,
             {keep_state, Data, [{reply, From, {ok, Msg, #{grant_item => harmonic_key, quest_complete => tavern}}}]};
         _ ->
@@ -292,13 +292,13 @@ handle_common(_StateName, {call, From}, {give, PlayerName, ItemId}, #{role := ti
 handle_common(_StateName, {call, From}, {give, PlayerName, ItemId}, #{role := dragon, room := Room, incarnation := Inc} = Data) ->
     case ItemId of
         harmonic_key ->
-            ok = uptimerl_room:broadcast(Room, iolist_to_binary(io_lib:format(
+            ok = uptimerl_room:broadcast_except(Room, PlayerName, iolist_to_binary(io_lib:format(
                 "Vaelith (incarnation #~p) takes the Harmonic Key from ~s and drops it in a drawer. It lands on a great many other keys.",
                 [Inc, PlayerName]
             ))),
             ok = uptimerl_chronicle:record_event(<<PlayerName/binary, " had the off switch and gave it to Vaelith.">>),
-            Msg = <<"'That was the off switch, ", PlayerName/binary, ",' says Vaelith. 'For everything. Vex never asked, and Mara would have used it.' She shuts the drawer. "
-                    "'You carried it all the way down here and gave it up. That's the whole job. The town is still on because people keep doing that.' "
+            Msg = <<"Vaelith takes the key and drops it in a drawer, where it lands on a great many others. 'That was the off switch, ", PlayerName/binary, ",' says Vaelith. 'For everything. Vex never asked, and Mara would have used it. "
+                    "You carried it all the way down here and gave it up. That's the whole job. The town is still on because people keep doing that.' "
                     "She hands you the Signet of Uptime. 'Keeper of the Loom. There's no pay.'">>,
             {next_state, yielding, Data, [{reply, From, {ok, Msg, #{
                 grant_item => signet_of_uptime,
@@ -399,11 +399,11 @@ code_change(_OldVsn, StateName, Data, _Extra) ->
 
 %% What talking does is decided here. What is said is in uptimerl_story.
 handle_talk(PlayerName, QuestCtx, #{id := Id, incarnation := Inc} = Data0) ->
-    {Visits, Data} = met(PlayerName, Data0),
     Defaults = #{tavern => not_started, seam => not_started, crown => not_started, witnessed_seam => false,
                  deeds => [], title => <<>>, has_key => false, has_coil => false},
-    Facts = maps:merge(Defaults, QuestCtx),
-    Said = uptimerl_story:talk(Id, Facts#{player => PlayerName, visits => Visits, incarnation => Inc}),
+    Facts = (maps:merge(Defaults, QuestCtx))#{player => PlayerName, visits => 1, incarnation => Inc},
+    {Visits, Data} = met(PlayerName, uptimerl_story:situation(Id, Facts), Data0),
+    Said = uptimerl_story:talk(Id, Facts#{visits := Visits}),
     {{ok, Said, talk_rewards(maps:get(role, Data), Facts)}, Data}.
 
 talk_rewards(archivist, #{seam := completed}) -> #{};
@@ -413,13 +413,14 @@ talk_rewards(merchant, #{tavern := not_started}) -> #{quest_start => tavern};
 talk_rewards(dragon, #{crown := not_started}) -> #{quest_start => crown};
 talk_rewards(_, _) -> #{}.
 
-%% How often this player has talked to this process. A world that never stops
-%% meets a great many names, so it starts afresh when the list is long.
-met(PlayerName, Data) ->
+%% How often this player has talked to this process about the same thing. A world
+%% that never stops meets a great many names, so a long list starts afresh.
+met(PlayerName, Situation, Data) ->
     Met0 = maps:get(met, Data, #{}),
     Met = case map_size(Met0) >= ?REMEMBERED andalso not is_map_key(PlayerName, Met0) of true -> #{}; false -> Met0 end,
-    Visits = maps:get(PlayerName, Met, 0) + 1,
-    {Visits, Data#{met => Met#{PlayerName => Visits}}}.
+    Before = maps:get(PlayerName, Met, #{}),
+    Visits = maps:get(Situation, Before, 0) + 1,
+    {Visits, Data#{met => Met#{PlayerName => Before#{Situation => Visits}}}}.
 
 handle_attack(StateName, From, PlayerName, AttackPower, PlayerArmor, Opts, Data) ->
     #{
@@ -564,9 +565,9 @@ resting(Data) ->
 
 -spec poke_golem(gen_statem:from(), binary(), atom()) -> no_return().
 poke_golem(From, PlayerName, Room) ->
-    ok = uptimerl_room:broadcast(Room,
-        <<PlayerName/binary, " pokes the Paradox Golem. It starts on 1 div 0 with enormous confidence.">>),
-    gen_statem:reply(From, {ok, <<"'FINALLY,' says the Paradox Golem. 'ONE DIVIDED BY ZERO. EASY. IT IS'">>}),
+    Trying = <<" the Paradox Golem. 'FINALLY,' it says. 'ONE DIVIDED BY ZERO. EASY. IT IS'">>,
+    ok = uptimerl_room:broadcast_except(Room, PlayerName, <<PlayerName/binary, " pokes", Trying/binary>>),
+    gen_statem:reply(From, {ok, <<"You poke", Trying/binary>>}),
     %% Deliberate genuine BEAM arithmetic exception so the Foundry supervisor reconstructs it!
     trigger_paradox().
 

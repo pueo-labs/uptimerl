@@ -592,6 +592,21 @@ run_chain([RawCmd | Rest], #{aliases := Aliases, history := Hist} = State) ->
 understood({unknown, _, _} = Unknown, Line, #{room := Room}) ->
     Low = string:lowercase(string:trim(Line)),
     Words = string:lexemes(Low, " ?!.,'"),
+    case wondering(Words) of
+        true -> {help, <<"place">>};
+        false -> understood(Unknown, Low, Words, Room)
+    end;
+understood(Cmd, _Line, _State) ->
+    Cmd.
+
+%% What newcomers ask first.
+wondering([W | _] = Words) when W =:= <<"what">>; W =:= <<"whats">>; W =:= <<"wtf">> ->
+    lists:member(<<"place">>, Words) orelse lists:member(<<"town">>, Words) orelse
+        Words =:= [<<"what">>, <<"is">>, <<"this">>];
+wondering(_) ->
+    false.
+
+understood(Unknown, Low, Words, Room) ->
     case uptimerl_room:info(Room) of
         {ok, #{fixtures := Fixtures}} ->
             case lists:member(Low, Fixtures) orelse uptimerl_mob:called(Room, Low) of
@@ -608,16 +623,14 @@ understood({unknown, _, _} = Unknown, Line, #{room := Room}) ->
             end;
         {error, _} ->
             Unknown
-    end;
-understood(Cmd, _Line, _State) ->
-    Cmd.
+    end.
 
 %% Command execution
 exec_cmd(empty, State) ->
     {continue, State};
 
 exec_cmd(quit, #{name := Name} = State) ->
-    send_line(State, accent, <<"Goodbye, ", Name/binary, ". Your session exits normally and will not be restarted. Mara watches you leave a place, just like that.">>),
+    send_line(State, accent, <<"Goodbye, ", Name/binary, ". Your session exits normally and will not be restarted. Somewhere, Mara notices that you're allowed to do that.">>),
     {stop, normal, State};
 
 exec_cmd({look, <<>>}, State) ->
@@ -2574,8 +2587,8 @@ back_on(Old, Start, Tries) ->
 
 switched_off({ok, Ms}, Name, State) ->
     Time = integer_to_binary(Ms),
-    send_line(State, normal, <<"It starts again. It was off for less than ", Time/binary, " ms. The key is gone, because it was one of the things you turned off. "
-        "That was a real process, really stopped, and its supervisor really started another.">>),
+    send_line(State, normal, <<"It starts again. It was off for less than ", Time/binary, " ms. The key stayed in the old one. "
+        "That was Vaelith's process, really stopped, and her supervisor really started another.">>),
     ok = uptimerl_chronicle:record_event(<<Name/binary, " switched the Kiln off. It was back in less than ", Time/binary, " ms.">>),
     uptimerl_registry:broadcast_all(<<"The Kiln was off for less than ", Time/binary, " ms. ", Name/binary, " is standing next to it, looking at the ceiling.">>);
 switched_off(still_off, _Name, State) ->
@@ -2757,6 +2770,8 @@ compute_context_hint(#{quests := Q, deeds := Deeds, lantern_lit := Lit, witnesse
             {<<"In the Furnace Crown, below the Market Arcade, 'give key vaelith', or fight with 'feint' and 'brace'.">>, dragon_lair};
         {_, _, completed} when HasSignet andalso (not HasAttuner) ->
             {<<"You are Keeper of the Loom. In the Law Hall, 'attune gravity low_g' changes a law of the world while it runs.">>, archive_hall};
+        {completed, _, C} when C =/= completed ->
+            {<<"A new coil is humming in the Sunken Cistern. With a lit lantern, 'get coil', and Tinkerer Vex makes another key for Vaelith.">>, sunken_cistern};
         _ when not HasValve ->
             {<<"In the Sunken Cistern, with a lit lantern, 'turn valve' opens a hidden room.">>, sunken_cistern};
         _ ->

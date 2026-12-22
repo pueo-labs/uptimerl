@@ -168,6 +168,7 @@ It either succeeds or refuses with a reason and leaves the world as it was. It r
 
 - The user running the world must be able to write to the installation, so this does not work with the sample service or the container. Both keep the program read-only, and replacing it ends connections.
 - A new Erlang runtime always needs a restart.
+- Moving from 0.6.0 to 0.7.0 works live, and back. The noticeboard keeps the notices it has.
 - Moving from 0.5.0 to 0.6.0 works live, and back. If saving is on, what the world remembers starts with its present laws. Moving from 0.4.0 to 0.5.0 needs a restart.
 
 CI upgrades each change to a made-up next release and back with two players connected, and checks that they keep the same process, connection and room. It also checks that every release upgrades the last published one the same way, or that its [notes](releases) name the restart it needs.

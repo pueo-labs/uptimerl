@@ -110,7 +110,7 @@ fire_world_event(static_surge) ->
     ok = uptimerl_chronicle:record_event(<<"Static left an ember shard in Clockwork Alley. No arrests.">>),
     ok;
 fire_world_event(dragon_rumble) ->
-    Msg = <<"The floor shakes, dust comes down, and something far below sighs. Vaelith has turned over.">>,
+    Msg = <<"The floor shakes, and dust comes down. Vaelith has turned over.">>,
     ok = uptimerl_registry:broadcast_region(cinder_vaults, Msg),
     ok = uptimerl_chronicle:record_event(<<"Vaelith turned over. The Cinder Vaults noticed.">>),
     ok;

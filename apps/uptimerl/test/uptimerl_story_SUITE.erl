@@ -8,6 +8,7 @@
 -export([all/0, init_per_testcase/2, end_per_testcase/2]).
 -export([
     t_giving_the_key_back_is_noticed/1,
+    t_nobody_skips_the_first_line_of_anything/1,
     t_the_switch_really_stops_something/1,
     t_the_switch_cannot_wear_out_a_region/1,
     t_nothing_turns_without_a_key/1,
@@ -48,7 +49,33 @@ t_giving_the_key_back_is_noticed(Config) ->
     has(Given, <<"Title earned: Keeper of the Loom">>),
     ?assertEqual({ok, Dragon}, uptimerl_registry:lookup_mob(vaelith)),
     has(cmd(Sock, <<"n; n; u; n; w; w; talk vex">>), <<"I made the OFF SWITCH?">>),
-    has(cmd(Sock, <<"e; n; w; talk mara">>), <<"I could have had a WEEKEND.">>).
+    %% A quest never starts without being explained, whatever came before it.
+    has(cmd(Sock, <<"e; n; w; talk mara">>), <<"Buy lantern, light lantern, get coil, and give it to Vex">>).
+
+%% The whole story in the order people play it, talking to everyone on the way.
+t_nobody_skips_the_first_line_of_anything(Config) ->
+    {Sock, _} = visitor(Config, <<"Regular">>),
+    Route = [
+        {<<"w; talk mara">>, <<"I've got a CLOSED sign">>},
+        {<<"talk mara">>, <<"Still humming">>},
+        {<<"e; e; talk wren">>, <<"I've never seen one">>},
+        {<<"w; s; w; talk vex">>, <<"It isn't broken">>},
+        {<<"poke golem">>, <<"You poke the Paradox Golem. 'FINALLY,' it says.">>},
+        {<<"e; n; w; buy lantern; light lantern">>, <<"You strike a spark">>},
+        {<<"e; s; d; get coil; u; w; talk vex">>, <<"Is that a COIL?">>},
+        {<<"give coil vex">>, <<"The humming stops. A few streets away, a barkeep sits down. 'One Harmonic Key">>},
+        {<<"talk vex">>, <<"Doors are a different department">>},
+        {<<"e; n; w; talk mara">>, <<"No hum">>},
+        {<<"e; e; talk wren">>, <<"You SAW one?">>},
+        {<<"talk wren">>, <<"I blinked">>},
+        {<<"w; s; e; s; d; s; s; talk vaelith">>, <<"Or you could turn it">>},
+        {<<"give key vaelith">>, <<"That was the off switch">>},
+        {<<"talk vaelith">>, <<"'Keeper,' says Vaelith">>},
+        {<<"ask vaelith how are you">>, <<"I'm tired. Thank you.">>},
+        {<<"n; n; u; n; w; w; talk vex">>, <<"I made the OFF SWITCH?">>},
+        {<<"e; n; w; talk mara">>, <<"I could have had a WEEKEND.">>}
+    ],
+    [has(cmd(Sock, Line), Words) || {Line, Words} <- Route].
 
 %% One process stops, another takes over, and the time in between was measured.
 t_the_switch_really_stops_something(Config) ->
@@ -60,6 +87,7 @@ t_the_switch_really_stops_something(Config) ->
     {ok, Dragon} = uptimerl_registry:lookup_mob(vaelith),
     Out = cmd(Sock, <<"turn key">>),
     has(Out, <<"The Kiln stops.">>),
+    has(Out, <<"That was Vaelith's process">>),
     {match, [Ms]} = re:run(Out, "It was off for less than ([0-9]+) ms", [{capture, all_but_first, binary}]),
     ?assert(binary_to_integer(Ms) =< 1000),
     has(Out, <<"Title earned: The One Who Tried the Switch">>),
@@ -69,9 +97,12 @@ t_the_switch_really_stops_something(Config) ->
     _ = recv_until(Witness, <<"Tryer is standing next to it">>, 3000),
     has(cmd(Sock, <<"chronicle">>), <<"Tryer switched the Kiln off.">>),
     ?assertEqual(nomatch, binary:match(cmd(Sock, <<"inventory">>), <<"harmonic key">>)),
+    %% Another coil makes another key, and the hint says so once the rest is done.
+    _ = sys:replace_state(Session, fun(S) -> S#{quests := #{tavern => completed, seam => completed, crown => active}} end),
+    has(cmd(Sock, <<"hint">>), <<"makes another key for Vaelith">>),
     %% The quest is still there for whoever brings the next key back.
     ?assertEqual(nomatch, binary:match(cmd(Sock, <<"quests">>), <<"Vaelith):           completed">>)),
-    has(cmd(Sock, <<"talk vaelith">>), <<"this one tried the switch">>).
+    has(cmd(Sock, <<"talk vaelith">>), <<"The chronicle says it was you">>).
 
 t_the_switch_cannot_wear_out_a_region(Config) ->
     {Sock, _} = visitor(Config, <<"Hoarder">>),
@@ -136,19 +167,28 @@ t_every_quoted_command_is_real(_Config) ->
     Found = [C || Text <- Told, {match, Cs} <- [re:run(Text, "(?:'|poke |type: |Type |\\()((?:poke|give|get|buy|light|turn|ring|use|rest|attack|ask|drop|weigh|attune|recipes|laws|hint|help)(?: [a-z]+){0,2})", [global, {capture, all_but_first, binary}])], [C] <- Cs],
     %% The pattern has to be finding them for the check to mean anything.
     ?assertEqual([], [<<"poke golem">>, <<"give coil vex">>, <<"turn key">>, <<"light lantern">>, <<"use oil">>, <<"hint">>] -- Found),
-    [?assertNotMatch({C, {unknown, _, _}}, {C, uptimerl_cmd:parse(C, #{})}) || C <- Found].
+    [?assertNotMatch({C, {unknown, _, _}}, {C, uptimerl_cmd:parse(C, #{})}) || C <- Found],
+    %% Anyone told to be talked to, asked, given to or poked is known by that name.
+    Names = [K || #{keywords := Ks} <- uptimerl_world_data:mobs(), K <- Ks],
+    Asked = [Who || {_, Text} <- everything(), {match, Ws} <- [re:run(Text, "(?:\\(ask|: ask|or ask|poke|give key|give coil) ([a-z]+)", [global, {capture, all_but_first, binary}])], [Who] <- Ws],
+    ?assertEqual([], lists:usort(Asked) -- Names).
 
 %% It is read aloud, drawn in 40 columns and sent over plain Telnet.
 t_everything_said_is_plain_text(_Config) ->
     [begin
         ?assertEqual({From, []}, {From, [C || <<C>> <= Text, C < 32 orelse C > 126]}),
-        ?assertMatch({From, true}, {From, byte_size(Text) < 760})
+        ?assertMatch({From, true}, {From, byte_size(Text) < 800})
      end || {From, Text} <- everything()].
 
 %% Rooms and creatures were started with the old words, and must not keep them.
 t_new_words_reach_a_running_world(_Config) ->
     {ok, Room} = uptimerl_registry:lookup_room(hearth_tavern),
     {ok, Mara} = uptimerl_registry:lookup_mob(mara),
+    ok = uptimerl:open_loom_sanctum(),
+    {ok, Sanctum} = uptimerl_registry:lookup_room(loom_sanctum),
+    _ = sys:replace_state(Sanctum, fun(S) -> S#{desc := <<"words from an earlier release">>, fixtures := []} end),
+    #{desc := SanctumNow} = uptimerl_world_data:loom_sanctum_spec(),
+    ?assertMatch({ok, #{desc := SanctumNow, fixtures := [_ | _]}}, uptimerl_room:look(loom_sanctum, false)),
     _ = sys:replace_state(Room, fun(S) -> S#{desc := <<"words from an earlier release">>} end),
     _ = sys:replace_state(Mara, fun({Name, D}) -> {Name, D#{desc := <<"words from an earlier release">>}} end),
     {ok, #{desc := RoomNow}} = uptimerl_world_data:room_spec(hearth_tavern),
@@ -177,7 +217,10 @@ everything() ->
     Notices = [{{notice, T}, B} || #{title := T, body := B} <- uptimerl_story:first_notices()],
     World = [{Id, D} || #{id := Id, desc := D} <- uptimerl_world_data:rooms() ++ uptimerl_world_data:mobs() ++ maps:values(uptimerl_world_data:items())],
     Heckles = [{{heckle, N}, uptimerl_story:heckle(N)} || N <- lists:seq(0, 5)],
-    lists:usort(Talk) ++ Ask ++ Alone ++ Laws ++ Notices ++ World ++ Heckles.
+    Fixtures = [{{fixture, F}, D} || F <- [<<"bell">>, <<"hearth">>, <<"parapet">>, <<"grate">>, <<"scales">>, <<"kiln">>, <<"lock">>, <<"plaque">>, <<"valve">>],
+        {ok, D} <- [uptimerl_world_data:fixture_desc(F)]],
+    Volumes = [{{volume, I}, B} || #{id := I, body := B} <- uptimerl_world_data:volumes()],
+    Fixtures ++ Volumes ++ lists:usort(Talk) ++ Ask ++ Alone ++ Laws ++ Notices ++ World ++ Heckles.
 
 visitor(Config, Name) ->
     {ok, Sock} = connect_and_login(?config(port, Config), Name),

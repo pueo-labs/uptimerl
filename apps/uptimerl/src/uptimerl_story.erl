@@ -9,7 +9,7 @@
 %% world really does, whoever tells you what to do quotes the command, and
 %% nobody here knows they are being funny.
 
--export([talk/2, topics/1, ask/2, returned/2, idle/2, heckle/1, last_words/1, law_changed/4, title/1,
+-export([situation/2, talk/2, topics/1, ask/2, returned/2, idle/2, heckle/1, last_words/1, law_changed/4, title/1,
          first_notices/0]).
 
 -type facts() :: #{visits := pos_integer(), incarnation := pos_integer(), atom() => term()}.
@@ -19,137 +19,115 @@
 title(keeper) -> <<"Keeper of the Loom">>;
 title(switched_off) -> <<"The One Who Tried the Switch">>.
 
+%% What is between this resident and this player just now. Visits are counted
+%% for each of these apart, so nobody hears the second line of a thing first.
+-spec situation(atom(), facts()) -> atom().
+situation(mara, #{tavern := not_started}) -> opening;
+situation(wren, #{seam := Seam, witnessed_seam := Seen}) when Seam =/= completed ->
+    case {Seen, Seam} of
+        {true, _} -> witnessed;
+        {false, active} -> active;
+        {false, _} -> opening
+    end;
+situation(vex, #{has_coil := true}) -> coil;
+situation(vaelith, #{has_key := true}) -> key;
+situation(Id, #{title := Title, crown := Crown, deeds := Deeds} = Facts) when Id =:= mara; Id =:= wren; Id =:= vex; Id =:= vaelith ->
+    case {Title =:= title(switched_off), Crown, lists:member(dragon_friend, Deeds)} of
+        {true, _, _} -> switched;
+        {false, completed, true} -> friend;
+        {false, completed, false} when Id =:= mara; Id =:= vaelith -> winner;
+        _ -> on_quest(Id, Facts)
+    end;
+situation(_, _) -> opening.
+
+on_quest(mara, #{tavern := Tavern}) -> Tavern;
+on_quest(vex, #{tavern := completed}) -> completed;
+on_quest(wren, _) -> completed;
+on_quest(_, _) -> opening.
+
 -spec talk(atom(), facts()) -> binary().
-talk(mara, Facts) -> mara(Facts);
-talk(wren, Facts) -> wren(Facts);
-talk(vex, Facts) -> vex(Facts);
-talk(paradox_golem, Facts) -> golem(Facts);
-talk(vaelith, Facts) -> vaelith(Facts);
-talk(brass_automaton, #{visits := N}) ->
-    on_visit(N, [
-        opening(brass_automaton),
-        <<"'I issued a fine this morning,' says the Brass Automaton. 'To the stairs. They know why.'">>,
-        <<"'I asked for a third room,' says the Brass Automaton. 'They said the third room is a cistern. I said I'd think about it. I'm brass. I've thought about it.'">>,
-        <<"The Brass Automaton checks its notes. 'You again. That's either a coincidence or a pattern. I'll put pattern.'">>
-    ]);
-talk(cinder_wisp, #{visits := N}) ->
-    on_visit(N, [
-        opening(cinder_wisp),
-        <<"'do you have a SOURCE for that?' crackles the Cinder Wisp. You haven't said anything.">>,
-        <<"'i'm not even mad,' says the Cinder Wisp, on fire.">>
-    ]);
-talk(_, _) -> <<"They look at you politely.">>.
-
-mara(#{title := <<"The One Who Tried the Switch">>, visits := N}) ->
-    on_visit(N, [
-        <<"'So that was you,' says Mara. The CLOSED sign is on the bar, half out of its wrapper. 'I had it in my HAND.'">>,
-        <<"'Next time,' says Mara, very quietly, 'leave it off for a minute.'">>
-    ]);
-mara(#{crown := completed, deeds := Deeds, visits := N}) ->
-    case lists:member(dragon_friend, Deeds) of
-        true ->
-            on_visit(N, [
-                <<"Mara puts the glass down. You've never seen her put the glass down. 'You had a key that turns everything off. In your pocket. In my bar.' There is a long silence. 'I could have had a WEEKEND.'">>,
-                <<"'A weekend,' says Mara, to the glass.">>,
-                <<"'You did the right thing,' says Mara. It costs her a lot.">>
-            ]);
-        false ->
-            on_visit(N, [
-                <<"'You beat the dragon,' says Mara. 'She's back, you know. Everyone who beats her comes in here to tell me. Nobody who talks to her ever does. I think about that.'">>,
-                <<"'Ask her how she is some time,' says Mara. 'The dragon. Not me. I'm open.'">>
-            ])
-    end;
-mara(#{tavern := completed, visits := N}) ->
-    on_visit(N, [
-        <<"Mara has her eyes shut. 'Listen.' You listen. 'Nothing. No hum. That's the nicest thing anyone has done for me.' She opens one eye. 'Vex made it into a key? To what?' She thinks about it. 'No. Not my problem. Take it down to the dragon.'">>,
-        <<"'It's started again,' says Mara. 'The hum. There's a new coil down there. There's always a new coil.' She polishes harder. 'Take that key to the dragon and don't look at me.'">>
-    ]);
-mara(#{tavern := active, visits := N}) ->
-    on_visit(N, [
-        <<"'Still humming,' says Mara. 'So: buy lantern, light lantern, down the grate in Clockwork Alley, get coil, give it to Vex. I'd draw you a map, but I'd have to put this glass down, and then who am I.'">>,
-        <<"Mara points at the floor. The floor hums. She keeps pointing. (Get the coil from the Sunken Cistern and give it to Tinkerer Vex.)">>,
-        <<"'I named it,' says Mara. 'The hum. I'm not telling you what I named it.' (The coil is in the Sunken Cistern. Tinkerer Vex wants it.)">>
-    ]);
-mara(_) ->
-    opening(mara).
-
-wren(#{seam := completed, title := <<"The One Who Tried the Switch">>, visits := 1}) ->
-    <<"'The Kiln went off,' says Wren. 'The biggest thing that has ever happened here. And I was sharpening a pencil.' She shows you the pencil. It's very sharp.">>;
-wren(#{seam := completed, visits := N}) ->
-    on_visit(N, [
-        <<"'I looked up this morning,' says Wren. 'Right at it. I was ready.' She writes something down. 'I blinked.'">>,
-        <<"'Tell me again,' says Wren. 'Start before the noise.'">>,
-        <<"'People say, Wren, why not go and stand next to the golem?' says Wren. 'And who'd write it down?'">>
-    ]);
-wren(#{witnessed_seam := true, player := Player}) ->
-    <<"Wren grabs her pen. 'You SAW one? What was it like? No. Slower.' She writes for a long time, asks what color it was, and has to sit down. 'Take this Uptime Scroll, ", Player/binary,
-      ". It says you were there. I have a drawer full of them.' She looks at the drawer. 'None of them are mine.'">>;
-wren(#{seam := active, visits := N}) ->
-    on_visit(N, [
-        <<"'Have you seen one yet?' asks Wren, pen already moving. 'Go to the Tinker's Workshop and poke golem. Then come straight back. Don't tell anyone else first.'">>,
-        <<"'I only want to know what it LOOKS like,' says Wren. (In the Tinker's Workshop, type: poke golem)">>
-    ]);
-wren(_) ->
-    opening(wren).
-
-vex(#{title := <<"The One Who Tried the Switch">>, visits := 1}) ->
-    <<"'You turned it and it WORKED?' says Vex. 'First try?' He's having the best day of his life. 'Nobody tell Mara.'">>;
-vex(#{has_coil := true}) ->
-    <<"Vex can hear your pocket. 'Is that a coil? Is that a COIL?' He's holding out both hands. (give coil vex)">>;
-vex(#{deeds := [_ | _] = Deeds, visits := N} = Facts) ->
-    case lists:member(dragon_friend, Deeds) andalso N =:= 1 of
-        true ->
-            <<"'It was the off switch?' says Vex. 'For everything? I made the OFF SWITCH?' He sits down. After a while he says, mostly to himself, 'Good key, though.'">>;
-        false ->
-            vex(Facts#{deeds := []})
-    end;
-vex(#{tavern := completed, visits := N}) ->
-    on_visit(N, [
-        <<"'Have you still got that Harmonic Key?' says Vex. 'No, I don't know what it opens. I do keys. Doors are a different department. Try the dragon.'">>,
-        <<"'It works on my bench,' says Vex. You both look at the bench. The golem isn't on the bench. 'Well,' says Vex, 'there you go.'">>,
-        <<"'I can't reproduce it,' says Vex, who could reproduce it by leaning over. (poke golem)">>
-    ]);
-vex(#{visits := N}) ->
-    on_visit(N, [
-        opening(vex),
-        <<"'It works on my bench,' says Vex. You both look at the bench. The golem isn't on the bench. 'Well,' says Vex, 'there you go.' (He still wants that coil from the Sunken Cistern.)">>,
-        <<"'I can't reproduce it,' says Vex, who could reproduce it by leaning over. (To reproduce it, type: poke golem)">>
-    ]).
-
-golem(#{incarnation := 1, visits := 1}) ->
-    opening(paradox_golem);
-golem(#{incarnation := Inc, visits := 1}) ->
+talk(paradox_golem, #{incarnation := Inc, visits := 1}) when Inc > 1 ->
     fill("'HELLO,' says the Paradox Golem. 'WE HAVE NOT MET. THERE IS A NUMBER ON MY CHEST. VEX SAYS IT IS MY SCORE. IT IS ~p. I AM WINNING.' Vex is looking at the floor. (It would like you to: poke golem)", [Inc]);
-golem(#{visits := N}) ->
-    on_visit(N - 1, [
-        <<"'I HAVE WORKED OUT THE ONE,' says the Paradox Golem. 'NOW THERE IS ONLY THE ZERO.'">>,
-        <<"'WHAT IS IT LIKE OUTSIDE THE MAT?' asks the Paradox Golem. It listens to the whole answer. 'GOOD. THAT SOUNDS GOOD.'">>,
-        <<"'WHEN I FINISH I AM GOING TO TELL VEX FIRST,' says the Paradox Golem. 'HE WORRIES.'">>
-    ]).
+talk(Id, #{visits := N} = Facts) ->
+    on_visit(N, lines(Id, situation(Id, Facts), Facts)).
 
-vaelith(#{has_key := true}) ->
-    <<"Vaelith opens one eye. 'You have one of Vex's keys. Give it here, please: give key vaelith.' She shifts her tail, and there's a lock behind it. 'Or you could turn it. I have to tell people that. Hardly anyone asks what it does.' (ask vaelith key)">>;
-vaelith(#{title := <<"The One Who Tried the Switch">>, incarnation := Inc, visits := 1}) ->
-    fill("'It was you,' says Vaelith, number ~p. 'I don't remember it. I found a note taped to my foot, in my writing. It says: this one tried the switch. Be nice.' She looks for something nice. 'Good wrist.'", [Inc]);
-vaelith(#{crown := completed, deeds := Deeds, incarnation := Inc, visits := N}) ->
-    case lists:member(dragon_friend, Deeds) of
-        true ->
-            on_visit(N, [
-                fill("'Keeper,' says Vaelith. She's number ~p, if anyone asks. 'The drawer's nearly full. I might need a second drawer. That's the best news this place gets.'", [Inc]),
-                <<"'People think I guard the switch from them,' says Vaelith. 'I leave it where they can see it. It only counts if you could have.'">>,
-                <<"'You don't have to say anything,' says Vaelith. 'It's nice when somebody just comes down.'">>
-            ]);
-        false ->
-            on_visit(N, [
-                fill("'I'm told we've met,' says Vaelith, number ~p, checking herself for holes. 'The chronicle says you fought well. I'll have to take its word. Bring a Harmonic Key next time. I'm better company.'", [Inc]),
-                <<"'No hard feelings,' says Vaelith. 'I mean that. I don't have any of them. They were in the other one.'">>
-            ])
-    end;
-vaelith(#{visits := N}) ->
-    on_visit(N, [
-        opening(vaelith),
-        <<"'Still deciding?' says Vaelith. 'Take your time. Key: Vex makes them, bring one and give key vaelith. Sword: attack vaelith, and brace when I breathe in. I'll be here. I'm always here.'">>
-    ]).
+lines(mara, switched, _) ->
+    [<<"'So that was you,' says Mara. The CLOSED sign is on the bar, half out of its wrapper. 'I had it in my HAND.'">>,
+     <<"'Next time,' says Mara, very quietly, 'leave it off for a minute.'">>];
+lines(mara, friend, _) ->
+    [<<"Mara puts the glass down. You've never seen her put the glass down. 'You had a key that turns everything off. It was in your pocket. And you gave it to the DRAGON.' There is a long silence. 'I could have had a WEEKEND.'">>,
+     <<"'A weekend,' says Mara, to the glass.">>,
+     <<"'You did the right thing,' says Mara. It costs her a lot.">>];
+lines(mara, winner, _) ->
+    [<<"'You beat the dragon,' says Mara. 'She's back, you know. Everyone who beats her comes in here to tell me. Nobody who talks to her ever does. I think about that.'">>,
+     <<"'Ask her how she is some time,' says Mara. 'The dragon. Not me. I'm open.'">>];
+lines(mara, completed, _) ->
+    [<<"Mara has her eyes shut. 'Listen.' You listen. 'Nothing. No hum. That's the nicest thing anyone has done for me.' She opens one eye. 'Vex made it into a key? To what?' She thinks about it. 'No. Not my problem. Take it down to the dragon.'">>,
+     <<"'It's started again,' says Mara. 'The hum. There's a new coil down there. There's always a new coil.' She polishes harder. 'It was a lovely few minutes.'">>];
+lines(mara, active, _) ->
+    [<<"'Still humming,' says Mara. 'So: buy lantern, light lantern, down the grate in Clockwork Alley, get coil, give it to Vex. I'd draw you a map, but I'd have to put this glass down, and then who am I.'">>,
+     <<"Mara points at the floor. The floor hums. She keeps pointing. (Get the coil from the Sunken Cistern and give it to Tinkerer Vex.)">>,
+     <<"'I named it,' says Mara. 'The hum. I'm not telling you what I named it.' (The coil is in the Sunken Cistern. Tinkerer Vex wants it.)">>];
+lines(wren, witnessed, #{player := Player}) ->
+    [<<"Wren grabs her pen. 'You SAW one? What was it like? No. Slower.' She writes for a long time, asks what color it was, and has to sit down. 'Take this Uptime Scroll, ", Player/binary,
+       ". It says you were there. I have a drawer full of them.' She looks at the drawer. 'None of them are mine.'">>];
+lines(wren, active, _) ->
+    [<<"'Have you seen one yet?' asks Wren, pen already moving. 'Go to the Tinker's Workshop and poke golem. Then come straight back. Don't tell anyone else first.'">>,
+     <<"'I only want to know what it LOOKS like,' says Wren. (In the Tinker's Workshop, type: poke golem)">>];
+lines(wren, switched, _) ->
+    [<<"'The Kiln went off,' says Wren. 'The biggest thing that has ever happened here. And I was sharpening a pencil.' She shows you the pencil. It's very sharp.">>,
+     <<"'It was very quick,' says Wren. 'That's what everyone tells me. It was very quick, Wren, you'd hardly have noticed.' She's right. She didn't.">>];
+lines(wren, Done, _) when Done =:= completed; Done =:= friend ->
+    [<<"'I looked up this morning,' says Wren. 'Right at it. I was ready.' She writes something down. 'I blinked.'">>,
+     <<"'Tell me again,' says Wren. 'Start before the noise.'">>,
+     <<"'People say, Wren, why not go and stand next to the golem?' says Wren. 'And who'd write it down?'">>];
+lines(vex, coil, _) ->
+    [<<"Vex can hear your pocket. 'Is that a coil? Is that a COIL?' He's holding out both hands. (give coil vex)">>];
+lines(vex, switched, _) ->
+    [<<"'You turned it and it WORKED?' says Vex. 'First try?' He's having the best day of his life. 'Nobody tell Mara.'">>,
+     <<"'Did it make a noise?' asks Vex. 'When it went off? A good noise?' He shuts his eyes. 'Don't tell me. Tell Wren.'">>];
+lines(vex, friend, _) ->
+    [<<"'It was the off switch?' says Vex. 'For everything? I made the OFF SWITCH?' He sits down. After a while he says, mostly to himself, 'Good key, though.'">>,
+     <<"'I've sent for a second mold,' says Vex. 'So it doesn't happen again.' He shows you the picture. It's a key.">>];
+lines(vex, completed, #{has_key := true}) ->
+    [<<"'Have you still got that Harmonic Key?' says Vex. 'No, I don't know what it opens. I do keys. Doors are a different department. Try the dragon.'">>];
+lines(vex, completed, _) ->
+    [<<"'What did it open?' says Vex. 'No, don't tell me. I do keys. Doors are a different department.' (He'll make another, if you bring him another coil.)">>];
+lines(vex, opening, _) ->
+    [opening(vex),
+     <<"'It works on my bench,' says Vex. You both look at the bench. The golem isn't on the bench. 'Well,' says Vex, 'there you go.' (He still wants that coil from the Sunken Cistern.)">>,
+     <<"'I can't reproduce it,' says Vex, who could reproduce it by leaning over. (To reproduce it, type: poke golem)">>];
+lines(vaelith, key, _) ->
+    [<<"Vaelith opens one eye. 'You have one of Vex's keys. Give it here, please: give key vaelith.' She shifts her tail, and there's a lock behind it. 'Or you could turn it. I have to tell people that. Hardly anyone asks what it does.' (ask vaelith key)">>];
+lines(vaelith, switched, #{incarnation := Inc}) ->
+    [fill("'The chronicle says it was you,' says Vaelith, number ~p. 'I don't remember it. I'm told I was lying down.' She looks for something nice to say. 'Good wrist.'", [Inc]),
+     <<"'If you ever have another one,' says Vaelith, 'I've got a drawer.' (Vex makes them out of coils.)">>];
+lines(vaelith, friend, #{incarnation := Inc}) ->
+    [fill("'Keeper,' says Vaelith. She's number ~p, if anyone asks. 'The drawer's nearly full. I might need a second drawer. That's the best news this place gets.'", [Inc]),
+     <<"'People think I guard the switch from them,' says Vaelith. 'I leave it where they can see it. It only counts if you could have.'">>,
+     <<"'You don't have to say anything,' says Vaelith. 'It's nice when somebody just comes down.'">>];
+lines(vaelith, winner, #{incarnation := Inc}) ->
+    [fill("'I'm told we've met,' says Vaelith, number ~p, checking herself for holes. 'The chronicle says you fought well. I'll have to take its word. Bring a Harmonic Key next time. I'm better company.'", [Inc]),
+     <<"'No hard feelings,' says Vaelith. 'I mean that. I don't have any of them. They were in the other one.'">>];
+lines(vaelith, opening, _) ->
+    [opening(vaelith),
+     <<"'Still deciding?' says Vaelith. 'Take your time. Key: Vex makes them, bring one and give key vaelith. Sword: attack vaelith, and brace when I breathe in. I'll be here. I'm always here.'">>];
+lines(paradox_golem, _, _) ->
+    [opening(paradox_golem),
+     <<"'I HAVE WORKED OUT THE ONE,' says the Paradox Golem. 'NOW THERE IS ONLY THE ZERO.'">>,
+     <<"'WHAT IS IT LIKE OUTSIDE THE MAT?' asks the Paradox Golem. It listens to the whole answer. 'GOOD. THAT SOUNDS GOOD.'">>,
+     <<"'WHEN I FINISH I AM GOING TO TELL VEX FIRST,' says the Paradox Golem. 'HE WORRIES.'">>];
+lines(brass_automaton, _, _) ->
+    [opening(brass_automaton),
+     <<"'I issued a fine this morning,' says the Brass Automaton. 'To the stairs. They know why.'">>,
+     <<"'I asked for a third room,' says the Brass Automaton. 'They said the third room is a cistern. I said I'd think about it. I'm brass. I've thought about it.'">>,
+     <<"The Brass Automaton checks its notes. 'You again. That's either a coincidence or a pattern. I'll put pattern.'">>];
+lines(cinder_wisp, _, _) ->
+    [opening(cinder_wisp),
+     <<"'do you have a SOURCE for that?' crackles the Cinder Wisp. You haven't said anything.">>,
+     <<"'i'm not even mad,' says the Cinder Wisp, on fire.">>];
+lines(Id, _, _) ->
+    [opening(Id)].
 
 %% The greeting in the world data is the first thing each of them ever says.
 opening(MobId) ->
@@ -271,8 +249,8 @@ answer(vaelith, <<"combat">>) ->
     fill("'Combat is on version ~p, ~p,' says Vaelith. 'When I breathe in, brace. People don't. I've started breathing in more slowly.'", [law_combat:vsn(), law_combat:profile()]);
 %% Not in her list of topics. She says so herself, once.
 answer(vaelith, Topic) when Topic =:= <<"how are you">>; Topic =:= <<"how you are">>;
-                            Topic =:= <<"how she is">>; Topic =:= <<"how are you doing">> ->
-    <<"There's a pause long enough to have weather. 'Nobody's asked me that since the telephones,' says Vaelith. 'I'm tired. Thank you. It's good work, though. Somebody has to lie on the switch.' The room is very slightly warmer.">>;
+                            Topic =:= <<"how she is">>; Topic =:= <<"how is she">>; Topic =:= <<"how are you doing">> ->
+    <<"There's a pause long enough to have weather. 'People don't ask that,' says Vaelith. 'I'm tired. Thank you. It's good work, though. Somebody has to lie on the switch.' The room is very slightly warmer.">>;
 answer(_, _) ->
     error.
 
@@ -356,11 +334,11 @@ law_changed(mara, law_time, Vsn, Profile) ->
 law_changed(wren, Mod, Vsn, Profile) ->
     fill("Behind Wren, a pedestal changes to ~p version ~p (~p). She spins round. It has finished.", [Mod, Vsn, Profile]);
 law_changed(vex, law_gravity, _, low_g) ->
-    <<"A wrench drifts past Vex. 'I meant to do that,' he says.">>;
+    <<"A wrench drifts past Vex. 'That's supposed to happen,' he says.">>;
 law_changed(vex, law_gravity, _, heavy_g) ->
     <<"Every shelf in the workshop says the same word at once. 'Load-bearing,' says Vex, holding one up.">>;
 law_changed(vex, law_gravity, Vsn, Profile) ->
-    fill("Everything Vex owns lands. 'Gravity version ~p, ~p,' he says from under it. 'Good to know.'", [Vsn, Profile]);
+    fill("'Gravity version ~p, ~p,' says Vex, holding on to the bench. 'Nobody move.'", [Vsn, Profile]);
 law_changed(vaelith, law_combat, Vsn, Profile) ->
     fill("'Combat is on version ~p, ~p,' says Vaelith. 'I'm sure it'll hurt in a new way.'", [Vsn, Profile]);
 law_changed(_, _, _, _) ->
@@ -382,7 +360,7 @@ first_notices() ->
          <<"HAS ANYONE SEEN THE GOLEM WHO WAS HERE BEFORE ME? I WOULD LIKE TO ASK HOW FAR THEY GOT.">>},
         {<<"Vaelith">>, <<"Lost property">>,
          <<"I have a lot of swords down here. If one is yours, come and get it. I won't say anything.">>},
-        {<<"Cinder Wisp">>, <<"first">>, <<"first">>}
+        {<<"Cinder Wisp">>, <<"first">>, <<"first. the others were EARLY">>}
     ],
     [#{id => Id, author => Author, title => Title, body => Body}
      || {Id, {Author, Title, Body}} <- lists:enumerate(Notices)].

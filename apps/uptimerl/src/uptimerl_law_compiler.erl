@@ -196,7 +196,7 @@ source_for(_, _, _) ->
 
 gravity_params(normal) ->
     {ok, 1.0, 24, "Standard earthbound pull (1.0x). Carry limit is 24 stones.",
-     "Everything that was in the air is now on the floor. Gravity is now version ~p (~p)."};
+     "Everyone stands normally, as if they had been doing it all along. Gravity is now version ~p (~p)."};
 gravity_params(low_g) ->
     {ok, 0.35, 48, "Buoyant low gravity (0.35x). Dust motes drift and carry limit doubles to 48 stones.",
      "Everyone is two inches off the floor and pretending not to be. Gravity is now version ~p (~p)."};
@@ -235,7 +235,7 @@ combat_params(_) ->
 
 economy_params(steady) ->
     {ok, 1.0, 0.5, "Steady Switchyard trade: list prices at 1.0x, buyback at 50%.",
-     "Prices go back to being merely annoying. Economy is now version ~p (~p)."};
+     "Prices settle at merely annoying. Economy is now version ~p (~p)."};
 economy_params(boom) ->
     {ok, 0.75, 0.75, "Foundry surplus: merchant goods discounted to 0.75x and generous buybacks.",
      "Everything is cheap. Everyone is suspicious. Economy is now version ~p (~p)."};
@@ -259,7 +259,7 @@ speech_params(_) ->
 
 time_params(standard) ->
     {ok, cycle, 1, "Steady four-phase clock (dawn, day, dusk, night); lanterns burn 1 drop per tick.",
-     "Time goes back to one thing after another. Time is now version ~p (~p)."};
+     "Time is one thing after another again. Time is now version ~p (~p)."};
 time_params(twilight) ->
     {ok, dusk, 0, "Perpetual amber twilight; lantern oil pauses its burn.",
      "It's evening now. It'll be evening until somebody says otherwise. Time is now version ~p (~p)."};

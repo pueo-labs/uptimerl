@@ -16,6 +16,8 @@
     best_item/2,
     recipes/0,
     find_recipe/1,
+    npc_topics/1,
+    ask_npc/2,
     fixture_desc/1,
     dynamic_ambience/2,
     volumes/0,
@@ -334,7 +336,7 @@ mobs() ->
             loot => signet_of_uptime,
             shop => [],
             greeting => <<"Vaelith doesn't open her eyes. 'Sword or key? If it's a sword, attack vaelith, and brace when I breathe in. If it's a key, give key vaelith. Vex makes them.' One eye opens. 'Or you could ask me how I am. That'd be new.'">>,
-            desc => <<"The oldest thing in town. People come down here to beat her, and some of them do, and she's back before they've finished the pose. She looks like someone who would rather have been asked.">>
+            desc => <<"The oldest thing in town. People come down here to beat her, and some of them do. She doesn't hold a grudge. She doesn't get to keep one.">>
         }
     ].
 
@@ -567,6 +569,13 @@ find_recipe(Query0) ->
         [] -> error
     end.
 
+%% Moved to uptimerl_story. 0.6.0 calls these while it is being upgraded.
+-spec npc_topics(atom()) -> [binary()].
+npc_topics(MobId) -> uptimerl_story:topics(MobId).
+
+-spec ask_npc(atom(), binary()) -> {ok, binary()} | {unknown_topic, [binary()]}.
+ask_npc(MobId, Topic) -> uptimerl_story:ask(MobId, Topic).
+
 -spec fixture_desc(binary()) -> {ok, binary()} | error.
 fixture_desc(<<"bell">>) ->
     {ok, <<"A brass bell with a card under it: FOR EMERGENCIES. Someone has added: THIS IS NOT ONE. Type 'ring bell' and all of the Switchyard hears it.">>};
@@ -589,7 +598,7 @@ fixture_desc(<<"kiln">>) ->
 fixture_desc(<<"lock">>) ->
     {ok, <<"One word is stamped above it: OFF. It takes a Harmonic Key. If you have one you can 'turn key', or you can 'give key vaelith' and not. She watches you work that out.">>};
 fixture_desc(<<"plaque">>) ->
-    {ok, <<"Brass Plaque: 'VAELITH, OLD DRAGON. For peace, bring a Harmonic Key. For the other thing, bring a sword, and brace when she breathes in. NO REFUNDS.' Scratched underneath, small: ask her how she is.">>};
+    {ok, <<"Brass Plaque: 'VAELITH, OLD DRAGON. For peace, bring a Harmonic Key. For the other thing, bring a sword, and brace when she breathes in. NO REFUNDS.' Scratched underneath, small: ask vaelith how are you.">>};
 fixture_desc(<<"valve">>) ->
     case uptimerl_registry:lookup_room(loom_sanctum) of
         {ok, _} ->
@@ -748,6 +757,18 @@ help_text(<<"laws">>) ->
       "It passes if at least two agree and they outnumber those against. Nobody\r\n"
       "writes down who voted for what.\r\n"
     >>;
+help_text(<<"place">>) ->
+    <<
+      "THIS PLACE\r\n"
+      "----------\r\n"
+      "They built a telephone exchange and told it never to stop. The phones went\r\n"
+      "away, nobody told the exchange, and there is a town inside it now.\r\n"
+      "When anything here breaks, it is thrown out and replaced while you watch.\r\n"
+      "That part is not a story. It is how the program works.\r\n"
+      "\r\n"
+      "To see it happen, type: hint\r\n"
+      "To leave, type: quit\r\n"
+    >>;
 help_text(<<"welcome">>) ->
     <<
       "\r\nWELCOME\r\n"
@@ -817,8 +838,8 @@ help_text(<<>>) ->
       "Play:   quests, leave <a few words> for the next visitor\r\n"
       "Stop:   quit\r\n"
       "\r\n"
-      "More:   help all, help quests, help laws, help journal, help welcome,\r\n"
-      "        help host, help agents\r\n"
+      "More:   help place, help all, help quests, help laws, help journal,\r\n"
+      "        help welcome, help host, help agents\r\n"
       "Using a screen reader? Type: mode reader\r\n"
     >>;
 help_text(Topic) when Topic =/= <<"all">> ->

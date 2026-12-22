@@ -72,6 +72,7 @@ handle_call({propose, Name, Mod, Preset}, {Pid, _}, #{proposal := none} = State0
         What = iolist_to_binary(io_lib:format("~s ~s", [short(Mod), Preset])),
         tell([Name, " proposes a change of law: ", What, ". ", lists:join(" ", Lines),
             " Type 'vote yes' or 'vote no'. You have ", integer_to_binary(seconds(open_ms())), " seconds."]),
+        ok = tell_the_others(What),
         Id = make_ref(),
         Proposal = #{id => Id, law => Mod, preset => Preset, what => What, by => Pid, votes => #{Pid => yes}, ends => now_ms() + open_ms(), tries => ?TRIES},
         _ = erlang:send_after(?LOOK_MS, self(), {look, Id}),
@@ -168,6 +169,14 @@ present() ->
 tell(Text) ->
     _ = uptimerl_room:broadcast(?HALL, iolist_to_binary(Text)),
     ok.
+
+%% Said once, so that people in other rooms can come and have a say.
+tell_the_others(What) ->
+    Text = <<"People in the Law Hall, east of the Brass Gate, are voting on ", What/binary, ". Join them to have a say.">>,
+    lists:foreach(
+        fun(#{pid := Pid, room := Room}) -> [Pid ! {world_msg, dim, Text} || Room =/= ?HALL] end,
+        uptimerl_registry:who()
+    ).
 
 short(Mod) ->
     <<"law_", Name/binary>> = atom_to_binary(Mod),

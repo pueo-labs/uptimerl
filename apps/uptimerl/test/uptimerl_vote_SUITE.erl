@@ -42,12 +42,14 @@ end_per_testcase(_TC, _Config) ->
 t_three_people_change_a_law(Config) ->
     [A, B, C] = hall(Config, [<<"Ada">>, <<"Bo">>, <<"Cy">>]),
     ok = send_cmd(C, <<"mode reader">>),
+    {ok, Elsewhere} = connect_and_login(proplists:get_value(port, Config), <<"Di">>),
     say(A, <<"propose gravity low_g">>),
     [begin
         Shown = recv_until(S, <<"You have 60 seconds.">>, 5000),
         has(Shown, <<"Ada proposes a change of law: gravity low_g.">>),
         has(Shown, <<"Stones you can carry: 24 now, 48 after.">>)
      end || S <- [B, C]],
+    _ = recv_until(Elsewhere, <<"are voting on gravity low_g. Join them">>, 3000),
     ?assertEqual(1, law_gravity:vsn()),
     say(B, <<"vote no">>),
     _ = recv_until(B, <<"You vote no.">>, 3000),

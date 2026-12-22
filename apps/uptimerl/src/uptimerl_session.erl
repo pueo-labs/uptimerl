@@ -90,6 +90,8 @@ new_fields() ->
         walk => new,
         saved => undefined,
         seen => undefined,
+        unsaid => undefined,
+        warned => [],
         pending => [],
         tokens => float(?COMMAND_BURST),
         refilled_at => Now,
@@ -219,10 +221,13 @@ on_info({world_msg, Role, Msg}, #{phase := playing} = State) ->
 
 on_info({chat, Role, Speaker, Msg}, #{phase := playing, theme := Theme} = State) ->
     case is_muted(Speaker, State) of
-        true -> ok;
-        false -> send_raw(State, ["\r\n", uptimerl_render:style(Role, [tag(<<"CHAT: ">>, State), Msg], Theme), "\r\n", prompt(State)])
-    end,
-    {noreply, State};
+        true ->
+            {noreply, State};
+        false ->
+            {Caution, Next} = caution(Msg, Speaker, State),
+            send_raw(State, ["\r\n", uptimerl_render:style(Role, [tag(<<"CHAT: ">>, State), Msg], Theme), "\r\n", Caution, prompt(State)]),
+            {noreply, Next}
+    end;
 
 on_info({private_tell, FromName, FromPid, Text}, #{phase := playing, theme := Theme} = State) ->
     case is_muted(FromName, State) of
@@ -230,8 +235,9 @@ on_info({private_tell, FromName, FromPid, Text}, #{phase := playing, theme := Th
             {noreply, State};
         false ->
             Msg = <<"[Tell from ", FromName/binary, "]: \"", Text/binary, "\"">>,
-            send_raw(State, ["\r\n", uptimerl_render:style(accent, [tag(<<"TELL: ">>, State), Msg], Theme), "\r\n", prompt(State)]),
-            {noreply, State#{last_tell_from := {FromName, FromPid}}}
+            {Caution, Next} = caution(Text, FromName, State),
+            send_raw(State, ["\r\n", uptimerl_render:style(accent, [tag(<<"TELL: ">>, State), Msg], Theme), "\r\n", Caution, prompt(State)]),
+            {noreply, Next#{last_tell_from := {FromName, FromPid}}}
     end;
 
 on_info(place_taken, State) ->
@@ -696,6 +702,9 @@ exec_cmd(weather, State) ->
     send_line(State, normal, Msg),
     {continue, State};
 
+%% Right after a sentence was not understood, 'say' alone speaks it.
+exec_cmd({say, <<>>}, #{unsaid := Line, history := [_, Line | _]} = State) ->
+    exec_cmd({say, Line}, State#{unsaid := undefined});
 exec_cmd({say, <<>>}, State) ->
     send_line(State, dim, <<"Say what?">>),
     {continue, State};
@@ -1790,7 +1799,8 @@ exec_cmd({read, Target}, State) ->
                     case uptimerl_chronicle:read_board(PostId) of
                         {ok, #{id := Id, author := Auth, title := Title, body := Body}} ->
                             send_line(State, title, iolist_to_binary(io_lib:format("Notice #~p: ~s (by ~s)", [Id, Title, Auth]))),
-                            send_line(State, normal, <<(tag(<<"CHAT: ">>, State))/binary, Auth/binary, " wrote: \"", Body/binary, "\"">>);
+                            send_line(State, normal, <<(tag(<<"CHAT: ">>, State))/binary, Auth/binary, " wrote: \"", Body/binary, "\"">>),
+                            caution_left([Title, Body], State);
                         not_found ->
                             send_line(State, dim, <<"No notice with that number. Type 'board' to list notices.">>)
                     end,
@@ -1995,7 +2005,7 @@ exec_cmd({unknown, Verb, Suggestions}, State) ->
     Msg =
         case Suggestions of
             aloud ->
-                <<"Unknown command \"", Verb/binary, "\". To speak aloud, start with 'say'. To ask someone, type 'ask <name> <topic>'.">>;
+                <<"Unknown command \"", Verb/binary, "\". Nobody heard that. To say it aloud, type: say. To ask someone, type: ask <name> <topic>">>;
             [] ->
                 <<"Unknown command \"", Verb/binary, "\". Type 'help' for commands.">>;
             _ ->
@@ -2003,7 +2013,10 @@ exec_cmd({unknown, Verb, Suggestions}, State) ->
                 <<"Unknown command \"", Verb/binary, "\". Did you mean: ", SuggStr/binary, "?">>
         end,
     send_line(State, dim, Msg),
-    {continue, State}.
+    case {Suggestions, State} of
+        {aloud, #{history := [Line | _]}} -> {continue, State#{unsaid := Line}};
+        _ -> {continue, State}
+    end.
 
 %% Helpers
 
@@ -2234,7 +2247,9 @@ show_room(#{room := Room} = State, UseBrief) ->
                     false -> uptimerl_render:room(View, render_opts(State))
                 end,
             send_raw(State, Rendered),
-            _ = [show_marks(uptimerl_traces:here(Room), State) || not UseBrief],
+            Marks = case UseBrief of true -> []; false -> uptimerl_traces:here(Room) end,
+            ok = show_marks(Marks, State),
+            ok = caution_left([T || #{text := T} <- Marks], State),
             ok;
         {error, _} ->
             send_line(State, alert, <<"The room shimmers as the Loom stitches it back together. Try 'look' again.">>),
@@ -2343,6 +2358,30 @@ attune(LawBin, PresetBin, #{room := Room} = State) ->
                     send_line(State, dim, <<"Unknown law or preset. Type 'laws' or 'inspect <law>'.">>),
                     {continue, State}
             end
+    end.
+
+%% How to be rid of someone is said once for each of them, the rest every time.
+caution(_Text, Name, #{name := Name} = State) ->
+    {[], State};
+caution(Text, Speaker, #{warned := Warned, theme := Theme} = State) ->
+    case {uptimerl_caution:about(Text), lists:member(Speaker, Warned)} of
+        {[], _} ->
+            {[], State};
+        {Notes, true} ->
+            {caution_line(Notes, Theme, State), State};
+        {Notes, false} ->
+            How = <<"'mute ", Speaker/binary, "' hides them, and 'report ", Speaker/binary, " <why>' tells a host.">>,
+            {caution_line(Notes ++ [How], Theme, State), State#{warned := lists:sublist([Speaker | Warned], 50)}}
+    end.
+
+caution_line(Notes, Theme, State) ->
+    [uptimerl_render:style(alert, [tag(<<"WORLD: ">>, State), "(", lists:join(" ", Notes), ")"], Theme), "\r\n"].
+
+%% For words left behind, where there is nobody to mute.
+caution_left(Texts, State) ->
+    case uptimerl_caution:about(lists:join("\n", Texts)) of
+        [] -> ok;
+        Notes -> send_line(State, alert, iolist_to_binary([tag(<<"WORLD: ">>, State), "(", lists:join(" ", Notes), ")"]))
     end.
 
 %% Tags let a script tell the world's words from a player's.

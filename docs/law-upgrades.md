@@ -43,7 +43,7 @@ Limits: this catches crashes and broken promises, not poor taste. A law that is 
 
 ## Players can change a law together
 
-In the Law Hall, `propose gravity low_g` names a preset that ships. Players never supply code or numbers. The room sees what would differ, worked out by running the law in force and the candidate on the same examples, and then has 60 seconds for `vote yes` or `vote no`.
+In the Law Hall, `propose gravity low_g` names a preset that ships. Players never supply code or numbers. The room sees what would differ, worked out by running the law in force and the candidate on the same examples, and then has 60 seconds for `vote yes` or `vote no`. Players elsewhere are told once that a vote is open.
 
 - The proposer counts as agreeing. It passes if at least two people agree and they outnumber those against. It closes early once everyone present has voted.
 - Only people still in the hall count. Walking out or disconnecting takes a vote away.

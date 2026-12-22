@@ -87,7 +87,7 @@ t_plain_phrases_work(Config) ->
         {<<"paradox golem">>, <<"incarnation">>},
         {<<"workbench">>, <<"RECIPES">>},
         {<<"talk to mara">>, <<"Here with you: ">>},
-        {<<"can i buy bread">>, <<"To speak aloud, start with 'say'">>},
+        {<<"can i buy bread">>, <<"Nobody heard that. To say it aloud, type: say">>},
         {<<"hlep">>, <<"help?">>},
         {<<"read #1">>, <<"Notice #1">>},
         {<<"read board #1">>, <<"Notice #1">>},
@@ -102,6 +102,12 @@ t_plain_phrases_work(Config) ->
     %% A greeting is spoken, and speech comes back through the room.
     ok = gen_tcp:send(Sock, <<"hello\r\n">>),
     _ = recv_until(Sock, <<"\"hello\"">>, 3000),
+    %% A sentence that was not heard can be said with one word, right away only.
+    has(cmd(Sock, <<"does anyone know the way?">>), <<"Nobody heard that">>),
+    has(cmd(Sock, <<"look; say">>), <<"Say what?">>),
+    ok = gen_tcp:send(Sock, <<"does anyone know the way?\r\nsay\r\n">>),
+    _ = recv_until(Sock, <<"\"does anyone know the way?\"">>, 3000),
+    has(cmd(Sock, <<"say">>), <<"Say what?">>),
     %% Another player is not a creature with topics.
     {ok, Other} = connect_and_login(?config(port, Config), <<"Rowan">>),
     _ = cmd(Other, <<"s; w">>),
@@ -234,3 +240,5 @@ words(Text) ->
 room_title(Id) ->
     {ok, #{title := Title}} = uptimerl_room:info(Id),
     Title.
+
+has(Text, Part) -> ?assertMatch({Part, _, {_, _}}, {Part, Text, binary:match(Text, Part)}).

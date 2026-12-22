@@ -41,6 +41,8 @@ Display modes:
   ```text
   Unknown command "exmine". Did you mean: examine?
   ```
+- **Plain phrases:** small words are ignored (`look at the monolith`, `talk to vex`, `pick up the dagger`), a question finds its topic (`ask vex about the harmonic key`, or just `ask prices` when someone here knows), and naming something in the room looks at it. A refusal says what would work: which exits there are, who is here, what an item still needs, or a name that would be accepted.
+- **The first walk:** `hint` leads a newcomer from any room to the Paradox Golem, says how to break it on arrival, and explains the restart right after it happens.
 - **Dynamic ASCII minimap (`map`):** generated live from the current room processes' exit graphs in the player's region, marking `[YOU]` at the player's current room and showing exits cleanly. If a room exit is patched live, `map` reflects it immediately.
 - **Process Sight (`loom`):** inspects the live OTP supervision subtree of your current region, showing each room and mob process's logical name, live Erlang PID, incarnation count, restart count, and message queue length, plus all active law versions.
 

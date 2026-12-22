@@ -892,6 +892,7 @@ help_text(_) ->
     <<
       "UPTIMERL COMMANDS\r\n"
       "-----------------\r\n"
+      "New here?  hint\r\n"
       "Move:      n, s, e, w, u, d, look (l), exits, map [world], where\r\n"
       "Social:    say <msg> ('), emote <act> (:), shout <msg>, tell <player> <msg>,\r\n"
       "           reply <msg> (r), follow <player>, unfollow, who,\r\n"

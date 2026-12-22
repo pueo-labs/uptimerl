@@ -523,7 +523,7 @@ enter_world(Name, Badge, State) ->
     %% gate picks this session up from the registry.
     _ = uptimerl_room:enter(?START_ROOM, Name, self()),
     State2 = State1#{room := ?START_ROOM, region := switchyard, visited := [?START_ROOM]},
-    send_line(State2, accent, <<"Welcome, ", Name/binary, ". New here? Type 'hint'. Otherwise 'help', or 'help agents'.">>),
+    send_line(State2, accent, <<"Welcome, ", Name/binary, ". New here? Type 'hint' to see something break and be rebuilt. Otherwise 'help', or 'help agents'.">>),
     ok = show_room(State2, false),
     send_raw(State2, prompt(State2)),
     State2.
@@ -565,12 +565,37 @@ run_chain([RawCmd | Rest], #{aliases := Aliases, history := Hist} = State) ->
             history -> Hist;
             _ -> lists:sublist([ActualRaw | Hist], 20)
         end,
-    case exec_cmd(ActualCmd, State#{history := NextHist}) of
+    case exec_cmd(understood(ActualCmd, ActualRaw, State), State#{history := NextHist}) of
         {stop, Reason, FinalState} ->
             {stop, Reason, FinalState};
         {continue, NextState} ->
             run_chain(Rest, NextState)
     end.
+
+%% Second thoughts about a line that is not a command. Naming something in the
+%% room looks at it, and a question about a topic goes to whoever knows it.
+understood({unknown, _, _} = Unknown, Line, #{room := Room}) ->
+    Low = string:lowercase(string:trim(Line)),
+    Words = string:lexemes(Low, " ?!.,'"),
+    case uptimerl_room:info(Room) of
+        {ok, #{fixtures := Fixtures}} ->
+            case lists:member(Low, Fixtures) orelse uptimerl_mob:called(Room, Low) of
+                true ->
+                    {examine, Low};
+                false when length(Words) =/= 2 ->
+                    case uptimerl_mob:who_knows(Room, Words) of
+                        {ok, MobId, Topic} -> {ask, atom_to_binary(MobId), Topic};
+                        error when length(Words) > 2 -> {unknown, hd(Words), aloud};
+                        error -> Unknown
+                    end;
+                false ->
+                    Unknown
+            end;
+        {error, _} ->
+            Unknown
+    end;
+understood(Cmd, _Line, _State) ->
+    Cmd.
 
 %% Command execution
 exec_cmd(empty, State) ->
@@ -591,7 +616,9 @@ exec_cmd({move, Dir}, #{room := CurRoom, name := Name} = State) ->
         unavailable ->
             {continue, room_unavailable(State)};
         error ->
-            send_line(State, dim, <<"There is no exit in that direction.">>),
+            Ways = [atom_to_binary(D) || D <- lists:sort(maps:keys(uptimerl_room:exits(CurRoom)))],
+            send_line(State, dim, iolist_to_binary(
+                ["There is no exit in that direction. From here you can go: ", lists:join(", ", Ways), "."])),
             {continue, State};
         {ok, DestRoom} ->
             case check_carry_limit(State) of
@@ -1164,6 +1191,9 @@ exec_cmd({examine, <<>>}, State) ->
 exec_cmd({examine, Target}, #{room := Room} = State) ->
     Low = string:lowercase(string:trim(Target)),
     case Low of
+        _ when Low =:= <<"around">>; Low =:= <<"here">>; Low =:= <<"room">>; Low =:= <<"ground">>; Low =:= <<"floor">> ->
+            ok = show_room(State),
+            {continue, State};
         <<"monolith">> ->
             exec_cmd(uptime, State);
         <<"codex">> ->
@@ -1410,8 +1440,7 @@ exec_cmd({talk, Target}, #{room := Room, name := Name, quests := Q, witnessed_se
                     {continue, State}
             end;
         error ->
-            send_line(State, dim, <<"There is nobody here by that name.">>),
-            {continue, State}
+            nobody_called(Target, State)
     end;
 
 exec_cmd({ask, Target, Topic}, #{room := Room} = State) ->
@@ -1430,8 +1459,7 @@ exec_cmd({ask, Target, Topic}, #{room := Room} = State) ->
             end,
             {continue, State};
         error ->
-            send_line(State, dim, <<"There is nobody here by that name.">>),
-            {continue, State}
+            nobody_called(<<Target/binary, " ", Topic/binary>>, State)
     end;
 
 exec_cmd({give, ItemQuery, TargetQuery}, #{room := Room, name := Name, inventory := Inv} = State) ->
@@ -1866,6 +1894,8 @@ exec_cmd({help, Topic}, State) ->
 exec_cmd({unknown, Verb, Suggestions}, State) ->
     Msg =
         case Suggestions of
+            aloud ->
+                <<"Unknown command \"", Verb/binary, "\". To speak aloud, start with 'say'. To ask someone, type 'ask <name> <topic>'.">>;
             [] ->
                 <<"Unknown command \"", Verb/binary, "\". Type 'help' for commands.">>;
             _ ->
@@ -1876,6 +1906,19 @@ exec_cmd({unknown, Verb, Suggestions}, State) ->
     {continue, State}.
 
 %% Helpers
+
+%% "ask prices" is a question for whoever here knows about prices.
+nobody_called(Words, #{room := Room} = State) ->
+    case uptimerl_mob:who_knows(Room, string:lexemes(string:lowercase(Words), " ?!.,'")) of
+        {ok, MobId, Topic} ->
+            exec_cmd({ask, atom_to_binary(MobId), Topic}, State);
+        error ->
+            Here = [N || {_, N} <- uptimerl_room:mobs_here(Room)],
+            send_line(State, dim, iolist_to_binary(["There is nobody here by that name.",
+                [[" Here with you: ", lists:join(", ", Here), "."] || Here =/= []]])),
+            {continue, State}
+    end.
+
 cancel_login_timer(#{login_timer := undefined}) ->
     ok;
 cancel_login_timer(#{login_timer := Ref}) ->

@@ -77,7 +77,17 @@ t_plain_phrases_work(Config) ->
         {<<"ask vex harmonic key">>, <<"Harmonic Key">>},
         {<<"ask tinkerer vex about golem">>, <<"olem">>},
         {<<"get iron wrench; craft resonance spanner">>, <<"You still need: ember shard.">>},
-        {<<"look at">>, <<"Workshop">>}
+        {<<"look at">>, <<"Workshop">>},
+        {<<"examine ground">>, <<"Workshop">>},
+        {<<"n">>, <<"From here you can go: east.">>},
+        {<<"ask golem">>, <<"DIVIDE">>},
+        {<<"ask craft">>, <<"pats the workbench">>},
+        {<<"what is this key for?">>, <<"Harmonic Key">>},
+        {<<"paradox golem">>, <<"incarnation">>},
+        {<<"workbench">>, <<"RECIPES">>},
+        {<<"talk to mara">>, <<"Here with you: ">>},
+        {<<"can i buy bread">>, <<"To speak aloud, start with 'say'">>},
+        {<<"hlep">>, <<"help?">>}
     ],
     [?assertMatch({T, _, {_, _}}, {T, Out, binary:match(Out, W)}) || {T, W} <- Tries, Out <- [cmd(Sock, T)]].
 
@@ -182,7 +192,9 @@ cmd(Sock, Cmd) ->
     recv_until(Sock, <<"zzmarker">>, 5000).
 
 quoted(Text) ->
-    [Hint | _] = [L || <<"Hint: ", _/binary>> = L <- binary:split(Text, <<"\r\n">>, [global])],
+    %% A prompt may still be in front of it.
+    [_, After | _] = binary:split(Text, <<"Hint: ">>, [global]),
+    [Hint | _] = binary:split(After, <<"\r\n">>),
     {match, Found} = re:run(Hint, "'([a-z; ]+)'", [global, {capture, all_but_first, binary}]),
     [Q || [Q] <- Found].
 

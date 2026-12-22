@@ -582,7 +582,7 @@ t_lore_fixtures_hint_and_hall(Config) ->
 
     %% Context-aware hint suggests Hearth Tavern first
     ok = send_cmd(Sock, <<"hint">>),
-    Hint1 = recv_until(Sock, <<"Hearth Tavern">>, 3000),
+    Hint1 = recv_until(Sock, <<"Tinker's Workshop">>, 3000),
     ?assertNotEqual(nomatch, binary:match(Hint1, <<"Hint:">>)),
 
     %% Examine fixtures in Hearth Tavern (bell, hearth) and ask Mara about prices

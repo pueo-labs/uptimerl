@@ -44,6 +44,32 @@ telnet_parses_rfc1091_ttype_test() ->
     ?assertEqual([{ttype, <<"xterm-256color">>}], E2),
     ?assertEqual(<<"xterm-256color">>, uptimerl_telnet:ttype(T2)).
 
+%% A client answers each request with its name, its terminal, then MTTS bits.
+telnet_hears_a_screen_reader_test() ->
+    Is = fun(Text) -> <<255, 250, 24, 0, Text/binary, 255, 240>> end,
+    Ask = <<255, 250, 24, 1, 255, 240>>,
+    Run = fun(Last) ->
+        {_, Ask, T1} = uptimerl_telnet:feed(<<255, 251, 24>>, uptimerl_telnet:new()),
+        {_, Ask, T2} = uptimerl_telnet:feed(Is(<<"MUDCLIENT">>), T1),
+        {_, Ask, T3} = uptimerl_telnet:feed(Is(<<"XTERM">>), T2),
+        {Events, <<>>, T4} = uptimerl_telnet:feed(Is(Last), T3),
+        ?assertEqual(<<"XTERM">>, uptimerl_telnet:ttype(T4)),
+        Events
+    end,
+    ?assertEqual([screen_reader], Run(<<"MTTS 76">>)),
+    ?assertEqual([], Run(<<"MTTS 13">>)),
+    ?assertEqual([], Run(<<"MTTS x">>)),
+    %% A client that always gives the same answer is not asked forever.
+    {_, Asks, _} = uptimerl_telnet:feed(<<255, 251, 24, (binary:copy(Is(<<"dumb">>), 50))/binary>>, uptimerl_telnet:new()),
+    ?assertEqual(3 * byte_size(Ask), byte_size(Asks)).
+
+spoken_text_has_nothing_drawn_test() ->
+    Spoken = fun(T) -> iolist_to_binary(uptimerl_render:spoken(T)) end,
+    ?assertEqual(<<"\r\nTitle: here\r\nUptime: 2s, Laws: 1\r\n> ">>,
+        Spoken(["\r\n", "+------+\r\n", "\e[1;92m  Title ::   here\e[0m\r\n\r\n", "Uptime:     2s  |  Laws: 1\r\n", "> "])),
+    %% What a player must type is left alone.
+    ?assertEqual(<<"post <title> | <body>">>, Spoken(<<"post <title> | <body>">>)).
+
 trian_pair_holds_under_any_limit_test() ->
     lists:foreach(
         fun(Limit) ->

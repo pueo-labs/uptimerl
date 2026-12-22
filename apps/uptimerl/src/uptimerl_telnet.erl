@@ -12,6 +12,8 @@
 
 -export_type([state/0, event/0]).
 
+-define(ASK_TTYPE, <<?TELNET_IAC, ?TELNET_SB, ?TELNET_OPT_TTYPE, 1, ?TELNET_IAC, ?TELNET_SE>>).
+
 -type mode() ::
     data
     | cr
@@ -29,13 +31,15 @@
     sub := binary(),
     width := pos_integer(),
     height := pos_integer(),
-    ttype := binary()
+    ttype := binary(),
+    ttypes_seen => non_neg_integer()
 }.
 
 -type event() ::
     {line, binary()}
     | {naws, pos_integer(), pos_integer()}
-    | {ttype, binary()}.
+    | {ttype, binary()}
+    | screen_reader.
 
 -spec new() -> state().
 new() ->
@@ -126,7 +130,7 @@ feed_bytes(<<Opt, Rest/binary>>, #{mode := iac_will} = State, Events, Replies) -
                 Replies;
             ?TELNET_OPT_TTYPE ->
                 %% Request terminal type string: IAC SB TTYPE SEND(1) IAC SE
-                [<<?TELNET_IAC, ?TELNET_SB, ?TELNET_OPT_TTYPE, 1, ?TELNET_IAC, ?TELNET_SE>> | Replies];
+                [?ASK_TTYPE | Replies];
             _ ->
                 [<<?TELNET_IAC, ?TELNET_DONT, Opt>> | Replies]
         end,
@@ -151,7 +155,7 @@ feed_bytes(<<Byte, Rest/binary>>, #{mode := sb_iac, sub := Sub} = State, Events,
     case Byte of
         ?TELNET_SE ->
             {NewEvents, NewState} = handle_subneg(Sub, State#{mode := data, sub := <<>>}, Events),
-            feed_bytes(Rest, NewState, NewEvents, Replies);
+            feed_bytes(Rest, NewState, NewEvents, ask_again(Sub, NewState) ++ Replies);
         ?TELNET_IAC ->
             %% RFC 1073 doubled 255 inside subnegotiation payload
             NextSub =
@@ -168,7 +172,17 @@ handle_subneg(<<?TELNET_OPT_NAWS, W:16/big-unsigned-integer, H:16/big-unsigned-i
     Width = clamp_dim(W, ?DEFAULT_COLS, 40, 160),
     Height = clamp_dim(H, ?DEFAULT_ROWS, 12, 80),
     {[{naws, Width, Height} | Events], State#{width := Width, height := Height}};
-handle_subneg(<<?TELNET_OPT_TTYPE, 0, Raw/binary>>, State, Events) ->
+handle_subneg(<<?TELNET_OPT_TTYPE, 0, "MTTS ", Bits/binary>>, State, Events) ->
+    %% https://tintin.mudhalla.net/protocols/mtts/ : bit 64 is a screen reader.
+    Asked = State#{ttypes_seen => 3},
+    try binary_to_integer(Bits) band 64 of
+        0 -> {Events, Asked};
+        _ -> {[screen_reader | Events], Asked}
+    catch
+        error:badarg -> {Events, Asked}
+    end;
+handle_subneg(<<?TELNET_OPT_TTYPE, 0, Raw/binary>>, State0, Events) ->
+    State = State0#{ttypes_seen => maps:get(ttypes_seen, State0, 0) + 1},
     Clean = sanitize_ascii(Raw, 32),
     case Clean of
         <<>> -> {Events, State};
@@ -176,6 +190,13 @@ handle_subneg(<<?TELNET_OPT_TTYPE, 0, Raw/binary>>, State, Events) ->
     end;
 handle_subneg(_Other, State, Events) ->
     {Events, State}.
+
+%% A client names itself, then its terminal, then what it supports, one answer
+%% for each request.
+ask_again(<<?TELNET_OPT_TTYPE, 0, _/binary>>, #{ttypes_seen := N}) when N < 3 ->
+    [?ASK_TTYPE];
+ask_again(_, _) ->
+    [].
 
 sanitize_ascii(Bin, MaxLen) ->
     Bytes = [B || <<B>> <= Bin, B >= 32, B =< 126],

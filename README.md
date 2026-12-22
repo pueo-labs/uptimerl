@@ -26,7 +26,7 @@ A MUD is the oldest shared online world, and it is exactly the system Erlang was
 
 ## What makes it special
 
-- **Verified and encrypted by default:** the server proves its identity and uses TLS 1.3 with a hybrid post-quantum key exchange (`x25519mlkem768`), from OTP's own `ssl` application. If that is not possible the world does not start. Classic unencrypted Telnet is one config file away, for this machine only.
+- **Verified and encrypted by default:** the server proves its identity and uses TLS 1.3 with a hybrid post-quantum key exchange (`x25519mlkem768`), from OTP's own `ssl` application. If that is not possible the world does not start. Classic unencrypted Telnet is one config file away, for this machine only. An opt-in profile lets people join with [a recent OpenSSH client](docs/operations.md#playing-with-an-ordinary-ssh-client) instead.
 - **Your name is not your password:** everyone starts as a guest. If the operator turns on saving, `journal keep` gives you a private key that brings your progress back under any name.
 - **Gather with people you invite:** a world open to other machines is always invite-only. Hosts hand out codes and can withdraw them, and anyone can mute or report. Talk is never written to disk or logs. See [hosting a gathering](docs/gatherings.md).
 - **The Kiln and the Loom:** a handcrafted 12-room world (plus a 13th hidden room, *The Loom Sanctum*, spawned dynamically under live supervision when the Whispering Valve is turned) across 3 supervised regions (The Switchyard, The Foundry Quarter, and The Cinder Vaults), each with its own restart intensity and blast radius.
@@ -51,9 +51,9 @@ A MUD is the oldest shared online world, and it is exactly the system Erlang was
 
 > Erlang/OTP only. No NIFs, no ports to other languages, no C, no Elixir, no libraries outside OTP.
 
-- **Product:** Erlang source in `apps/` using only OTP standard applications (`kernel`, `stdlib`, `sasl`, `compiler`, `crypto`, `public_key`, `ssl`). No NIFs, no port programs, no `os:cmd`, no hex dependencies.
+- **Product:** Erlang source in `apps/` using only OTP standard applications (`kernel`, `stdlib`, `sasl`, `compiler`, `crypto`, `public_key`, `ssl`, `ssh`). No NIFs, no port programs, no `os:cmd`, no hex dependencies.
 - **Tooling, labeled as tooling:** `rebar3` builds, EUnit and Common Test run tests, `dialyzer` and `xref` check types and calls, and `tools/audit/audit.escript` audits the source AST against the language rule.
-- **Network:** opens exactly one listening TCP socket, on `127.0.0.1:4000` by default. Accepting other machines is an explicit choice that requires your own certificate ([docs/operations.md](docs/operations.md)). No outbound connections, no telemetry, no update checks, no account server.
+- **Network:** opens exactly one listening TCP socket, on `127.0.0.1:4000` by default. Accepting other machines is an explicit choice that requires your own certificate or SSH host key ([docs/operations.md](docs/operations.md)). No outbound connections, no telemetry, no update checks, no account server.
 
 ## Not AgentCiv
 

@@ -13,6 +13,7 @@ Set `profile` in `config/sys.config`. A world that cannot meet its profile does 
 | `secure` (default) | TLS 1.3, `x25519mlkem768` only | loopback only | made on this machine by the setup step, or your own files |
 | `retro` | classic Telnet, **unencrypted** | loopback only | none |
 | `remote` | TLS 1.3, `x25519mlkem768` only | the address you choose | `tls_certfile` and `tls_keyfile` are required |
+| `ssh` | SSH, `mlkem768x25519-sha256` only | loopback unless you choose another | a host key made by `setup ssh` |
 
 ### First start
 
@@ -50,6 +51,53 @@ Use `remote` with a certificate for the name players will type:
 Players connect with `pqtelnet.escript world.example 4000`, plus `--ca FILE` if your certificate comes from a private authority. One address may hold 16 places (`max_per_address`) out of 128 (`max_sessions`), and a player who is idle for 30 minutes (`idle_ms`) gives theirs up. Everyone behind one home router shares an address, so raise the limit for a larger group in one place.
 
 A remote world is always invite-only. On every start it writes a new host code to `data/host-invite.txt` (`host_invite_file`), and the host invites everyone else from inside the world. `uptimerl:invite(guest, 1, 24).` in the console does the same for one person and 24 hours. See [gatherings.md](gatherings.md).
+
+### Playing with an ordinary SSH client
+
+The `ssh` profile lets people join with the SSH client they already have. It takes the place of the TLS listener: there is still one socket, on loopback unless you choose an address. TLS stays the default.
+
+```sh
+bin/uptimerl setup ssh    # once. In a checkout: escript tools/identity.escript data/identity ssh
+```
+
+```erlang
+{profile, ssh},
+{listen_ip, {192, 168, 1, 20}}   % leave this out to stay on this machine
+```
+
+Setup creates `ssh_host_ed25519_key`, readable only by the user who runs the world, and prints its fingerprint. The world logs the same fingerprint on every start. Setup never replaces an existing key. To replace one, delete it and `ssh_host_ed25519_key.pub`, run setup again, and tell your players, because their clients will refuse the new key. With any address other than loopback, the invitations and limits of `remote` apply. Changing profile needs a restart.
+
+Players connect with:
+
+```sh
+ssh -p 4000 guest@world.example
+```
+
+and press Enter at the prompt. There is no password, and nothing typed there is read. The user name is not used either, but without `guest@` most clients send the name of your local account. Lines piped into `ssh -T` work too, but `BatchMode=yes` cannot answer the prompt and is refused.
+
+**Check the fingerprint.** On a first visit, an SSH client cannot know whether it reached the right server. It shows a fingerprint and asks. Someone between you and the world could answer instead, and would see everything typed, including an invitation or a journal key. So send the fingerprint with the invitation, by a route you trust. Better, send the line in `ssh_host_ed25519_key.pub`. Added to `~/.ssh/known_hosts` as `[world.example]:4000 ssh-ed25519 AAAA...`, it means the client never has to ask.
+
+**Clients.** The only key exchange is the hybrid `mlkem768x25519-sha256`, with no fallback. OpenSSH has it [from 9.9, and prefers it from 10.0](https://www.openssh.org/pq.html). As with TLS, the host key itself is not post-quantum.
+
+| Client | Result on 2026-12-21 |
+|---|---|
+| OpenSSH 10.2p1, Ubuntu 26.04 | works |
+| OpenSSH 10.6p2, Alpine edge | works |
+| OpenSSH 10.6p2, Git for Windows | works with `-T`; interactive use not tried |
+| OpenSSH 9.5p2, included with Windows 11 | refused: `no matching key exchange method found` |
+| macOS, PuTTY | not tested |
+
+**SSH keys and journals.** With saving on, an SSH key can own a journal in place of a typed one. Connect as `journal` with the key you want to use:
+
+```sh
+ssh -p 4000 -i ~/.ssh/id_ed25519 -o IdentitiesOnly=yes journal@world.example
+```
+
+Type `journal keep` once. After that, connect the same way and type `resume` at the name prompt. The client signs with the private key and never sends it. Only the first key a client offers counts, which is why the command names one. Typed journal keys work as before.
+
+**What your client reveals.** SSH clients offer your public keys to every server they connect to, without asking. A public key can identify you: GitHub, for example, publishes those of its users. For anyone who does not connect as `journal`, uptimerl ignores these offers and keeps nothing. It never logs keys or user names. If you keep a journal with a key, the world stores a hash of that key, so someone who has both the journal file and your public key can tell that you have a journal here. To offer no keys at all, add `-o PubkeyAuthentication=no`.
+
+**Why TLS is still the default.** SSH asks more of the code that strangers can reach before they log in. It includes user authentication, channels, terminals, commands, file transfer and forwarding, and most of that is of no use to a game. uptimerl turns off commands, the Erlang shell, file transfer, other subsystems, forwarding and compression, and allows one channel per connection, one minute to log in and ten seconds to start playing. The remaining code still has to be right. In 2025, [CVE-2025-32433](https://nvd.nist.gov/vuln/detail/CVE-2025-32433) let anyone run code on servers using OTP's `ssh` without logging in. It is fixed in the versions this project supports. OTP's TLS has had security fixes too ([ssh](https://www.erlang.org/doc/apps/ssh/notes.html), [ssl](https://www.erlang.org/doc/apps/ssl/notes.html)), so keep Erlang up to date with either. TLS also checks the server's certificate without asking the player to compare anything. Choose `ssh` when joining without a download matters more. The `ssh` application is part of every release, but it is only started for this profile.
 
 ### Running it as a service
 
@@ -154,7 +202,7 @@ Stop the server before copying the directory as a backup.
 
 **Journals.** Everyone starts as a guest, and a guest's progress is gone when they leave. A player who types `journal keep` gets a key, shown once. `resume <key>` at the name prompt brings the journal back, under any free name. Whoever has the key owns the journal. It also notes where the world was when they left, so it can tell them what changed. Only a hash of it is stored, so a lost key cannot be recovered. `journal forget` deletes the saved copy. Changes are written every ten seconds and when a player or the server stops, so a power cut can lose the last few seconds. A world keeps up to 1000 journals (`max_journals`).
 
-**Journals from 0.4** belonged to whoever typed the name. They stay in the file and are ignored. To use them on a machine where you trust every user, set `{trust_local_names, true}`. The `remote` profile refuses that setting.
+**Journals from 0.4** belonged to whoever typed the name. They stay in the file and are ignored. To use them on a machine where you trust every user, set `{trust_local_names, true}`. A world open to other machines refuses that setting.
 
 ## Release upgrades
 

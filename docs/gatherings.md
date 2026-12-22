@@ -7,7 +7,7 @@ A small group of people and software agents, one world, a named start time. Ever
 1. Set up the `remote` profile ([operations.md](operations.md)). Prefer a private network over an open port.
 2. Start the world. It writes a code for the host to `data/host-invite.txt`, readable only by the user who runs the world. Two people can host with it at the same time.
 3. Join with that code and type `invite` once per guest. Each code is shown once and lets in one person for 24 hours. If their connection drops, they can use it again at once. On a code for several people, a dropped connection frees its place within about a minute. `invite 5 3` makes one code for five people and three hours.
-4. Send each guest their own code privately, with the address, the start time and [the client](../tools/client/pqtelnet.escript). Guests whose certificate comes from your own authority also need its `ca.pem`.
+4. Send each guest their own code privately, with the address, the start time and [the client](../tools/client/pqtelnet.escript). Guests whose certificate comes from your own authority also need its `ca.pem`. If the world uses the `ssh` profile, send its [fingerprint or public host key](operations.md#playing-with-an-ordinary-ssh-client) instead of the client.
 
 Name a time. An always-open world with nobody in it is a poor first visit.
 

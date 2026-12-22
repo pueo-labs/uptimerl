@@ -363,6 +363,8 @@ uptime_badge(Stats, #{theme := Theme, mode := compact}) ->
         style(accent, io_lib:format(
             "UPTIME: ~s | LAWS_UPGRADED: ~p | CRASHES_SURVIVED: ~p | SESSIONS: ~p | PROCS: ~p",
             [UpStr, Upgrades, Restarts, Sessions, Procs]), Theme),
+        [style(accent, io_lib:format(" | WORLD_AGE_S: ~p | INTERRUPTIONS: ~p", [Age, N]), Theme)
+         || #{world := #{remembered := true, age_s := Age, interruptions := N}} <- [Stats]],
         "\r\n"
     ];
 uptime_badge(Stats, #{theme := Theme, width := Width}) ->
@@ -380,6 +382,7 @@ uptime_badge(Stats, #{theme := Theme, width := Width}) ->
         rule(Width, Theme),
         style(title, "UPTIME BADGE", Theme), "\r\n",
         style(accent, io_lib:format("  Node uptime:        ~s", [UpStr]), Theme), "\r\n",
+        [[style(accent, ["  World age:          ", world_age(W)], Theme), "\r\n"] || #{world := W} <- [Stats]],
         style(normal, io_lib:format("  Law upgrades:       ~p absorbed live", [Upgrades]), Theme), "\r\n",
         style(normal, io_lib:format("  Crashes survived:   ~p reconstructed by supervisors", [Restarts]), Theme), "\r\n",
         style(normal, io_lib:format("  Active sessions:    ~p  |  BEAM processes: ~p", [Sessions, Procs]), Theme), "\r\n",
@@ -459,6 +462,16 @@ beam_view(Stats, #{theme := Theme, width := Width}) ->
             [maps:get(reductions, Stats), maps:get(gc_count, Stats), maps:get(gc_words_reclaimed, Stats)]), Theme), "\r\n",
         rule(Width, Theme)
     ].
+
+%% Two numbers that are never blurred: how long the node has run, and how old
+%% the world is with every interruption counted.
+world_age(#{remembered := false}) ->
+    "the same. It is not being saved, so it ends with the node.";
+world_age(#{age_s := Age, interruptions := 0}) ->
+    [uptimerl_memory:elapsed(Age), ", never interrupted."];
+world_age(#{age_s := Age, interruptions := N, dark_s := Dark}) ->
+    io_lib:format("~s, interrupted ~s, dark for ~s in all.",
+        [uptimerl_memory:elapsed(Age), case N of 1 -> "once"; _ -> [integer_to_list(N), " times"] end, uptimerl_memory:elapsed(Dark)]).
 
 -spec format_duration(non_neg_integer()) -> string().
 format_duration(Ms) when Ms < 1000 ->

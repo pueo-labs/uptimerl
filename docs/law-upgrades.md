@@ -50,4 +50,6 @@ Limits: this catches crashes and broken promises, not poor taste. A law that is 
 
 ## What "never reboots" means, honestly
 
-The uptime counter measures the life of one BEAM node. If the host machine restarts, the counter resets and the README says so. Persisting world state across a host restart is a later stage, and it will not pretend the node never went down.
+The uptime counter measures the life of one BEAM node. If the host machine restarts, the counter goes back to zero.
+
+With saving on, the world itself goes on, and says how old it is in a second number beside the first: "World age: 12 days and 1 hour, interrupted 3 times, dark for 2 hours in all." The two are never added together. After a restart the chronicle opens with what happened: "The Loom was dark for 4 minutes. Interruption 3 since this world began." See [saving](operations.md#saving-off-by-default).

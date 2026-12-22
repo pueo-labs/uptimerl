@@ -27,6 +27,8 @@ init([]) ->
             type => supervisor,
             modules => [uptimerl_world_sup]
         },
+        %% Not a process: puts remembered laws and passages back, then steps aside.
+        worker(uptimerl_memory),
         worker(uptimerl_clock),
         #{
             id => uptimerl_session_sup,

@@ -17,6 +17,8 @@
     enabled/0,
     load_board/0,
     save_board_post/1,
+    load_world/0,
+    save_world/1,
     create_journal/1,
     open_journal/1,
     load_journal/1,
@@ -46,6 +48,15 @@ load_board() ->
 -spec save_board_post(map()) -> ok.
 save_board_post(Post) ->
     gen_server:cast(?MODULE, {save_board_post, Post}).
+
+%% `off' when nothing is saved here. An unreadable file must not be saved over.
+-spec load_world() -> off | none | {ok, uptimerl_memory:world()} | {damaged, file:filename()} | {error, unavailable}.
+load_world() ->
+    call(load_world).
+
+-spec save_world(uptimerl_memory:world()) -> ok | {error, term()}.
+save_world(World) ->
+    call({save_world, World}).
 
 %% Returns the key once. It cannot be recovered from the store. The secret is
 %% hashed here, so it never enters a message, a log or the store's state.
@@ -151,12 +162,17 @@ handle_call(Req, _From, #{enabled := false} = State) ->
     Reply =
         case Req of
             load_board -> [];
+            load_world -> off;
             {create_journal, _, _, _} -> {error, disabled};
             {open_journal, _, _} -> {error, unknown_key};
             {load_journal, _} -> not_found;
             _ -> ok
         end,
     {reply, Reply, State};
+handle_call(load_world, _From, #{dir := Dir} = State) ->
+    {reply, uptimerl_memory:load(Dir), State};
+handle_call({save_world, World}, _From, #{dir := Dir} = State) ->
+    {reply, uptimerl_memory:save(Dir, World), State};
 handle_call(load_board, _From, #{board := closed} = State) ->
     {reply, [], State};
 handle_call(load_board, _From, #{board := Tab} = State) ->

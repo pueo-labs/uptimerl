@@ -14,6 +14,7 @@
     poke_crash/1,
     add_room/1,
     link_rooms/3,
+    open_loom_sanctum/0,
     trigger_event/1,
     inspect_world/0
 ]).
@@ -110,6 +111,17 @@ link_rooms(RoomA, Dir, RoomB) ->
             uptimerl_room:add_exit(RoomB, Rev, RoomA);
         Error ->
             Error
+    end.
+
+%% The hidden room behind the Whispering Valve. Once open it stays open, also
+%% after a restart when the world is being saved.
+-spec open_loom_sanctum() -> ok | {error, term()}.
+open_loom_sanctum() ->
+    Spec = uptimerl_world_data:loom_sanctum_spec(),
+    maybe
+        {ok, _Pid} ?= add_room(Spec),
+        ok ?= link_rooms(sunken_cistern, north, loom_sanctum),
+        uptimerl_chronicle:passage_opened(loom_sanctum)
     end.
 
 -spec trigger_event(relay_chime | static_surge | dragon_rumble) -> ok | {error, unknown_event}.

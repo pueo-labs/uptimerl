@@ -5,46 +5,32 @@ uptimerl is a pure Erlang/OTP application where the runtime architecture and the
 ## Supervision tree
 
 ```text
-uptimerl_sup (one_for_one)
+uptimerl_sup (rest_for_one, intensity=5, period=30), in this order:
 |
-+-- uptimerl_chronicle (gen_server, permanent)
-|     Uptime clock, restart counters, upgrade ledger, event ring buffer, noticeboard
-|
-+-- uptimerl_store (gen_server, permanent)
-|     Optional DETS snapshot for noticeboard and player journals (never fakes uptime)
-|
-+-- uptimerl_registry (gen_server + ETS, permanent)
-|     Logical ID <-> PID map, process monitors for rooms/mobs/sessions, broadcast routing
-|
-+-- uptimerl_law_mgr (gen_server, permanent)
-|     Serialized live law upgrades, soft_purge gate, AST preset compiler, announcements
++-- uptimerl_store        optional saving: notices, journals, the world's memory
++-- uptimerl_chronicle    uptime, totals, law ledger, history, noticeboard
++-- uptimerl_registry     names to processes (ETS), monitors, broadcasts
 |
 +-- uptimerl_world_sup (one_for_one, intensity=5, period=60)
-|     |
 |     +-- uptimerl_region_sup (switchyard, intensity=10, period=30)
 |     |     +-- uptimerl_room (switchyard_gate, hearth_tavern, archive_hall, relay_tower)
 |     |     +-- uptimerl_mob  (mara, wren)
-|     |
 |     +-- uptimerl_region_sup (foundry, intensity=8, period=30)
 |     |     +-- uptimerl_room (clockwork_alley, tinker_workshop, market_arcade, sunken_cistern)
 |     |     +-- uptimerl_mob  (vex, brass_automaton, paradox_golem)
-|     |
 |     +-- uptimerl_region_sup (cinder_vaults, intensity=6, period=30)
 |           +-- uptimerl_room (ash_stair, obsidian_bridge, ember_antechamber, dragon_lair)
 |           +-- uptimerl_mob  (cinder_wisp, vaelith)
 |
-+-- uptimerl_clock (gen_server, permanent)
-|     World tick loop driven by law_time and law_weather; lantern burn, patrols, ambience
-|
-+-- uptimerl_session_sup (simple_one_for_one)
-|     +-- uptimerl_session (gen_server, transient; exits normal on quit/disconnect)
-|
-+-- uptimerl_gate (gen_server, permanent)
-|     Invitations as hashes, who used them, and reports to the host. Memory only
-|
-+-- uptimerl_listener (gen_server, permanent)
-      Single gen_tcp listening socket (default {ip, {127,0,0,1}}, port 4000)
++-- uptimerl_memory       not a process: puts remembered laws and passages back
++-- uptimerl_clock        world ticks, weather, events
++-- uptimerl_session_sup  one transient uptimerl_session for each player
++-- uptimerl_gate         invitations and reports, in memory only
++-- uptimerl_listener     the one listening socket and its acceptors
++-- uptimerl_law_mgr      serialized law changes, probation, reconciliation
 ```
+
+With `rest_for_one`, a crash restarts everything started after it. The law manager is last, so an interrupted law change never touches a player.
 
 ## Region blast radius
 
@@ -108,4 +94,4 @@ Rooms (`uptimerl_room`), mobs (`uptimerl_mob`), and sessions (`uptimerl_session`
 - **No global world lock.** Rooms process commands independently in parallel. Movement between rooms uses a deterministic leave-then-enter protocol with monitor-backed cleanup if a session vanishes mid-step.
 - **Input bounds.** Sessions enforce a maximum input line length (512 bytes) and a maximum chained command count per line (8 commands) so runaway clients or agents cannot flood mailboxes.
 - **Private talk.** What players say travels as its own message, so it can be labelled and muted. `uptimerl_log` removes messages, state and arguments from crash reports before they reach a log.
-- **Pure OTP storage.** ETS tables owned by `uptimerl_registry` and `uptimerl_chronicle` provide fast read concurrency for `who`, `map`, `uptime`, and `loom`. Optional disk persistence uses OTP `dets` in `data/` when enabled in `sys.config`, keeping noticeboard posts and player journals across host restarts while always resetting the node uptime clock honestly to zero.
+- **Pure OTP storage.** ETS tables owned by `uptimerl_registry` and `uptimerl_chronicle` provide fast read concurrency for `who`, `map`, `uptime`, and `loom`. Optional disk persistence uses OTP `dets` in `data/` when enabled in `sys.config`, keeping noticeboard posts and player journals across host restarts while always resetting the node uptime clock honestly to zero. What makes it the same world (`uptimerl_memory`) is one checksummed file replaced as a whole. Starting and recovering are the same path: a step in the supervision tree, after the rooms and before the listener, puts laws and passages back.

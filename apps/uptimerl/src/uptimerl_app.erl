@@ -9,6 +9,7 @@ start(_StartType, _StartArgs) ->
     case uptimerl_config:load() of
         {ok, _} ->
             ok = uptimerl_log:install(),
+            ok = uptimerl_chronicle:mark_boot(),
             uptimerl_sup:start_link();
         {error, Msg} ->
             logger:error("uptimerl did not start. ~ts", [Msg]),

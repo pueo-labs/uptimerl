@@ -84,7 +84,7 @@ There is no Compose file, because there is only one container and it would not s
 
 ### What survives
 
-| Event | Connections and uptime | Invitations | Identity | Notices, kept journals, laws, passages and history |
+| Event | Connections and uptime | Invitations | Identity | Notices, marks, kept journals, laws, passages and history |
 |---|---|---|---|---|
 | A room or creature crashes | kept | kept | kept | kept |
 | A law is upgraded | kept | kept | kept | kept |

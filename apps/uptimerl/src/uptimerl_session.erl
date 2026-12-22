@@ -1785,7 +1785,7 @@ exec_cmd({read, Target}, State) ->
         <<"vol ", NumBin/binary>> ->
             read_lore_volume(string:trim(NumBin), State);
         _ ->
-            case parse_pos_int(Low) of
+            case parse_pos_int(notice_number(Low)) of
                 {ok, PostId} ->
                     case uptimerl_chronicle:read_board(PostId) of
                         {ok, #{id := Id, author := Auth, title := Title, body := Body}} ->
@@ -2007,6 +2007,11 @@ exec_cmd({unknown, Verb, Suggestions}, State) ->
 
 %% Helpers
 
+%% The board prints "#1", so that is what people type.
+notice_number(<<"board ", N/binary>>) -> notice_number(N);
+notice_number(<<"#", N/binary>>) -> N;
+notice_number(N) -> N.
+
 no_mark(off) -> "Marks cannot be left in this world.";
 no_mark(too_long) -> "A mark holds 80 characters at most. Say it shorter.";
 no_mark({wait, S}) -> io_lib:format("You can leave another mark in ~p seconds.", [S]);
@@ -2103,9 +2108,21 @@ nobody_called(Words, #{room := Room} = State) ->
         error ->
             Here = [N || {_, N} <- uptimerl_room:mobs_here(Room)],
             send_line(State, dim, iolist_to_binary(["There is nobody here by that name.",
+                usually_elsewhere(Words, Room),
                 [[" Here with you: ", lists:join(", ", Here), "."] || Here =/= []]])),
             {continue, State}
     end.
+
+%% Someone the world knows, asked for in the wrong room.
+usually_elsewhere(Words, Room) ->
+    Asked = string:lexemes(string:lowercase(Words), " ?!.,':"),
+    Known = [
+        [" ", Name, " is usually in ", Title, "."]
+        || #{name := Name, keywords := Keywords, home := Home} <- uptimerl_world_data:mobs(), Home =/= Room,
+           lists:any(fun(K) -> lists:member(K, Asked) end, Keywords),
+           #{id := Id, title := Title} <- uptimerl_world_data:rooms(), Id =:= Home
+    ],
+    lists:sublist(Known, 1).
 
 cancel_login_timer(#{login_timer := undefined}) ->
     ok;
@@ -2287,7 +2304,7 @@ attune(LawBin, PresetBin, #{room := Room} = State) ->
             send_line(State, dim, <<"Stand before the Codex Pedestals in the Law Hall (archive_hall) to attune a law.">>),
             {continue, State};
         {true, false} ->
-            send_line(State, dim, <<"Only a Keeper of the Loom bearing the Signet of Uptime may attune live laws.">>),
+            send_line(State, dim, <<"Only a Keeper of the Loom bearing the Signet of Uptime may attune laws alone. With someone else here, try: propose gravity low_g">>),
             {continue, State};
         {true, true} ->
             Mod = resolve_law_atom(LawBin),

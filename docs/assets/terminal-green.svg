@@ -20,7 +20,7 @@
   <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" xml:space="preserve">
     <text x="20" y="58" fill="#287a3b">+------------------------------------------------------------------------+</text>
     <text x="20" y="76" fill="#7dff9d" font-weight="bold">| U P T I M E R L  ::  The Kiln and the Loom                             |</text>
-    <text x="20" y="94" fill="#2b8a42">| 100% Erlang/OTP  |  Hot-patched live  |  Never reboots                 |</text>
+    <text x="20" y="94" fill="#2b8a42">| 100% Erlang/OTP  |  Patched while it runs  |  Breaks and mends        |</text>
     <text x="20" y="112" fill="#4ee674">| Node uptime: 200ms  |  Laws upgraded: 0  |  Restarts: 0                |</text>
     <text x="20" y="130" fill="#35c459">| Transport: tlsv1.3 | x25519mlkem768 (post-quantum hybrid) | aes_256_gcm|</text>
     <text x="20" y="148" fill="#287a3b">+------------------------------------------------------------------------+</text>

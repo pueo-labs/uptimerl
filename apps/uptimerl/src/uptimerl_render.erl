@@ -167,7 +167,7 @@ banner(Stats, ConnInfo, #{theme := Theme, mode := Mode, width := Width}) ->
             [
                 style(dim, Top, Theme),
                 box_row("U P T I M E R L  ::  The Kiln and the Loom", BoxW, title, Theme),
-                box_row("100% Erlang/OTP  |  Hot-patched live  |  Never reboots", BoxW, dim, Theme),
+                box_row("100% Erlang/OTP  |  Patched while it runs  |  Breaks and mends", BoxW, dim, Theme),
                 box_row(io_lib:format("Node uptime: ~s  |  Laws upgraded: ~p  |  Restarts: ~p",
                     [UpStr, Upgrades, Restarts]), BoxW, accent, Theme),
                 box_row(io_lib:format("Transport: ~s", [SecLine]), BoxW, normal, Theme),

@@ -172,6 +172,16 @@ render_wrap_clamps_and_breaks_words_test() ->
 cmd_ergonomics_and_typo_suggestions_test() ->
     ?assertEqual([<<"n">>, <<"look">>, <<"get coil">>],
         uptimerl_cmd:split_chain(<<" n ; look ; get coil ; ">>)),
+    [?assertEqual({Line, Parts}, {Line, uptimerl_cmd:split_chain(Line)}) || {Line, Parts} <- [
+        {<<"look;; Say, mind it; it bites">>, [<<"look">>, <<"Say, mind it; it bites">>]},
+        {<<"'a; b">>, [<<"'a; b">>]},
+        {<<":nods; smiles">>, [<<":nods; smiles">>]},
+        {<<"tell bo yes; now">>, [<<"tell bo yes; now">>]},
+        {<<"leave; look">>, [<<"leave">>, <<"look">>]},
+        {<<";">>, []}
+    ]],
+    ?assertEqual({say, <<"who is here?">>}, uptimerl_cmd:parse(<<"Say, who is here?">>, #{})),
+    ?assertEqual({look, <<>>}, uptimerl_cmd:parse(<<"look.">>, #{})),
     %% Cap chain length at MAX_CHAIN_CMDS
     LongChain = iolist_to_binary(lists:join(<<";">>, lists:duplicate(12, <<"look">>))),
     ?assertEqual(?MAX_CHAIN_CMDS, length(uptimerl_cmd:split_chain(LongChain))),

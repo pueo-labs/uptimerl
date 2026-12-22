@@ -68,7 +68,7 @@ generate() ->
         public_key:pem_encode([public_key:pem_entry_encode('ECPrivateKey', ServerKey)])
     }.
 
-certificate(Subject, Issuer, #'ECPrivateKey'{parameters = Curve, publicKey = Point}, IssuerKey, Extensions) ->
+certificate(Subject, Issuer, #'ECPrivateKey'{parameters = Curve, publicKey = Point}, #'ECPrivateKey'{publicKey = IssuerPoint} = IssuerKey, Extensions) ->
     {Date, _} = calendar:universal_time(),
     public_key:pkix_sign(
         #'OTPTBSCertificate'{
@@ -82,10 +82,19 @@ certificate(Subject, Issuer, #'ECPrivateKey'{parameters = Curve, publicKey = Poi
                 algorithm = #'PublicKeyAlgorithm'{algorithm = ?'id-ecPublicKey', parameters = Curve},
                 subjectPublicKey = #'ECPoint'{point = Point}
             },
-            extensions = Extensions
+            %% Strict clients want both to be sure which key signed which.
+            extensions = [
+                extension(?'id-ce-subjectKeyIdentifier', false, key_id(Point)),
+                extension(?'id-ce-authorityKeyIdentifier', false, #'AuthorityKeyIdentifier'{keyIdentifier = key_id(IssuerPoint)})
+                | Extensions
+            ]
         },
         IssuerKey
     ).
+
+%% RFC 7093, method 1.
+key_id(Point) ->
+    binary:part(crypto:hash(sha256, Point), 0, 20).
 
 name(CommonName) ->
     {rdnSequence, [[#'AttributeTypeAndValue'{type = ?'id-at-commonName', value = {utf8String, CommonName}}]]}.

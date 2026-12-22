@@ -62,13 +62,15 @@ planted_law_code(TmpBase) ->
     Dir = setup_clean_fixture(filename:join(TmpBase, "v_law")),
     write_src(Dir, "bad_law.erl",
         "-module(bad_law).\n"
-        "-export([f/0, g/0]).\n"
+        "-export([f/0, g/0, h/0]).\n"
         "f() -> code:purge(law_gravity).\n"
-        "g() -> fun law_gravity:fall_damage/2.\n"),
+        "g() -> fun law_gravity:fall_damage/2.\n"
+        "h() -> law_gravity:max_carry().\n"),
     {Status, Out} = run_auditor(Dir),
     ?assertEqual(1, Status),
     ?assertNotEqual(nomatch, string:find(Out, "code:purge")),
-    ?assertNotEqual(nomatch, string:find(Out, "fun law_gravity:fall_damage/2")).
+    ?assertNotEqual(nomatch, string:find(Out, "fun law_gravity:fall_damage/2")),
+    ?assertNotEqual(nomatch, string:find(Out, "law_gravity:max_carry through uptimerl_law")).
 
 %% Planted non-empty deps and forbidden .c file
 planted_deps_and_files(TmpBase) ->

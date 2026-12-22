@@ -251,7 +251,16 @@ check_call(Rel, Line, Mod, Fun) ->
         {code, purge} ->
             [io_lib:format("~s:~p forbidden call code:purge (use code:soft_purge)", [Rel, Line])];
         _ ->
-            []
+            check_law_call(Rel, Line, Mod, Fun)
+    end.
+
+%% A law that fails must be able to give way to the version before it, so the
+%% world asks through uptimerl_law. Only what a law says about itself is direct.
+check_law_call(Rel, Line, Mod, Fun) ->
+    Labels = [vsn, profile, describe, announcement, condition, module_info],
+    case lists:prefix("law_", atom_to_list(Mod)) andalso not lists:member(Fun, Labels) of
+        true -> [io_lib:format("~s:~p call ~p:~p through uptimerl_law:call/3", [Rel, Line, Mod, Fun])];
+        false -> []
     end.
 
 walk_form(Rel, Node) when is_tuple(Node) ->

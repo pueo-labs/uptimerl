@@ -10,18 +10,36 @@ For a world that never reboots, that third load is the danger: a sysop who ships
 
 ## The rules that make it safe
 
-1. **Laws are pure modules.** A `law_*` module holds no processes and no state. It exports functions such as `law_gravity:fall_damage(Height, Mass)` and a `vsn/0`. Rooms and mobs call laws only with fully qualified calls, so the next call after an upgrade already runs the new code.
+1. **Laws are pure modules.** A `law_*` module holds no processes and no state. It exports functions such as `law_gravity:fall_damage(Height, Mass)` and a `vsn/0`. Rooms, mobs and sessions ask a law through `uptimerl_law:call/3`, which makes a fully qualified call, so the next call after an upgrade already runs the new code.
 2. **No law funs in state.** World processes never store a fun created inside a law module, and never loop inside law code. A fun keeps a reference to the code that created it, which would make the holder linger in old code. A Stage 1 xref or source check rejects `fun law_...` captures stored in state.
 3. **Upgrade only from a clean slate.** The sysop command `uptimerl:upgrade_law(Module)` does this, in order:
    1. Call `code:soft_purge(Module)`. It returns `false` "if the module cannot be purged because of processes lingering in old code" ([code](https://www.erlang.org/doc/apps/kernel/code.html)). If old code exists and someone lingers, the upgrade **refuses** and lists the lingering processes. It never calls `code:purge/1`, which kills them.
-   2. Load the new version. It becomes current, the previous one becomes old.
-   3. Announce the change in every room, with the old and new `vsn`.
+   2. Try the new version before it can touch the world. See [A new law has to prove itself](#a-new-law-has-to-prove-itself).
+   3. Load it. It becomes current, the previous one becomes old.
+   4. Announce the change in every room, with the old and new `vsn`.
 4. **Stateful processes migrate with code_change.** Rooms and mobs are `gen_server` or `gen_statem` processes. When their own module changes shape, the upgrade suspends them, calls `code_change/3` and resumes them, as `sys:suspend/1`, `sys:change_code/4` and `sys:resume/1` allow, and as appup instructions automate in a release ([release handling](https://www.erlang.org/doc/system/release_handling.html), [appup cookbook](https://www.erlang.org/doc/system/appup_cookbook.html)).
 5. **Releases for big changes.** Changes that touch many modules ship as a release upgrade with an appup file, so the release handler orders suspend, load and resume for the whole set.
 
 ## Why this cannot kill a player
 
 A player's session process calls law code only through fully qualified calls that return quickly, and never loops inside a law module. Between any two calls it is executing session code, not law code. So by the time a second upgrade arrives, the soft purge succeeds unless something broke rule 1 or 2, and in that case the upgrade refuses instead of killing. Refusal is visible, logged and safe; the sysop investigates and tries again.
+
+## A new law has to prove itself
+
+A law can load perfectly and still be wrong. Without a guard, every room and session that called it would fail together, and a supervisor restart would call the same bad code again.
+
+**Before it loads.** The candidate is compiled under another module name and asked a fixed set of questions in a process with three seconds and limited memory. Every function must exist, return and keep its promise: damage is never negative, a price is never zero, a phase is one of the four, a notice is one printable line. The promises are listed in `uptimerl_law.erl`. If one is broken, the upgrade is refused, the reason goes to the caller and the chronicle, and the law in force is not touched.
+
+**For a minute after.** The new law is on probation (`law_probation_ms`, 60000 by default). If a call to it crashes or breaks a promise, the law manager loads the version before it, announces that and records why. The call that failed is then answered by the good version, so the player who hit the problem keeps their session. `inspect <law>` shows the time left.
+
+The way back follows the same rules as the way forward:
+
+- `code:soft_purge/1` only. If a process is still inside the version before, going back would kill it, so the new law stays and the chronicle says so.
+- Once. A version leaves probation before anything else happens, so a return can never loop.
+- A restart of the law manager keeps the probation, and finishes a return that was interrupted.
+- Version numbers are not used twice. If version 5 is undone, the next change is version 6.
+
+Limits: this catches crashes and broken promises, not poor taste. A law that is valid but unpleasant stays until someone changes it. A candidate needs `debug_info`, which this project's builds include; without it the upgrade is refused, because the code cannot be tried under another name. A candidate is still code chosen by the operator: the checks guard against mistakes, not against malice.
 
 ## Leaving and restarts
 

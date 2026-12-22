@@ -312,7 +312,7 @@ handle_common(_StateName, {call, From}, shop_list, #{shop := ShopItems} = Data) 
     Listing = [
         begin
             {ok, #{name := Name, value := Base, desc := Desc}} = uptimerl_world_data:item_spec(ItemId),
-            #{id => ItemId, name => Name, price => law_economy:buy_price(Base), desc => Desc}
+            #{id => ItemId, name => Name, price => uptimerl_law:call(law_economy, buy_price, [Base]), desc => Desc}
         end
         || ItemId <- ShopItems
     ],
@@ -326,7 +326,7 @@ handle_common(_StateName, {call, From}, {buy, Query}, #{shop := ShopItems} = Dat
             case lists:member(ItemId, ShopItems) of
                 true ->
                     {ok, #{value := Base}} = uptimerl_world_data:item_spec(ItemId),
-                    Price = law_economy:buy_price(Base),
+                    Price = uptimerl_law:call(law_economy, buy_price, [Base]),
                     {keep_state, Data, [{reply, From, {ok, ItemId, Price}}]};
                 false ->
                     {keep_state, Data, [{reply, From, {error, not_sold_here}}]}
@@ -433,7 +433,7 @@ handle_attack(StateName, From, PlayerName, AttackPower, PlayerArmor, Opts, Data)
     BonusAtk = case WasExposed of true -> 4; false -> 0 end,
     Roll0 = (erlang:unique_integer([positive]) rem 20) + 1,
     Roll = case IsFeint of true -> max(1, Roll0); false -> Roll0 end,
-    {Outcome, Dmg0} = law_combat:resolve_strike(AttackPower + BonusAtk, MobArmor, Roll, Turn),
+    {Outcome, Dmg0} = uptimerl_law:call(law_combat, resolve_strike, [AttackPower + BonusAtk, MobArmor, Roll, Turn]),
     Dmg = case IsFeint of true -> max(1, Dmg0 - 1); false -> Dmg0 end,
     NewHp = max(0, Hp - Dmg),
     case NewHp of
@@ -472,10 +472,10 @@ handle_attack(StateName, From, PlayerName, AttackPower, PlayerArmor, Opts, Data)
             {RawRetDmg, RetKind} =
                 case {Role, StateName} of
                     {dragon, breathing} ->
-                        {law_combat:dragon_breath_damage(PlayerArmor), <<"unleashes phosphor breath">>};
+                        {uptimerl_law:call(law_combat, dragon_breath_damage, [PlayerArmor]), <<"unleashes phosphor breath">>};
                     _ ->
                         RetRoll = (erlang:unique_integer([positive]) rem 20) + 1,
-                        {_ROut, RDmg} = law_combat:resolve_strike(MobAtk, PlayerArmor, RetRoll, Turn),
+                        {_ROut, RDmg} = uptimerl_law:call(law_combat, resolve_strike, [MobAtk, PlayerArmor, RetRoll, Turn]),
                         {RDmg, <<"counters">>}
                 end,
             RetaliationDmg =

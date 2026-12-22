@@ -90,8 +90,9 @@ Upgrades are coordinated through `uptimerl_law_mgr`:
 1. **Refuse rather than kill.** Before loading new bytecode, `uptimerl_law_mgr` checks `code:soft_purge(Module)`. If `soft_purge/1` returns `false`, processes are lingering in old code. The manager scans `processes()` with `erlang:check_process_code(Pid, Module)` to identify the exact lingering PIDs and returns `{error, {lingering_processes, Pids}}`. It **never** calls `code:purge/1`.
 2. **Two upgrade paths:**
    - `uptimerl:upgrade_law(Module)` reloads a freshly compiled `law_*.beam` from disk (after verifying `soft_purge/1`).
-   - `uptimerl:shift_law(Module, Preset)` generates a fresh Erlang AST for `Module` with `vsn/0` incremented by 1 and the selected preset behavior, compiles it in memory using standard OTP `compile:forms/2`, checks `code:soft_purge/1`, and loads it via `code:load_binary/3`.
-3. **World notification.** On success, `uptimerl_law_mgr` logs the transition `(Module, OldVsn -> NewVsn, Profile)` in `uptimerl_chronicle`, notifies all rooms and mobs of the law shift, and broadcasts the in-world sensory announcement ("The air feels lighter. Gravity is now version 2 (low_g).").
+   - `uptimerl:shift_law(Module, Preset)` generates a fresh Erlang AST for `Module` with the next unused `vsn/0` and the selected preset behavior, compiles it in memory using standard OTP `compile:forms/2`, checks `code:soft_purge/1`, and loads it via `code:load_binary/3`.
+3. **Tried first, undone once.** `uptimerl_law` runs every candidate under another module name against a list of promises, and refuses it if one is broken. For a minute after loading, the first call that crashes or breaks a promise brings the previous version back. The world therefore asks laws through `uptimerl_law:call/3`; the audit rejects direct calls to anything but a law's labels (`vsn`, `profile`, `describe`, `condition`). Details in [law-upgrades.md](law-upgrades.md#a-new-law-has-to-prove-itself).
+4. **World notification.** On success, `uptimerl_law_mgr` logs the transition `(Module, OldVsn -> NewVsn, Profile)` in `uptimerl_chronicle`, notifies all rooms and mobs of the law shift, and broadcasts the in-world sensory announcement ("The air feels lighter. Gravity is now version 2 (low_g).").
 
 ## Stateful process upgrades (`code_change/3`)
 

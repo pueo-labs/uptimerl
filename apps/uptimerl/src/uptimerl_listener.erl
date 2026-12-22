@@ -95,18 +95,68 @@ admit(Mode, ClientSock, Origins) ->
     #{per_address := PerAddress} = uptimerl_config:limits(),
     MaxSessions = application:get_env(uptimerl, max_sessions, 128),
     Origin = uptimerl_transport:origin(Mode, ClientSock),
+    From = fun(Pid) -> maps:get(Pid, Origins, unknown) end,
     FromHere = length([Pid || {Pid, O} <- maps:to_list(Origins), O =:= Origin]),
-    Current = proplists:get_value(active, supervisor:count_children(uptimerl_session_sup)),
-    case Current >= MaxSessions orelse FromHere >= PerAddress of
-        true ->
+    Sessions = [Pid || {_, Pid, _, _} <- supervisor:which_children(uptimerl_session_sup), is_pid(Pid)],
+    Outside = Sessions -- [Pid || #{pid := Pid} <- uptimerl_registry:who()],
+    Doorway = maps:with(Outside, doorway()),
+    Leaving = [Pid || {Pid, leaving} <- maps:to_list(Doorway)],
+    Waiting = [{From(Pid), maps:get(Pid, Doorway, 0), Pid} || Pid <- Outside -- Leaving],
+    Full = length(Sessions) - length(Leaving) >= MaxSessions,
+    Choice =
+        case FromHere >= PerAddress orelse length(Sessions) >= 2 * MaxSessions of
+            true -> none;
+            false when Full -> least_welcome(Origin, Waiting);
+            false -> nobody
+        end,
+    case Choice of
+        none ->
             ok = reject_full(Mode, ClientSock),
             Origins;
-        false ->
-            case start_accepted_session(Mode, ClientSock) of
-                {ok, Pid} -> Origins#{Pid => Origin};
-                error -> Origins
-            end
+        nobody ->
+            seat(Mode, ClientSock, Origin, Origins, Doorway);
+        Pid ->
+            Pid ! make_room,
+            seat(Mode, ClientSock, Origin, Origins, Doorway#{Pid => leaving})
     end.
+
+%% When each connection outside the game arrived, or that it was asked to leave.
+%% Kept beside the loop's argument, which 0.6.0 also reads after a downgrade.
+doorway() ->
+    case get(doorway) of
+        undefined -> #{};
+        Known -> Known
+    end.
+
+%% Connections that have not started to play hold a place only until someone
+%% needs it. The address with the most of them gives up its oldest. Unless that
+%% is a crowd, the oldest first gets a few seconds to come in, so that whoever
+%% knocks fastest does not win.
+least_welcome(_Origin, []) ->
+    none;
+least_welcome(Origin, Waiting) ->
+    Groups = maps:groups_from_list(fun({From, _, _}) -> From end, Waiting),
+    Most = lists:max([length(G) || G <- maps:values(Groups)]),
+    {Since, Pid} = lists:min([{At, P} || G <- maps:values(Groups), length(G) =:= Most, {_, At, P} <- G]),
+    Crowd = Most >= length(maps:get(Origin, Groups, [])) + 2,
+    Patience = application:get_env(uptimerl, doorway_ms, 5000),
+    case Crowd orelse Since =:= 0 orelse now_ms() - Since >= Patience of
+        true -> Pid;
+        false -> none
+    end.
+
+seat(Mode, ClientSock, Origin, Origins, Doorway) ->
+    case start_accepted_session(Mode, ClientSock) of
+        {ok, Pid} ->
+            _ = put(doorway, Doorway#{Pid => now_ms()}),
+            Origins#{Pid => Origin};
+        error ->
+            _ = put(doorway, Doorway),
+            Origins
+    end.
+
+now_ms() ->
+    erlang:monotonic_time(millisecond).
 
 reject_full(tcp, ClientSock) ->
     _ = gen_tcp:send(ClientSock, <<"Server full. Try again later.\r\n">>),

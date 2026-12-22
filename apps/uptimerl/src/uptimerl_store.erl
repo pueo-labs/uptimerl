@@ -10,15 +10,15 @@
 %%   {local_name, Name} the 0.4 rule, where the name is the owner. Used only
 %%                      when the operator sets trust_local_names on loopback.
 
--include("uptimerl.hrl").
-
 -export([
     start_link/0,
     enabled/0,
     load_board/0,
     save_board_post/1,
+    remove_board_posts/1,
     load_world/0,
     save_world/1,
+    request_save/1,
     create_journal/1,
     open_journal/1,
     load_journal/1,
@@ -49,6 +49,10 @@ load_board() ->
 save_board_post(Post) ->
     gen_server:cast(?MODULE, {save_board_post, Post}).
 
+-spec remove_board_posts([pos_integer()]) -> ok.
+remove_board_posts(Ids) ->
+    gen_server:cast(?MODULE, {remove_board_posts, Ids}).
+
 %% `off' when nothing is saved here. An unreadable file must not be saved over.
 -spec load_world() -> off | none | {ok, uptimerl_memory:world()} | {damaged, file:filename()} | {error, unavailable}.
 load_world() ->
@@ -57,6 +61,11 @@ load_world() ->
 -spec save_world(uptimerl_memory:world()) -> ok | {error, term()}.
 save_world(World) ->
     call({save_world, World}).
+
+%% The same without waiting. The answer arrives as a message.
+-spec request_save(uptimerl_memory:world()) -> gen_server:request_id().
+request_save(World) ->
+    gen_server:send_request(?MODULE, {save_world, World}).
 
 %% Returns the key once. It cannot be recovered from the store. The secret is
 %% hashed here, so it never enters a message, a log or the store's state.
@@ -254,19 +263,22 @@ handle_call({delete_journal, Subject}, _From, State) ->
 %% The board file is not reopened after a failure. Notice numbers restart when
 %% it could not be read, and would then overwrite older notices.
 handle_cast({save_board_post, #{id := Id} = Post}, #{enabled := true, board := Tab} = State) when Tab =/= closed ->
-    %% Keep as many notices on disk as the board shows.
-    Saved = attempt(fun() ->
+    {noreply, board_result(attempt(fun() -> put_row(Tab, {Id, Post}) end), State)};
+handle_cast({remove_board_posts, Ids}, #{enabled := true, board := Tab} = State) when Tab =/= closed ->
+    Removed = attempt(fun() ->
         maybe
-            ok ?= dets:delete(Tab, Id - ?MAX_BOARD_POSTS),
-            put_row(Tab, {Id, Post})
+            [] ?= [E || Id <- Ids, E <- [dets:delete(Tab, Id)], E =/= ok],
+            dets:sync(Tab)
+        else
+            [Error | _] -> Error
         end
     end),
-    case Saved of
-        ok -> {noreply, State};
-        {error, _} -> {noreply, fail(board, State)}
-    end;
+    {noreply, board_result(Removed, State)};
 handle_cast(_Msg, State) ->
     {noreply, State}.
+
+board_result(ok, State) -> State;
+board_result({error, _}, State) -> fail(board, State).
 
 handle_info(_Info, State) ->
     {noreply, State}.

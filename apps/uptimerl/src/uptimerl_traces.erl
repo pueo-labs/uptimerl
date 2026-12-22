@@ -9,7 +9,7 @@
 %% The owner of a mark is a journal or a live connection. Neither is saved, so
 %% after a restart a mark belongs to nobody and only a host can remove it early.
 
--export([start_link/0, arrived/0, leave/3, here/1, erase/3, erase/1, forget/2, last_left/0]).
+-export([start_link/0, arrived/0, leave/3, here/1, erase/3, erase/1, forget/2, adopt/2, last_left/0]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2, code_change/3, format_status/1]).
 
 -define(FILE_NAME, "uptimerl_marks.dat").
@@ -59,6 +59,11 @@ erase(Id) ->
 -spec forget(pid(), [uptimerl_store:subject()]) -> ok.
 forget(Pid, Subjects) ->
     gen_server:cast(?MODULE, {forget, Pid, Subjects}).
+
+%% A player's own marks stay theirs when they start or stop keeping a journal.
+-spec adopt(uptimerl_store:subject(), uptimerl_store:subject()) -> ok.
+adopt(Before, After) ->
+    gen_server:cast(?MODULE, {adopt, self(), owner(Before), owner(After)}).
 
 %% Seconds since the last person left, if anybody has.
 -spec last_left() -> none | non_neg_integer().
@@ -127,6 +132,9 @@ handle_call(last_left, _From, #{last_left := At} = State) ->
 
 handle_cast({arrived, Pid}, State) ->
     {noreply, watch(Pid, State)};
+handle_cast({adopt, Pid, Before, After}, #{marks := Marks} = State) ->
+    {noreply, State#{marks := [
+        case M of #{owner := Before} -> M#{owner := After, pid := Pid}; _ -> M end || M <- Marks]}};
 handle_cast({forget, Pid, Subjects}, State0) when is_pid(Pid) ->
     #{marks := Marks, removed := Removed} = State1 = watch(Pid, State0),
     State = State1#{removed := Removed#{Pid => true}},

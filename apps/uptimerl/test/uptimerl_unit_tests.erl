@@ -115,9 +115,9 @@ item_names_prefer_exact_over_partial_test() ->
     ?assertEqual(error, uptimerl_world_data:best_item(<<"anvil">>, Ids)).
 
 lore_topics_and_fixtures_test() ->
-    {ok, PurgeLore} = uptimerl_world_data:ask_npc(wren, <<"about purge">>),
+    {ok, PurgeLore} = uptimerl_story:ask(wren, <<"about purge">>),
     ?assertNotEqual(nomatch, binary:match(PurgeLore, <<"soft_purge">>)),
-    {unknown_topic, Topics} = uptimerl_world_data:ask_npc(wren, <<"pizza">>),
+    {unknown_topic, Topics} = uptimerl_story:ask(wren, <<"pizza">>),
     ?assert(lists:member(<<"loom">>, Topics)),
     %% Verify every fixture in every room (excluding dedicated command fixtures) has lore
     Dedicated = [<<"monolith">>, <<"board">>, <<"codex">>, <<"workbench">>, <<"observatory">>],

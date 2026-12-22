@@ -25,6 +25,9 @@ move(Name, From, Dest) ->
 
 %% OnStep runs after each step so tests can crash rooms at exact boundaries.
 -spec move(binary(), atom(), atom(), fun((step()) -> term())) -> {ok, map()} | {error, term()}.
+move(_Name, Here, Here, _OnStep) ->
+    %% Leaving would undo the entering, and the room would forget this player.
+    uptimerl_room:info(Here);
 move(Name, From, Dest, OnStep) ->
     case uptimerl_room:info(Dest) of
         {ok, Meta} ->

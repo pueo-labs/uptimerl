@@ -58,7 +58,7 @@ Display modes:
 | World and OTP | `uptime`, `chronicle`, `laws`, `inspect <law>`, `propose <law> <preset>`, `vote <yes or no>`, `withdraw`, `loom` |
 | Traces | `leave <a few words>`, `erase [number]` |
 | Journal | `journal`, `journal keep`, `journal forget`, and `resume <key> [new name]` at the name prompt |
-| Hosts only | `invite [people] [hours]`, `invites`, `revoke <number>`, `kick <player>`, `reports` |
+| Hosts only | `invite [people] [hours]`, `invites`, `revoke <number>`, `kick <player>`, `unpost <number>`, `reports` |
 | Ergonomics | `theme <plain\|green\|amber>`, `mode <standard\|compact\|reader>`, `alias`, `unalias`, `history`, `!!`, `help [topic]`, `quit` |
 
 ## Plain-text grammar for agents (`help agents`)

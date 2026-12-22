@@ -148,7 +148,7 @@ t_old_session_exit_keeps_new_namesake(_Config) ->
 t_opened_passage_survives_restart(Config) ->
     {ok, Sock} = connect_and_login(?config(port, Config), <<"Plumber">>),
     ok = send_cmd(Sock, <<"s; d; turn valve">>),
-    _ = recv_until(Sock, <<"Whispering Valve unlocks">>, 3000),
+    _ = recv_until(Sock, <<"There is now a room to the north">>, 3000),
     crash_room(sunken_cistern),
     wait_room(sunken_cistern),
     ok = send_cmd(Sock, <<"n">>),

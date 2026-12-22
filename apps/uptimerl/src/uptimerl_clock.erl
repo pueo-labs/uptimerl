@@ -98,21 +98,21 @@ do_tick(#{tick := Tick0} = State) ->
     State#{tick := Tick}.
 
 fire_world_event(relay_chime) ->
-    Msg = <<"A warm harmonic relay chime ripples across the Switchyard! Travelers feel renewed (+3 vigor).">>,
+    Msg = <<"The relay chimes. Nobody knows who put it in or how to turn it down. Everyone feels a bit better (+3 vigor).">>,
     ok = uptimerl_registry:broadcast_region(switchyard, Msg),
     ok = uptimerl_registry:notify_all_sessions({region_heal, switchyard, 3}),
-    ok = uptimerl_chronicle:record_event(<<"World event: Switchyard harmonic relay chime restored travelers.">>),
+    ok = uptimerl_chronicle:record_event(<<"The relay chimed in the Switchyard. Everyone felt a bit better.">>),
     ok;
 fire_world_event(static_surge) ->
-    Msg = <<"A phosphor static surge arcs down Clockwork Alley, crystallizing a stray ember shard on the cobblestones!">>,
+    Msg = <<"Static jumps the gutter in Clockwork Alley and leaves an ember shard on the cobbles. The Brass Automaton was facing the other way.">>,
     _ = uptimerl_room:add_item(clockwork_alley, ember_shard),
     ok = uptimerl_registry:broadcast_region(foundry, Msg),
-    ok = uptimerl_chronicle:record_event(<<"World event: Foundry static surge dropped an ember shard in Clockwork Alley.">>),
+    ok = uptimerl_chronicle:record_event(<<"Static left an ember shard in Clockwork Alley. No arrests.">>),
     ok;
 fire_world_event(dragon_rumble) ->
-    Msg = <<"A deep furnace tremor rolls up from the Furnace Crown as Vaelith shifts on her coils of brass.">>,
+    Msg = <<"The floor shakes, and dust comes down. Vaelith has turned over.">>,
     ok = uptimerl_registry:broadcast_region(cinder_vaults, Msg),
-    ok = uptimerl_chronicle:record_event(<<"World event: Furnace tremor echoed through the Cinder Vaults.">>),
+    ok = uptimerl_chronicle:record_event(<<"Vaelith turned over. The Cinder Vaults noticed.">>),
     ok;
 fire_world_event(_) ->
     {error, unknown_event}.

@@ -47,7 +47,7 @@ Use `remote` with a certificate for the name players will type:
 {tls_keyfile, "/path/to/privkey.pem"}
 ```
 
-Players connect with `pqtelnet.escript world.example 4000`, plus `--ca FILE` if your certificate comes from a private authority. One address may hold 16 places (`max_per_address`) out of 128 (`max_sessions`), and a player who is idle for 30 minutes (`idle_ms`) gives theirs up. Everyone behind one home router shares an address, so raise the limit for a larger group in one place.
+Players connect with `pqtelnet.escript world.example 4000`, plus `--ca FILE` if your certificate comes from a private authority. One address may hold 16 places (`max_per_address`) out of 128 (`max_sessions`), and a player who is idle for 30 minutes (`idle_ms`) gives theirs up. Everyone behind one home router shares an address, so raise the limit for a larger group in one place. When every place is taken, a connection that has not started to play gives way to the next one, starting with the address that holds the most of them. It first gets a few seconds to come in (`doorway_ms`, 5000), unless its address has sent a crowd. Players never give way.
 
 A remote world is always invite-only. On every start it writes a new host code to `data/host-invite.txt` (`host_invite_file`), and the host invites everyone else from inside the world. `uptimerl:invite(guest, 1, 24).` in the console does the same for one person and 24 hours. See [gatherings.md](gatherings.md).
 
@@ -152,7 +152,9 @@ Stop the server before copying the directory as a backup.
 
 **Marks** (`uptimerl_marks.dat`). A player can `leave` up to 80 characters in a room for whoever comes next. Each player has one mark in a room, a room holds five, and a mark is gone after a week. When a room is full the oldest gives way, but never in its first hour, so nobody can clear a room by coming back often. Without saving, marks live in memory. They end with the server, or earlier if its listener or invitations crash and restart. The file holds the words, the room, the time and when somebody last left, with no names. A `kick` removes what that player left on this connection, and with the same journal before, as long as the server has not restarted since. Marks that a guest without a journal left on an earlier visit stay, and a host can `erase <number>` any of them. In the console, `uptimerl_traces:erase(12)` or `uptimerl_traces:erase(all)` does the same. Settings: `mark_hours` (168), `mark_places` (5, and 0 switches marks off), `mark_wait_ms` (20000 between two marks), `mark_keep_s` (3600, how long a mark is safe from newer ones).
 
-**Journals.** Everyone starts as a guest, and a guest's progress is gone when they leave. A player who types `journal keep` gets a key, shown once. `resume <key>` at the name prompt brings the journal back, under any free name. Whoever has the key owns the journal. It also notes where the world was when they left, so it can tell them what changed. Only a hash of it is stored, so a lost key cannot be recovered. `journal forget` deletes the saved copy. Changes are written every ten seconds and when a player or the server stops, so a power cut can lose the last few seconds. A world keeps up to 1000 journals (`max_journals`).
+**Notices.** A connection can `post` three notices an hour, everyone on one invitation six, and all guests together twenty. Hosts have no limit. The board holds 100, and when it is full, whoever has the most up loses their oldest. The server knows who wrote what only until it restarts, or on a world without invitations until they reconnect. A host can `unpost <number>`, and in the console `uptimerl_chronicle:take_down(12)` does the same. A `kick` removes what that player posted on this visit.
+
+**Journals.** Everyone starts as a guest, and a guest's progress is gone when they leave. A player who types `journal keep` gets a key, shown once. `resume <key>` at the name prompt brings the journal back, under any free name. Whoever has the key owns the journal. It also notes where the world was when they left, so it can tell them what changed. Only a hash of it is stored, so a lost key cannot be recovered. `journal forget` deletes the saved copy. Changes are written every ten seconds and when a player or the server stops, so a power cut can lose the last few seconds. A world keeps up to 1000 journals (`max_journals`). One invitation can make three for each person it admits, so a single code cannot use them all up.
 
 **Journals from 0.4** belonged to whoever typed the name. They stay in the file and are ignored. To use them on a machine where you trust every user, set `{trust_local_names, true}`. The `remote` profile refuses that setting.
 
@@ -168,6 +170,9 @@ It either succeeds or refuses with a reason and leaves the world as it was. It r
 
 - The user running the world must be able to write to the installation, so this does not work with the sample service or the container. Both keep the program read-only, and replacing it ends connections.
 - A new Erlang runtime always needs a restart.
+- Moving from 0.6.0 to 0.7.0 works live, and back. The noticeboard keeps the notices it has.
 - Moving from 0.5.0 to 0.6.0 works live, and back. If saving is on, what the world remembers starts with its present laws. Moving from 0.4.0 to 0.5.0 needs a restart.
 
 CI upgrades each change to a made-up next release and back with two players connected, and checks that they keep the same process, connection and room. It also checks that every release upgrades the last published one the same way, or that its [notes](releases) name the restart it needs.
+
+To make the package yourself, run `deploy/package.sh 0.6.0 out` on the operating system it is for. It builds the checked-out commit with upgrade instructions from the version you name.

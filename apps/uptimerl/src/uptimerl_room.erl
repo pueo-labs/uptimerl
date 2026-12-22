@@ -2,6 +2,10 @@
 
 -behaviour(gen_server).
 
+%% How many things may lie about besides what belongs here. Everyone arrives with
+%% something to drop, so without a limit a floor only ever fills up.
+-define(MAX_LEFT, 30).
+
 -export([
     start_link/1,
     enter/3,
@@ -269,11 +273,11 @@ handle_call({take_item, Query}, _From, #{items := Items} = State) ->
             {reply, {error, not_found}, State}
     end;
 
-handle_call({drop_item, ItemId}, _From, #{items := Items} = State) ->
-    {reply, ok, State#{items := [ItemId | Items]}};
+handle_call({drop_item, ItemId}, _From, State) ->
+    {reply, ok, put_down(ItemId, State)};
 
-handle_call({add_item, ItemId}, _From, #{items := Items} = State) ->
-    {reply, ok, State#{items := [ItemId | Items]}};
+handle_call({add_item, ItemId}, _From, State) ->
+    {reply, ok, put_down(ItemId, State)};
 
 handle_call({parapet_drop, PlayerName, ItemId}, _From, #{tags := Tags, exits := Exits, players := Players} = State) ->
     case lists:member(parapet, Tags) of
@@ -407,6 +411,19 @@ code_change(_OldVsn, #{schema_vsn := 2} = State, v1) ->
 code_change(_OldVsn, State, _Extra) ->
     {ok, State}.
 
+%% Newest first, so the last thing that does not belong here has lain longest.
+put_down(ItemId, #{items := Items, seed_items := Seeds, players := Players} = State) ->
+    Now = [ItemId | Items],
+    Left = lists:reverse(Now) -- Seeds,
+    case lists:sublist(Left, max(0, length(Left) - ?MAX_LEFT)) of
+        [] ->
+            State#{items := Now};
+        Swept ->
+            What = case Swept of [One] -> item_name(One); _ -> <<"a whole heap of things">> end,
+            notify_players(Players, dim, <<"The floor is full, so whatever has been there longest is swept away: ", What/binary, ".">>),
+            State#{items := lists:reverse(lists:reverse(Now) -- Swept)}
+    end.
+
 drop_monitors(Name, Mons) ->
     maps:filter(
         fun
@@ -428,7 +445,7 @@ room_meta(State) ->
         title => maps:get(title, State),
         exits => maps:get(exits, State),
         tags => maps:get(tags, State),
-        fixtures => maps:get(fixtures, State),
+        fixtures => as_written(fixtures, State),
         coords => maps:get(coords, State),
         incarnation => maps:get(incarnation, State),
         schema_vsn => maps:get(schema_vsn, State),
@@ -458,9 +475,9 @@ build_view(State, HasLight) ->
         id => maps:get(id, State),
         region => maps:get(region, State),
         title => maps:get(title, State),
-        desc => maps:get(desc, State),
+        desc => as_written(desc, State),
         exits => maps:get(exits, State),
-        fixtures => maps:get(fixtures, State),
+        fixtures => as_written(fixtures, State),
         items => Items,
         mobs => MobLabels,
         players => lists:sort(maps:keys(maps:get(players, State))),
@@ -468,6 +485,17 @@ build_view(State, HasLight) ->
         dark => IsDark,
         incarnation => maps:get(incarnation, State)
     }.
+
+%% Read from the world data each time, so a live upgrade reaches every room at once.
+as_written(Field, #{id := Id} = State) ->
+    Written = case Id of
+        loom_sanctum -> {ok, uptimerl_world_data:loom_sanctum_spec()};
+        _ -> uptimerl_world_data:room_spec(Id)
+    end,
+    case Written of
+        {ok, #{Field := Current}} -> Current;
+        error -> maps:get(Field, State)
+    end.
 
 format_mob_presence(MobId, MobName) ->
     Inc = uptimerl_chronicle:incarnation(mob, MobId),

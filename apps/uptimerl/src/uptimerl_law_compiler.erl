@@ -196,75 +196,75 @@ source_for(_, _, _) ->
 
 gravity_params(normal) ->
     {ok, 1.0, 24, "Standard earthbound pull (1.0x). Carry limit is 24 stones.",
-     "The ground settles into familiar weight. Gravity is now version ~p (~p)."};
+     "Everyone stands normally, as if they had been doing it all along. Gravity is now version ~p (~p)."};
 gravity_params(low_g) ->
     {ok, 0.35, 48, "Buoyant low gravity (0.35x). Dust motes drift and carry limit doubles to 48 stones.",
-     "The air feels lighter and dust rises off the floor. Gravity is now version ~p (~p)."};
+     "Everyone is two inches off the floor and pretending not to be. Gravity is now version ~p (~p)."};
 gravity_params(heavy_g) ->
     {ok, 2.0, 14, "Crushing high gravity (2.0x). Dropped items hit twice as hard; carry limit shrinks to 14 stones.",
-     "Every boot sole presses deep into the stone. Gravity is now version ~p (~p)."};
+     "Every hat in town sits down harder. Gravity is now version ~p (~p)."};
 gravity_params(_) ->
     error.
 
 weather_params(clear) ->
     {ok, 0, "Clear phosphor skies above the Switchyard. Calm air and crisp visibility.",
      "A cool, clear breeze hums softly through the copper relay wires overhead.",
-     "The sky clears to a steady glow. Weather is now version ~p (~p)."};
+     "The sky clears, and has the nerve to look innocent. Weather is now version ~p (~p)."};
 weather_params(amber_fog) ->
     {ok, 1, "Dense amber fog curls across outdoor plazas and towers.",
-     "Thick amber mist drifts past the lanterns, softening distant silhouettes.",
-     "Warm amber fog rolls across the rooftops. Weather is now version ~p (~p)."};
+     "The fog is thick and amber. Somebody waves at a lamp post, just in case.",
+     "Fog rolls in. It looks expensive. Weather is now version ~p (~p)."};
 weather_params(static_storm) ->
     {ok, 2, "Crackling green-amber static storms lash outdoor towers and bridges.",
-     "A whip of phosphor lightning snaps across the copper towers overhead!",
-     "Static crackles on every brass rail! Weather is now version ~p (~p)."};
+     "Lightning hits the tallest thing in town, which has asked it not to.",
+     "Everyone's hair stands up at once, like an audience. Weather is now version ~p (~p)."};
 weather_params(_) ->
     error.
 
 combat_params(classic) ->
     {ok, 1.5, 1.0, 75, 10, "Balanced sparring rules: reliable hits and steady armor mitigation.",
-     "Steel rings true and steady. Combat is now version ~p (~p)."};
+     "Swords go back to hurting the usual amount. Combat is now version ~p (~p)."};
 combat_params(brutal) ->
     {ok, 2.2, 1.4, 55, 15, "Brutal arena rules: vicious blows and fierce dragon breath.",
-     "The air sharpens with iron tension. Combat is now version ~p (~p)."};
+     "Everything sharp just got sharper. Nobody admits to asking for this. Combat is now version ~p (~p)."};
 combat_params(gentle) ->
     {ok, 1.2, 0.7, 95, 5, "Merciful sparring rules: softer blows and easy retreat.",
-     "A calm restraint settles over every blade. Combat is now version ~p (~p)."};
+     "Swords are now more of a suggestion. Combat is now version ~p (~p)."};
 combat_params(_) ->
     error.
 
 economy_params(steady) ->
     {ok, 1.0, 0.5, "Steady Switchyard trade: list prices at 1.0x, buyback at 50%.",
-     "Ledgers click into equilibrium. Economy is now version ~p (~p)."};
+     "Prices settle at merely annoying. Economy is now version ~p (~p)."};
 economy_params(boom) ->
     {ok, 0.75, 0.75, "Foundry surplus: merchant goods discounted to 0.75x and generous buybacks.",
-     "Convoys arrive at the Arcade and prices tumble! Economy is now version ~p (~p)."};
+     "Everything is cheap. Everyone is suspicious. Economy is now version ~p (~p)."};
 economy_params(scarcity) ->
     {ok, 1.6, 0.4, "Supply squeeze: prices surge to 1.6x while merchants hoard coin.",
-     "Chalkboards flip upward across the stalls. Economy is now version ~p (~p)."};
+     "Prices go up. The ale is the same ale. Economy is now version ~p (~p)."};
 economy_params(_) ->
     error.
 
 speech_params(clear) ->
     {ok, false, true, "says", "Clear acoustics; cavern echoes ring in sunken chambers; shouts carry.",
-     "Voices carry cleanly through the halls. Speech is now version ~p (~p)."};
+     "You can hear everyone clearly again. It's a mixed blessing. Speech is now version ~p (~p)."};
 speech_params(cavern_echo) ->
     {ok, true, true, "echoes", "Resonant acoustics: every room rings with a lingering echo.",
-     "Every stone wall begins to ring with resonance. Speech is now version ~p (~p)."};
+     "Every wall now repeats what you say, and it sounded better the first time. Speech is now version ~p (~p)."};
 speech_params(whisper_hush) ->
     {ok, false, false, "murmurs", "Hushed acoustics: voices drop to murmurs and shouts stay inside the room.",
-     "A soft velvet hush settles over the air. Speech is now version ~p (~p)."};
+     "The whole town is using its indoor voice. Speech is now version ~p (~p)."};
 speech_params(_) ->
     error.
 
 time_params(standard) ->
     {ok, cycle, 1, "Steady four-phase clock (dawn, day, dusk, night); lanterns burn 1 drop per tick.",
-     "The Switchyard pendulum ticks evenly. Time is now version ~p (~p)."};
+     "Time is one thing after another again. Time is now version ~p (~p)."};
 time_params(twilight) ->
     {ok, dusk, 0, "Perpetual amber twilight; lantern oil pauses its burn.",
-     "The horizon freezes in eternal amber dusk. Time is now version ~p (~p)."};
+     "It's evening now. It'll be evening until somebody says otherwise. Time is now version ~p (~p)."};
 time_params(swift) ->
     {ok, swift_cycle, 2, "Accelerated clock; phases race by and lanterns burn 2 drops per tick.",
-     "Clock hands spin faster across the Switchyard! Time is now version ~p (~p)."};
+     "The clocks are in a hurry and won't say why. Time is now version ~p (~p)."};
 time_params(_) ->
     error.

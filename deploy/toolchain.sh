@@ -19,8 +19,13 @@ if [ ! -x "$OTP_DIR/bin/erl" ]; then
     (cd "$OTP_DIR" && ./Install -minimal "$OTP_DIR")
 fi
 
-export PATH="$OTP_DIR/bin:$PATH"
-if ! "$DIR/bin/rebar3" version 2>/dev/null | grep -qF "$REBAR3"; then
+# A new version needs its checksum here. It is on the rebar3 release page.
+case "$REBAR3" in
+    3.28.1) REBAR3_SHA=e4946e0906c5116dc2fabf80ea4831adab69137b43c8aa1aed719d2e91093122 ;;
+    *) echo "toolchain.sh has no checksum for rebar3 $REBAR3" >&2; exit 1 ;;
+esac
+if ! echo "$REBAR3_SHA  $DIR/bin/rebar3" | sha256sum -c --status - 2>/dev/null; then
     curl -fsSL "https://github.com/erlang/rebar3/releases/download/$REBAR3/rebar3" -o "$DIR/bin/rebar3"
+    echo "$REBAR3_SHA  $DIR/bin/rebar3" | sha256sum -c -
     chmod +x "$DIR/bin/rebar3"
 fi

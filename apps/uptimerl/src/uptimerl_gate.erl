@@ -16,6 +16,9 @@
     invites/0,
     revoke/1,
     kick/1,
+    party/0,
+    may_keep/0,
+    kept/0,
     report/3,
     reports/0
 ]).
@@ -26,6 +29,7 @@
 -type role() :: guest | host.
 
 -define(MAX_INVITES, 200).
+-define(JOURNALS_A_SEAT, 3).
 -define(MAX_REPORTS, 50).
 -define(MAX_REPORTS_EACH, 5).
 
@@ -66,6 +70,20 @@ revoke(Id) ->
 -spec kick(pid()) -> {ok, withdrawn | {shared, pos_integer()} | no_invitation} | {error, unavailable}.
 kick(Pid) ->
     call({kick, Pid}).
+
+%% What stays the same when the calling session comes back: its invitation.
+-spec party() -> host | {invitation, pos_integer()} | pid() | {error, unavailable}.
+party() ->
+    call(party).
+
+%% One code must not fill the disk with journals by coming back again and again.
+-spec may_keep() -> boolean() | {error, unavailable}.
+may_keep() ->
+    call(may_keep).
+
+-spec kept() -> ok.
+kept() ->
+    gen_server:cast(?MODULE, {kept, self()}).
 
 -spec report(binary(), binary(), binary()) -> ok | {error, too_many | unavailable}.
 report(From, About, Reason) ->
@@ -170,6 +188,19 @@ handle_call({kick, Pid}, _From, #{invites := Invites, seats := Taken} = State) -
                 _ -> {reply, {ok, withdrawn}, State#{invites := maps:remove(Id, Invites)}}
             end
     end;
+handle_call(party, {Pid, _}, State) ->
+    Party = case invitation(Pid, State) of
+        {_, #{role := host}} -> host;
+        {Id, _} -> {invitation, Id};
+        none -> Pid
+    end,
+    {reply, Party, State};
+handle_call(may_keep, {Pid, _}, State) ->
+    May = case invitation(Pid, State) of
+        {_, #{role := guest, seats := Seats} = Invite} -> maps:get(kept, Invite, 0) < Seats * ?JOURNALS_A_SEAT;
+        _ -> true
+    end,
+    {reply, May, State};
 handle_call({report, From, About, Reason}, {Pid, _}, #{reports := Reports} = State) ->
     case length([R || #{pid := P} = R <- Reports, P =:= Pid]) < ?MAX_REPORTS_EACH of
         true ->
@@ -184,6 +215,11 @@ handle_call(reports, _From, #{reports := Reports} = State) ->
     Now = now_s(),
     {reply, [maps:put(minutes_ago, (Now - At) div 60, maps:without([at, pid, by], R)) || #{at := At} = R <- Reports], State}.
 
+handle_cast({kept, Pid}, #{invites := Invites} = State) ->
+    case invitation(Pid, State) of
+        {Id, Invite} -> {noreply, State#{invites := Invites#{Id := Invite#{kept => maps:get(kept, Invite, 0) + 1}}}};
+        none -> {noreply, State}
+    end;
 handle_cast(_Msg, State) ->
     {noreply, State}.
 
@@ -201,6 +237,12 @@ code_change(_OldVsn, State, _Extra) ->
 add(Role, Seats, Expires, Hash, #{next := Id, invites := Invites} = State) ->
     Invite = #{role => Role, seats => Seats, expires => Expires, hash => Hash},
     {Id, State#{next := Id + 1, invites := Invites#{Id => Invite}}}.
+
+invitation(Pid, #{invites := Invites, seats := Taken}) ->
+    case [{Id, I} || {P, Id} <- maps:values(Taken), P =:= Pid, #{Id := I} <- [Invites]] of
+        [Found | _] -> Found;
+        [] -> none
+    end.
 
 inside(Id, #{seats := Taken}) ->
     [Pid || {Pid, I} <- maps:values(Taken), I =:= Id].
@@ -233,6 +275,7 @@ hours_left(At) -> max(0, (At - now_s() + 3599) div 3600).
 remove(Pid) ->
     Subjects = [S || #{pid := P, subject := S} <- uptimerl_registry:who(), P =:= Pid, S =/= guest],
     ok = uptimerl_traces:forget(Pid, Subjects),
+    ok = uptimerl_chronicle:forget(Pid),
     Pid ! removed_by_host,
     ok.
 

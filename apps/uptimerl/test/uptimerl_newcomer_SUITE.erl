@@ -127,6 +127,9 @@ t_plain_phrases_work(Config) ->
         {<<"talk to vex about golem">>, <<"olem">>},
         {<<"talk vex: harmonic key?">>, <<"Harmonic Key">>},
         {<<"talk wren">>, <<"Archivist Wren is usually in The Law Hall.">>},
+        {<<"what is this place?">>, <<"there is a town inside it now">>},
+        {<<"what's the deal with this place, anyway?">>, <<"To leave, type: quit">>},
+        {<<"what is this">>, <<"told it never to stop">>},
         {<<"help">>, <<"New here? Type: hint">>},
         {<<"help all">>, <<"extinguish <item>">>},
         {<<"help swordplay">>, <<"There is no help on that.">>}

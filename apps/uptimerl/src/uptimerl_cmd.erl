@@ -46,6 +46,7 @@
     | withdraw
     | {leave, binary()}
     | {erase, binary()}
+    | {unpost, binary()}
     | {inspect, binary()}
     | {attune, binary(), binary()}
     | loom
@@ -324,6 +325,7 @@ dispatch(<<"ring">>, Arg) -> {ring, thing(Arg)};
 dispatch(<<"rest">>, _) -> rest;
 dispatch(<<"board">>, _) -> board;
 dispatch(<<"post">>, Arg) -> parse_post(Arg);
+dispatch(<<"unpost">>, Arg) -> {unpost, Arg};
 dispatch(<<"library">>, _) -> library;
 dispatch(<<"books">>, _) -> library;
 dispatch(<<"read">>, Arg) -> {read, Arg};
@@ -443,7 +445,7 @@ known_verbs() ->
         <<"look">>, <<"north">>, <<"south">>, <<"east">>, <<"west">>, <<"up">>, <<"down">>,
         <<"map">>, <<"atlas">>, <<"where">>, <<"exits">>, <<"weather">>, <<"time">>,
         <<"say">>, <<"emote">>, <<"shout">>, <<"tell">>, <<"reply">>, <<"follow">>, <<"unfollow">>, <<"who">>,
-        <<"mute">>, <<"unmute">>, <<"report">>, <<"invite">>, <<"invites">>, <<"revoke">>, <<"kick">>, <<"reports">>,
+        <<"mute">>, <<"unmute">>, <<"report">>, <<"invite">>, <<"invites">>, <<"revoke">>, <<"kick">>, <<"unpost">>, <<"reports">>,
         <<"uptime">>, <<"chronicle">>, <<"hall">>, <<"laws">>, <<"trian">>, <<"inspect">>, <<"attune">>, <<"propose">>, <<"vote">>, <<"withdraw">>, <<"leave">>, <<"erase">>, <<"loom">>, <<"beam">>,
         <<"inventory">>, <<"status">>, <<"quests">>, <<"deeds">>, <<"hint">>, <<"get">>, <<"drop">>,
         <<"examine">>, <<"compare">>, <<"equip">>, <<"unequip">>, <<"use">>, <<"light">>,

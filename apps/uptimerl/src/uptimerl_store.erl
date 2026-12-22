@@ -6,7 +6,9 @@
 %% name, which is only what other players see:
 %%
 %%   guest              nothing is loaded or saved
-%%   {journal, Id}      proven by a journal key; only the key's hash is stored
+%%   {journal, Id}      proven by a journal key; only the key's hash is stored.
+%%                      An Id starting with ssh- is itself the hash of a key
+%%                      that the player's SSH client proved it holds
 %%   {local_name, Name} the 0.4 rule, where the name is the owner. Used only
 %%                      when the operator sets trust_local_names on loopback.
 
@@ -20,6 +22,7 @@
     load_world/0,
     save_world/1,
     create_journal/1,
+    create_journal/2,
     open_journal/1,
     load_journal/1,
     save_journal/2,
@@ -66,6 +69,15 @@ create_journal(Journal) ->
     Secret = binary:encode_hex(crypto:strong_rand_bytes(16), lowercase),
     case call({create_journal, Id, hash(Secret), Journal}) of
         ok -> {ok, {journal, Id}, <<Id/binary, "-", Secret/binary>>};
+        {error, _} = Err -> Err
+    end.
+
+%% For an owner the connection has already proved. The random hash belongs to no
+%% typed key, so nobody can open this journal by typing one.
+-spec create_journal(binary(), map()) -> {ok, subject()} | {error, disabled | full | exists | term()}.
+create_journal(Owner, Journal) ->
+    case call({create_journal, Owner, crypto:strong_rand_bytes(32), Journal}) of
+        ok -> {ok, {journal, Owner}};
         {error, _} = Err -> Err
     end.
 
@@ -140,7 +152,7 @@ with_journals(Fun, #{journals := closed} = State) ->
     end;
 with_journals(Fun, #{journals := Tab} = State) ->
     case attempt(fun() -> Fun(Tab) end) of
-        {error, Known} = Reply when Known =:= full; Known =:= unknown_key ->
+        {error, Known} = Reply when Known =:= full; Known =:= exists; Known =:= unknown_key ->
             {reply, Reply, State};
         {error, _} ->
             {reply, {error, unavailable}, fail(journals, State)};
@@ -186,7 +198,9 @@ handle_call({create_journal, Id, Hash, Journal}, _From, State) ->
     Max = application:get_env(uptimerl, max_journals, 1000),
     with_journals(
         fun(Tab) ->
-            case dets:info(Tab, size) of
+            case dets:member(Tab, {journal, Id}) orelse dets:info(Tab, size) of
+                true ->
+                    {error, exists};
                 N when is_integer(N), N < Max ->
                     put_row(Tab, {{journal, Id}, #{hash => Hash, journal => Journal}});
                 N when is_integer(N) ->

@@ -24,11 +24,12 @@ profile() ->
 
 init([]) ->
     %% The profile check allows only loopback, default {127,0,0,1}, unless the
-    %% operator chose the remote profile.
+    %% operator chose the remote profile, or an address for the ssh profile.
     case uptimerl_config:load() of
         {ok, #{transport := Mode, profile := Profile} = Config} ->
             case uptimerl_transport:listen(Mode, Config) of
                 {ok, ListenSock} ->
+                    ok = announce(Mode),
                     {ok, BoundAddr} = uptimerl_transport:sockname(Mode, ListenSock),
                     {ok, #{
                         mode => Mode,
@@ -43,6 +44,12 @@ init([]) ->
         {error, Msg} ->
             {stop, {setup, Msg}}
     end.
+
+%% Players compare this with what their client shows on the first visit.
+announce(ssh) ->
+    logger:notice("SSH host key fingerprint, for your invitations: ~ts", [uptimerl_ssh:fingerprint()]);
+announce(_) ->
+    ok.
 
 start_acceptor(Mode, ListenSock) ->
     spawn_link(?MODULE, accept_loop, [Mode, ListenSock, #{}]).
@@ -96,7 +103,8 @@ admit(Mode, ClientSock, Origins) ->
     MaxSessions = application:get_env(uptimerl, max_sessions, 128),
     Origin = uptimerl_transport:origin(Mode, ClientSock),
     FromHere = length([Pid || {Pid, O} <- maps:to_list(Origins), O =:= Origin]),
-    Current = proplists:get_value(active, supervisor:count_children(uptimerl_session_sup)),
+    %% An ssh connection has no session before its login, but it takes a place.
+    Current = max(map_size(Origins), proplists:get_value(active, supervisor:count_children(uptimerl_session_sup))),
     case Current >= MaxSessions orelse FromHere >= PerAddress of
         true ->
             ok = reject_full(Mode, ClientSock),
@@ -115,6 +123,8 @@ reject_full(tcp, ClientSock) ->
 reject_full(Mode, ClientSock) ->
     uptimerl_transport:discard(Mode, ClientSock).
 
+start_accepted_session(ssh, ClientSock) ->
+    uptimerl_ssh:admit(ClientSock);
 start_accepted_session(Mode, ClientSock) ->
     case uptimerl_session_sup:start_session(Mode, ClientSock) of
         {ok, Pid} ->

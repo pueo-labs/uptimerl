@@ -6,13 +6,15 @@
 %%   secure  (default) authenticated hybrid TLS 1.3 on loopback
 %%   retro   unencrypted Telnet on loopback, chosen explicitly
 %%   remote  authenticated hybrid TLS 1.3 on an address the operator picks
+%%   ssh     hybrid SSH for ordinary SSH clients, in place of TLS. Loopback
+%%           unless the operator picks an address
 
 -include("uptimerl.hrl").
 
 -export([load/0, limits/0, invites/0]).
 -export_type([config/0, profile/0]).
 
--type profile() :: secure | retro | remote.
+-type profile() :: secure | retro | remote | ssh.
 -type config() :: #{
     profile := profile(),
     transport := uptimerl_transport:mode(),
@@ -29,8 +31,8 @@ load() ->
         fun() -> check_legacy(env(transport, undefined)) end,
         fun() -> check_profile(Profile) end,
         fun() -> check_address(Profile, Ip) end,
-        fun() -> check_local_names(Profile, env(trust_local_names, false)) end,
-        fun() -> check_invites(Profile, env(invites, Profile =:= remote)) end,
+        fun() -> check_local_names(open(Profile, Ip), env(trust_local_names, false)) end,
+        fun() -> check_invites(Profile, open(Profile, Ip), env(invites, open(Profile, Ip))) end,
         fun() -> check_groups(Profile) end
     ],
     case first_error(Checks) of
@@ -54,7 +56,15 @@ load() ->
 %% Whether players need an invitation. Always true for a remote world.
 -spec invites() -> boolean().
 invites() ->
-    env(invites, env(profile, secure) =:= remote).
+    env(invites, open()).
+
+%% Whether other machines can reach this world.
+open() ->
+    open(env(profile, secure), env(listen_ip, ?DEFAULT_LISTEN_IP)).
+
+open(remote, _Ip) -> true;
+open(ssh, Ip) -> not is_loopback(Ip);
+open(_, _) -> false.
 
 %% Strangers can reach a remote world, so one address may not hold every place
 %% and an idle player gives theirs up. Integers sort below the atom infinity,
@@ -62,13 +72,14 @@ invites() ->
 -spec limits() -> #{per_address := timeout(), idle_ms := timeout()}.
 limits() ->
     {PerAddress, IdleMs} =
-        case env(profile, secure) of
-            remote -> {16, 30 * 60 * 1000};
-            _ -> {infinity, infinity}
+        case open() of
+            true -> {16, 30 * 60 * 1000};
+            false -> {infinity, infinity}
         end,
     #{per_address => env(max_per_address, PerAddress), idle_ms => env(idle_ms, IdleMs)}.
 
 transport(retro) -> tcp;
+transport(ssh) -> ssh;
 transport(_) -> pq_tls.
 
 first_error([]) -> ok;
@@ -83,12 +94,12 @@ first_error([Check | Rest]) ->
 check_legacy(undefined) ->
     ok;
 check_legacy(_) ->
-    {error, <<"The 'transport' setting was replaced in 0.5.0. Remove it and set 'profile' to secure, retro or remote. See docs/operations.md.">>}.
+    {error, <<"The 'transport' setting was replaced in 0.5.0. Remove it and set 'profile' to secure, retro, remote or ssh. See docs/operations.md.">>}.
 
-check_profile(P) when P =:= secure; P =:= retro; P =:= remote -> ok;
-check_profile(P) -> err("Unknown profile ~p. Use secure, retro or remote.", [P]).
+check_profile(P) when P =:= secure; P =:= retro; P =:= remote; P =:= ssh -> ok;
+check_profile(P) -> err("Unknown profile ~p. Use secure, retro, remote or ssh.", [P]).
 
-check_address(remote, Ip) ->
+check_address(Profile, Ip) when Profile =:= remote; Profile =:= ssh ->
     case inet:is_ip_address(Ip) of
         true -> ok;
         false -> err("listen_ip ~p is not an IP address tuple.", [Ip])
@@ -99,29 +110,31 @@ check_address(Profile, Ip) ->
         false -> err("The ~p profile listens on loopback only, not ~p. Use the remote profile to accept other machines.", [Profile, Ip])
     end.
 
-check_local_names(remote, true) ->
-    {error, <<"trust_local_names lets anyone open a journal by typing its name, so the remote profile refuses it. Players keep journals with 'journal keep' instead.">>};
+check_local_names(true, true) ->
+    {error, <<"trust_local_names lets anyone open a journal by typing its name, so a world open to other machines, such as the remote profile, refuses it. Players keep journals with 'journal keep' instead.">>};
 check_local_names(_, _) ->
     ok.
 
-check_invites(remote, false) ->
+check_invites(_, true, false) ->
     {error, <<"A remote world is always invite-only. Remove the 'invites' setting.">>};
-check_invites(retro, true) ->
+check_invites(retro, _, true) ->
     {error, <<"Invitation codes would travel unencrypted in the retro profile. Use secure or remote for an invite-only world.">>};
-check_invites(_, Invites) when is_boolean(Invites) ->
+check_invites(_, _, Invites) when is_boolean(Invites) ->
     ok;
-check_invites(_, Other) ->
+check_invites(_, _, Other) ->
     err("invites must be true or false, not ~p.", [Other]).
 
 check_groups(retro) ->
     ok;
+check_groups(ssh) ->
+    uptimerl_ssh:ready(env(identity_dir, "data/identity"));
 check_groups(_) ->
     case uptimerl_transport:pq_supported() of
         true -> ok;
         false -> {error, <<"This Erlang build cannot negotiate x25519mlkem768. Install Erlang/OTP 29 with OpenSSL 3.5 or newer. The server will not fall back to a weaker key exchange.">>}
     end.
 
-tls_options(retro) ->
+tls_options(Profile) when Profile =:= retro; Profile =:= ssh ->
     {ok, []};
 tls_options(Profile) ->
     case {env(tls_certfile, undefined), env(tls_keyfile, undefined), Profile} of

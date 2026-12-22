@@ -283,6 +283,15 @@ on_info({leader_moved, LeaderName, Dir, DestRoom}, #{phase := playing, following
             {noreply, State}
     end;
 
+on_info({seam_witnessed, mob, paradox_golem, Num}, #{phase := playing, room := tinker_workshop, walk := Walk} = State)
+        when Walk =:= going; Walk =:= shown ->
+    Told = <<"Hint: That was real. The golem's process crashed, and the supervisor watching it started a new one, its number ",
+        (integer_to_binary(Num))/binary, ". You, your connection and everything else kept running. "
+        "Type 'loom' to see every process here, or 'hint' for a quest.">>,
+    send_raw(State, "\r\n"),
+    send_line(State, accent, Told),
+    send_raw(State, prompt(State)),
+    {noreply, grant_deed(seam_witness, State#{witnessed_seam := true, walk := done})};
 on_info({seam_witnessed, _Kind, _Id, _Num}, #{phase := playing} = State) ->
     {noreply, grant_deed(seam_witness, State#{witnessed_seam := true})};
 
@@ -465,7 +474,7 @@ login_subject(_Name, #{resuming := Subject}) ->
 login_as(Name, State) ->
     case valid_name(Name) andalso (not uptimerl_world_data:reserved_name(Name) orelse reserved) of
         false ->
-            send_raw(State, "Invalid name. Use 1-20 ASCII letters, digits, '_' or '-': "),
+            send_raw(State, ["Invalid name. Use 1-20 ASCII letters, digits, '_' or '-', and no spaces.", name_idea(Name), "\r\nEnter your name: "]),
             {retry, State};
         reserved ->
             send_raw(State, "That name belongs to the world. Choose another name: "),
@@ -518,6 +527,14 @@ enter_world(Name, Badge, State) ->
     ok = show_room(State2, false),
     send_raw(State2, prompt(State2)),
     State2.
+
+%% Only letters that would be accepted are repeated back.
+name_idea(Typed) ->
+    Words = re:split(Typed, "[^A-Za-z0-9_-]+", [{return, binary}]),
+    case [W || W <- Words, valid_name(W), not uptimerl_world_data:reserved_name(W)] of
+        [Idea | _] -> [" For example: ", Idea];
+        [] -> []
+    end.
 
 valid_name(Bin) when byte_size(Bin) >= 1, byte_size(Bin) =< 20 ->
     lists:all(
@@ -592,7 +609,7 @@ exec_cmd({move, Dir}, #{room := CurRoom, name := Name} = State) ->
                             UseBrief = maps:get(brief, NextState, false) andalso AlreadyVisited,
                             ok = show_room(NextState, UseBrief),
                             maybe_gravity_stair_note(Meta, NextState),
-                            {continue, NextState};
+                            {continue, arrived(NextState)};
                         {error, _} ->
                             DirBin = atom_to_binary(Dir, utf8),
                             send_line(State, alert, <<"The room to the ", DirBin/binary,
@@ -956,7 +973,8 @@ exec_cmd(trian, State) ->
     send_line(State, dim, <<"This was only a comparison. Nothing was changed.">>),
     {continue, State};
 
-exec_cmd({inspect, Target}, State) ->
+exec_cmd({inspect, Target0}, State) ->
+    [Target | _] = binary:split(string:trim(Target0), <<" ">>),
     Mod = resolve_law_atom(Target),
     case uptimerl_law_mgr:inspect_law(Mod) of
         {ok, #{module := M, vsn := Vsn, profile := Prof, describe := Desc, presets := Presets}} ->
@@ -1339,7 +1357,8 @@ exec_cmd({craft, Query}, #{room := Room, inventory := Inv} = State) ->
                                             {continue, grant_deed(artisan, State#{inventory := [ItemId | RestInv]})}
                                     end;
                                 error ->
-                                    send_line(State, dim, <<"Missing ingredients. Type 'recipes' to check what is required.">>),
+                                    Missing = [item_display(I) || I <- Ings -- Inv],
+                                    send_line(State, dim, iolist_to_binary(["You still need: ", lists:join(", ", Missing), "."])),
                                     {continue, State}
                             end
                     end
@@ -2283,20 +2302,46 @@ do_combat_action(Target, IsFeint, #{room := Room, name := Name, hp := Hp, max_hp
 
 %% A newcomer's first hints lead to one real restart. Anyone who has started
 %% something else, or has seen one, gets the usual hints.
-next_hint(#{walk := done} = State) ->
-    {compute_context_hint(State), State};
-next_hint(#{witnessed_seam := true, walk := shown} = State) ->
-    {<<"That was real. The golem's process crashed, and the supervisor watching it started a new one. "
-       "You, your connection and everything else kept running. Type 'loom' again: only the golem's process id "
-       "and number changed. Then 'hint' for a quest.">>, State#{walk := done}};
-next_hint(#{room := tinker_workshop, witnessed_seam := false, quests := #{tavern := not_started}} = State) ->
-    {<<"Every creature here is a running process. Type 'loom' and find paradox_golem: note its process id and "
-       "'inc' number. Then break it: 'poke golem'. Then 'hint'.">>, State#{walk := shown}};
-next_hint(#{room := ?START_ROOM, witnessed_seam := false, walk := new, quests := #{tavern := not_started}, deeds := []} = State) ->
-    {<<"This world breaks and repairs itself while you stand in it. See it happen: type 's; w' to walk to the "
-       "Tinker's Workshop, then 'hint'.">>, State};
+next_hint(#{room := Room, walk := Walk, witnessed_seam := false, quests := #{tavern := not_started}, deeds := Deeds} = State)
+        when Walk =/= done, (Deeds =:= [] orelse Deeds =:= [first_steps]) ->
+    case path_to(tinker_workshop, Room) of
+        {ok, []} ->
+            {<<"This is the place. Every creature here is a running process, and this golem is wired to crash. "
+               "Break it: type 'poke golem'.">>, State#{walk := shown}};
+        {ok, Steps} when length(Steps) =< 5 ->
+            Keys = lists:join(<<"; ">>, [binary:part(atom_to_binary(D), 0, 1) || D <- Steps]),
+            {iolist_to_binary(["This world breaks and repairs itself while you stand in it. See it happen in the "
+                "Tinker's Workshop. To walk there, type '", Keys, "'."]), State#{walk := going}};
+        _ ->
+            {compute_context_hint(State), State}
+    end;
 next_hint(State) ->
     {compute_context_hint(State), State}.
+
+%% Someone who asked for the walk is told what to do when they get there.
+arrived(#{walk := going, room := tinker_workshop} = State) ->
+    case next_hint(State) of
+        {Hint, #{walk := shown} = Next} ->
+            send_line(State, accent, <<"Hint: ", Hint/binary>>),
+            Next;
+        _ ->
+            State#{walk := done}
+    end;
+arrived(State) ->
+    State.
+
+%% The shortest way through exits that are open now.
+path_to(Goal, From) ->
+    path_to(Goal, [{From, []}], [From]).
+
+path_to(_Goal, [], _Seen) ->
+    error;
+path_to(Goal, [{Goal, Steps} | _], _Seen) ->
+    {ok, lists:reverse(Steps)};
+path_to(Goal, [{Room, Steps} | Queue], Seen) ->
+    Exits = case uptimerl_room:info(Room) of {ok, #{exits := E}} -> E; {error, _} -> #{} end,
+    Next = [{To, [Dir | Steps]} || {Dir, To} <- lists:sort(maps:to_list(Exits)), not lists:member(To, Seen)],
+    path_to(Goal, Queue ++ Next, [To || {To, _} <- Next] ++ Seen).
 
 compute_context_hint(#{quests := Q, deeds := Deeds, lantern_lit := Lit} = State) ->
     HasLantern = has_item(brass_lantern, State),

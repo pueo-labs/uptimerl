@@ -302,7 +302,7 @@ mobs() ->
             armor => 5,
             shop => [],
             greeting => <<"The Paradox Golem vibrates at an alarming pitch. 'DIVIDE BY ZERO? POKE ME TO TEST THE LOOM.'">>,
-            desc => <<"A jittery brass-and-slate construct wired to divide by zero when poked, demonstrating supervised recovery.">>
+            desc => <<"A jittery brass-and-slate construct wired to divide by zero when poked, demonstrating supervised recovery. To see it, type: poke golem">>
         },
         #{
             id => cinder_wisp,
@@ -581,9 +581,20 @@ npc_topics(_) -> [].
 -spec ask_npc(atom(), binary()) -> {ok, binary()} | {unknown_topic, [binary()]}.
 ask_npc(MobId, Topic0) ->
     Topic = clean_topic(Topic0),
-    case lookup_topic(MobId, Topic) of
+    Words = string:lexemes(Topic, " ?!.,'"),
+    %% "harmonic key" is a question about the key.
+    Named = [T || T <- npc_topics(MobId), lists:member(T, Words)],
+    case first_reply(MobId, [Topic | Named]) of
         {ok, Reply} -> {ok, Reply};
         error -> {unknown_topic, npc_topics(MobId)}
+    end.
+
+first_reply(_MobId, []) ->
+    error;
+first_reply(MobId, [Topic | Rest]) ->
+    case lookup_topic(MobId, Topic) of
+        {ok, Reply} -> {ok, Reply};
+        error -> first_reply(MobId, Rest)
     end.
 
 clean_topic(Bin0) ->

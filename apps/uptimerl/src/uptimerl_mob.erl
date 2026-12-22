@@ -425,8 +425,8 @@ handle_attack(StateName, From, PlayerName, AttackPower, PlayerArmor, Opts, Data)
                         <<" Drops: ", LName/binary, ".">>
                 end,
             Msg = iolist_to_binary(io_lib:format(
-                "You land a decisive ~p (~p dmg) on ~s! It shatters into sparks.~s",
-                [Outcome, Dmg, Name, LootMsg]
+                "You land a decisive ~p (~p dmg) on ~s! It shatters into sparks.~s [law_combat v~p]",
+                [Outcome, Dmg, Name, LootMsg, law_combat:vsn()]
             )),
             ok = uptimerl_room:broadcast(Room, <<PlayerName/binary, " defeats ", Name/binary, "!">>),
             Extra =

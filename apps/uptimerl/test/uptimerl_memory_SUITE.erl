@@ -22,6 +22,10 @@
     t_chronicle_crash_is_not_an_interruption/1,
     t_a_failed_save_keeps_the_old_file/1,
     t_moving_between_releases/1,
+    t_a_crash_does_not_bring_old_laws_back/1,
+    t_a_newer_shipped_law_is_used/1,
+    t_a_start_that_failed_is_not_counted/1,
+    t_an_opened_room_returns_with_its_region/1,
     t_elapsed_words/1
 ]).
 
@@ -205,6 +209,67 @@ t_a_failed_save_keeps_the_old_file(Config) ->
     _ = start_world([Persist]),
     ?assertEqual(heavy_g, law_gravity:profile()).
 
+%% Laws are put back at the start of a run only. A crash inside the run starts
+%% the same steps again, and must keep what changed since.
+t_a_crash_does_not_bring_old_laws_back(Config) ->
+    Persist = persist(Config, "memory_old_laws"),
+    _ = start_world([Persist]),
+    settled(),
+    {ok, _} = uptimerl:shift_law(law_gravity, heavy_g),
+    stop_world(),
+    _ = start_world([Persist]),
+    settled(),
+    ?assertEqual(heavy_g, law_gravity:profile()),
+    {ok, _} = uptimerl:shift_law(law_gravity, low_g),
+    killed(uptimerl_registry),
+    wait_until(fun() -> is_pid(whereis(uptimerl_law_mgr)) end),
+    settled(),
+    ?assertEqual({3, low_g}, {law_gravity:vsn(), law_gravity:profile()}),
+    ?assertMatch(#{laws := #{law_gravity := {3, low_g}}}, uptimerl_chronicle:place()).
+
+t_a_newer_shipped_law_is_used(Config) ->
+    Shipped = fun(Vsn) ->
+        {ok, Bin} = uptimerl_law_compiler:compile_preset(law_economy, Vsn, steady),
+        true = code:soft_purge(law_economy),
+        {module, law_economy} = code:load_binary(law_economy, "law_economy.beam", Bin)
+    end,
+    Again = fun(Vsn) ->
+        ok = application:stop(uptimerl),
+        Shipped(Vsn),
+        ok = application:start(uptimerl),
+        settled(),
+        {law_economy:vsn(), law_economy:profile()}
+    end,
+    _ = start_world([persist(Config, "memory_shipped")]),
+    settled(),
+    ?assertEqual({9, steady}, Again(9)),
+    %% One that players changed stays changed, with a number not used before.
+    {ok, #{to := 10}} = uptimerl:shift_law(law_economy, boom),
+    ?assertEqual({10, boom}, Again(9)),
+    ?assertEqual({21, boom}, Again(20)).
+
+t_a_start_that_failed_is_not_counted(Config) ->
+    Persist = persist(Config, "memory_port"),
+    _ = made(Persist),
+    {ok, Busy} = gen_tcp:listen(0, [{ip, {127, 0, 0, 1}}]),
+    {ok, Port} = inet:port(Busy),
+    [?assertMatch({error, _}, uptimerl_test_client:try_start_world([Persist, {listen_port, Port}])) || _ <- [1, 2, 3]],
+    ok = gen_tcp:close(Busy),
+    _ = start_world([Persist]),
+    ?assertMatch(#{world := #{interruptions := 1, remembered := true}}, uptimerl_chronicle:stats()),
+    ?assertEqual(amber_fog, law_weather:profile()).
+
+t_an_opened_room_returns_with_its_region(_Config) ->
+    _ = start_world([]),
+    ok = uptimerl:open_loom_sanctum(),
+    [{_, Room, foundry}] = [R || {loom_sanctum, _, _} = R <- uptimerl_registry:all_rooms()],
+    killed(uptimerl_region_sup_foundry),
+    wait_until(fun() ->
+        case uptimerl_registry:lookup_room(loom_sanctum) of {ok, New} -> New =/= Room; _ -> false end
+    end),
+    ?assertMatch(#{south := sunken_cistern}, uptimerl_room:exits(loom_sanctum)),
+    wait_until(fun() -> try uptimerl_room:exits(sunken_cistern) of E -> is_map_key(north, E) catch exit:_ -> false end end).
+
 %% What a live move from a release without a memory finds, first and later.
 t_moving_between_releases(Config) ->
     {_, Dir} = Persist = persist(Config, "memory_moving"),
@@ -279,6 +344,11 @@ move(Way) ->
     ok = sys:suspend(uptimerl_chronicle),
     ok = sys:change_code(uptimerl_chronicle, uptimerl_chronicle, Vsn, []),
     ok = sys:resume(uptimerl_chronicle).
+
+killed(Name) ->
+    Old = whereis(Name),
+    exit(Old, kill),
+    wait_until(fun() -> is_pid(whereis(Name)) andalso whereis(Name) =/= Old end).
 
 settled() ->
     _ = sys:get_state(uptimerl_law_mgr),

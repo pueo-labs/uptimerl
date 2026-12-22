@@ -199,8 +199,10 @@ start_link() ->
 restore_law(Mod, #{profile := Profile, vsn := Vsn}) ->
     maybe
         true ?= is_atom(Profile) orelse unknown,
-        true ?= {Mod:vsn(), Mod:profile()} =/= {Vsn, Profile},
-        {ok, Bin} ?= uptimerl_law_compiler:compile_preset(Mod, Vsn, Profile),
+        true ?= Mod:profile() =/= Profile orelse Mod:vsn() < Vsn,
+        %% A release may bring a newer version than the one that was changed.
+        Next = case Mod:profile() of Profile -> Vsn; _ -> max(Vsn, Mod:vsn() + 1) end,
+        {ok, Bin} ?= uptimerl_law_compiler:compile_preset(Mod, Next, Profile),
         ok ?= uptimerl_law:check(Mod, Bin),
         true ?= code:soft_purge(Mod),
         {module, Mod} ?= code:load_binary(Mod, atom_to_list(Mod) ++ ".beam", Bin),

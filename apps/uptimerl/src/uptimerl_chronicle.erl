@@ -18,6 +18,8 @@
     end_law_probation/1,
     record_event/1,
     mark_boot/0,
+    opened/0,
+    passages/0,
     passage_opened/1,
     to_restore/0,
     place/0,
@@ -98,11 +100,23 @@ record_event(Text) ->
 %% Names this run of the world. A restarted chronicle belongs to the same run.
 -spec mark_boot() -> ok.
 mark_boot() ->
+    ok = application:set_env(uptimerl, opened, false),
     application:set_env(uptimerl, boot, {crypto:strong_rand_bytes(12), erlang:monotonic_time(millisecond)}).
+
+%% Players can join. A start that failed before this never counted as a run, so
+%% nothing about it is written.
+-spec opened() -> ok.
+opened() ->
+    ok = application:set_env(uptimerl, opened, true),
+    gen_server:cast(?MODULE, opened).
 
 -spec passage_opened(atom()) -> ok.
 passage_opened(RoomId) ->
     gen_server:call(?MODULE, {passage_opened, RoomId}).
+
+-spec passages() -> [atom()].
+passages() ->
+    gen_server:call(?MODULE, passages).
 
 %% Laws only once, at the start of a run. After that the loaded code is the truth.
 -spec to_restore() -> #{laws := map(), passages := [atom()]}.
@@ -225,7 +239,9 @@ snapshot(#{world := World, law_ledger := Ledger} = State, Clean) ->
 
 %% A failed write is reported once and tried again at the next change.
 save(#{saving := Saving} = State, Clean) when Saving =/= off ->
-    case uptimerl_store:save_world(snapshot(State, Clean)) of
+    case application:get_env(uptimerl, opened, false) andalso uptimerl_store:save_world(snapshot(State, Clean)) of
+        false ->
+            State;
         ok ->
             State#{saving := on};
         {error, _} ->
@@ -367,7 +383,10 @@ on_call({passage_opened, RoomId}, _From, #{world := #{passages := Open} = World}
 
 on_call(to_restore, _From, #{world := #{passages := Open} = World} = State) ->
     Laws = case World of #{run := returned, to_restore := L} -> L; _ -> #{} end,
-    {reply, #{laws => Laws, passages => Open}, State};
+    {reply, #{laws => Laws, passages => Open}, State#{world := World#{run => same_run}}};
+
+on_call(passages, _From, #{world := #{passages := Open}} = State) ->
+    {reply, Open, State};
 
 on_call(place, _From, #{world := World, restarts := Restarts, next_post_id := Next, law_ledger := Ledger} = State) ->
     Laws = #{M => {V, P} || M := #{vsn := V, profile := P} <- Ledger},
@@ -409,6 +428,8 @@ on_call({post_board, Author, Title0, Body0}, _From, State) ->
     NewState = append_event(Event, State#{board := Board, next_post_id := Id + 1}),
     {reply, {ok, Id}, NewState}.
 
+handle_cast(opened, State) ->
+    {noreply, save(State, false)};
 handle_cast(_Msg, State) ->
     {noreply, State}.
 
@@ -436,6 +457,7 @@ code_change(_OldVsn, #{boot_ms := BootMs} = State, _Extra) ->
     process_flag(trap_exit, true),
     Boot = crypto:strong_rand_bytes(12),
     ok = application:set_env(uptimerl, boot, {Boot, BootMs}),
+    ok = application:set_env(uptimerl, opened, true),
     Age = (erlang:monotonic_time(millisecond) - BootMs) div 1000,
     #{began := Now} = New = new_world(Boot),
     Open = [Id || {Id, _, _} <- uptimerl_registry:all_rooms(), Id =:= loom_sanctum],

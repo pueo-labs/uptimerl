@@ -10,7 +10,11 @@ start(_StartType, _StartArgs) ->
         {ok, _} ->
             ok = uptimerl_log:install(),
             ok = uptimerl_chronicle:mark_boot(),
-            uptimerl_sup:start_link();
+            maybe
+                {ok, Pid} ?= uptimerl_sup:start_link(),
+                ok = uptimerl_chronicle:opened(),
+                {ok, Pid}
+            end;
         {error, Msg} ->
             logger:error("uptimerl did not start. ~ts", [Msg]),
             {error, {setup, Msg}}

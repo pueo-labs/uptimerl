@@ -47,7 +47,7 @@ init(#{id := RegionId, intensity := Intensity, period := Period}) ->
             type => worker,
             modules => [uptimerl_room]
         }
-        || Spec <- uptimerl_world_data:rooms_in_region(RegionId)
+        || Spec <- uptimerl_world_data:rooms_in_region(RegionId) ++ opened_rooms(RegionId)
     ],
     MobChildren = [
         #{
@@ -61,6 +61,11 @@ init(#{id := RegionId, intensity := Intensity, period := Period}) ->
         || Spec <- uptimerl_world_data:mobs_in_region(RegionId)
     ],
     {ok, {SupFlags, RoomChildren ++ MobChildren}}.
+
+%% A room that players opened comes back with its region.
+opened_rooms(RegionId) ->
+    Open = uptimerl_chronicle:passages(),
+    [Spec || #{id := Id, region := R} = Spec <- [uptimerl_world_data:loom_sanctum_spec()], R =:= RegionId, lists:member(Id, Open)].
 
 region_sup_name(RegionId) ->
     list_to_atom("uptimerl_region_sup_" ++ atom_to_list(RegionId)).

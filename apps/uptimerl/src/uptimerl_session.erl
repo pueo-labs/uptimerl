@@ -944,7 +944,11 @@ exec_cmd(chronicle, State) ->
     Events = uptimerl_chronicle:recent_events(12),
     send_line(State, title, <<"RECENT WORLD CHRONICLE:">>),
     lists:foreach(
-        fun(E) -> send_line(State, normal, <<"  * ", E/binary>>) end,
+        fun(E) ->
+            send_line(State, normal, <<"  * ", E/binary>>),
+            %% The title of a notice is a player's.
+            [caution_left([E], State) || binary:match(E, <<" posted notice #">>) =/= nomatch]
+        end,
         Events
     ),
     {continue, State};
@@ -1755,7 +1759,8 @@ exec_cmd(board, State) ->
     lists:foreach(
         fun(#{id := Id, author := Auth, title := Title}) ->
             send_line(State, normal, iolist_to_binary(io_lib:format("  #~-3s ~s (by ~s)",
-                [integer_to_list(Id), Title, Auth])))
+                [integer_to_list(Id), Title, Auth]))),
+            caution_left([Title], State)
         end,
         Posts
     ),
@@ -2025,6 +2030,8 @@ notice_number(<<"board ", N/binary>>) -> notice_number(N);
 notice_number(<<"#", N/binary>>) -> N;
 notice_number(N) -> N.
 
+no_mark(full) ->
+    <<"There is no room for another mark here yet. Each one keeps its place for at least an hour.">>;
 no_mark(off) -> "Marks cannot be left in this world.";
 no_mark(too_long) -> "A mark holds 80 characters at most. Say it shorter.";
 no_mark({wait, S}) -> io_lib:format("You can leave another mark in ~p seconds.", [S]);
@@ -2110,6 +2117,8 @@ not_proposed(same) ->
     <<"That is the law already.">>;
 not_proposed({resting, Seconds}) ->
     <<"Your last proposal led nowhere. Let others go first, or try again in ", (integer_to_binary(Seconds))/binary, " seconds.">>;
+not_proposed({changed, Seconds}) ->
+    <<"A law has only just changed. Live with it for ", (integer_to_binary(Seconds))/binary, " seconds first.">>;
 not_proposed(_) ->
     <<"That cannot be proposed right now. Try again in a moment.">>.
 
@@ -2599,14 +2608,26 @@ next_hint(#{room := Room, walk := Walk, witnessed_seam := false, quests := #{tav
             {<<"This is the place. Every creature here is a running process, and this golem is wired to crash. "
                "Break it: type 'poke golem'.">>, State#{walk := shown}};
         {ok, Steps} when length(Steps) =< 5 ->
-            Keys = lists:join(<<"; ">>, [binary:part(atom_to_binary(D), 0, 1) || D <- Steps]),
             {iolist_to_binary(["This world breaks and repairs itself while you stand in it. See it happen in the "
-                "Tinker's Workshop. To walk there, type '", Keys, "'."]), State#{walk := going}};
+                "Tinker's Workshop.", walk_there(Steps)]), State#{walk := going}};
         _ ->
-            {compute_context_hint(State), State}
+            {quest_hint(State), State}
     end;
 next_hint(State) ->
-    {compute_context_hint(State), State}.
+    {quest_hint(State), State}.
+
+%% What to do, and how to get there from where the player stands.
+quest_hint(#{room := Room} = State) ->
+    {Text, Goal} = compute_context_hint(State),
+    Way =
+        case Goal =/= none andalso path_to(Goal, Room) of
+            {ok, [_ | _] = Steps} -> walk_there(Steps);
+            _ -> []
+        end,
+    iolist_to_binary([Text, Way]).
+
+walk_there(Steps) ->
+    [" To walk there, type '", lists:join("; ", [binary:part(atom_to_binary(D), 0, 1) || D <- Steps]), "'."].
 
 %% Someone who asked for the walk is told what to do when they get there.
 arrived(#{walk := going, room := tinker_workshop} = State) ->
@@ -2633,7 +2654,7 @@ path_to(Goal, [{Room, Steps} | Queue], Seen) ->
     Next = [{To, [Dir | Steps]} || {Dir, To} <- lists:sort(maps:to_list(Exits)), not lists:member(To, Seen)],
     path_to(Goal, Queue ++ Next, [To || {To, _} <- Next] ++ Seen).
 
-compute_context_hint(#{quests := Q, deeds := Deeds, lantern_lit := Lit} = State) ->
+compute_context_hint(#{quests := Q, deeds := Deeds, lantern_lit := Lit, witnessed_seam := Witnessed} = State) ->
     HasLantern = has_item(brass_lantern, State),
     HasCoil = has_item(resonant_coil, State),
     HasKey = has_item(harmonic_key, State),
@@ -2644,22 +2665,28 @@ compute_context_hint(#{quests := Q, deeds := Deeds, lantern_lit := Lit} = State)
     Seam = maps:get(seam, Q),
     Crown = maps:get(crown, Q),
     case {Tavern, Seam, Crown} of
-        {not_started, _, _} when not HasLantern ->
-            <<"Head west to Hearth Tavern, 'talk mara', and 'buy lantern' to begin the Tavern Quest.">>;
-        {T, _, _} when HasLantern andalso (not Lit) andalso (not HasCoil) andalso T =/= completed ->
-            <<"Run 'light lantern', then head south to Clockwork Alley and down into the Sunken Cistern for the Resonant Coil.">>;
+        {T, _, _} when T =/= completed, not HasLantern, not HasCoil ->
+            {<<"In the Hearth Tavern, 'talk mara' and 'buy lantern' to begin the Tavern Quest.">>, hearth_tavern};
+        {T, _, _} when T =/= completed, not Lit, not HasCoil ->
+            {<<"Run 'light lantern' and go down into the Sunken Cistern to 'get coil'.">>, sunken_cistern};
         {_, _, _} when HasCoil ->
-            <<"Bring your Resonant Coil west of Clockwork Alley to Tinker's Workshop and 'give coil vex' to forge the Harmonic Key.">>;
+            {<<"Bring your Resonant Coil to the Tinker's Workshop and 'give coil vex' to forge the Harmonic Key.">>, tinker_workshop};
+        {T, _, _} when T =/= completed ->
+            {<<"In the Sunken Cistern, 'get coil'. Tinkerer Vex can forge it into a key.">>, sunken_cistern};
         {completed, not_started, _} ->
-            <<"Visit Archivist Wren east of the Brass Gate in the Law Hall ('talk wren'), or poke the Paradox Golem in Tinker's Workshop to witness live supervision.">>;
+            {<<"In the Law Hall, 'talk wren'. Archivist Wren collects accounts of the world being repaired.">>, archive_hall};
+        {completed, active, _} when not Witnessed ->
+            {<<"In the Tinker's Workshop, 'poke golem' and watch it come back. Then tell Archivist Wren.">>, tinker_workshop};
+        {completed, active, _} ->
+            {<<"In the Law Hall, 'talk wren' about what you saw break and come back.">>, archive_hall};
         {_, _, C} when HasKey andalso C =/= completed ->
-            <<"Descend south from Market Arcade into the Cinder Vaults to reach Vaelith in the Furnace Crown, and 'give key vaelith' (or fight with 'feint' and 'brace').">>;
+            {<<"In the Furnace Crown, below the Market Arcade, 'give key vaelith', or fight with 'feint' and 'brace'.">>, dragon_lair};
         {_, _, completed} when HasSignet andalso (not HasAttuner) ->
-            <<"As Keeper of the Loom, return to the Law Hall (archive_hall) and try 'attune gravity low_g' to hot-patch a live world law!">>;
+            {<<"You are Keeper of the Loom. In the Law Hall, 'attune gravity low_g' changes a law of the world while it runs.">>, archive_hall};
         _ when not HasValve ->
-            <<"Explore the Sunken Cistern with a lit lantern and try 'turn valve' to spawn a hidden supervised room live!">>;
+            {<<"In the Sunken Cistern, with a lit lantern, 'turn valve' opens a hidden room.">>, sunken_cistern};
         _ ->
-            <<"Check 'deeds', 'hall', 'loom', 'beam', or 'map world' to explore every corner of The Kiln and the Loom.">>
+            {<<"Check 'deeds', 'hall', 'loom', 'beam', or 'map world' to explore every corner of The Kiln and the Loom.">>, none}
     end.
 
 apply_rewards(Rewards, State0) ->

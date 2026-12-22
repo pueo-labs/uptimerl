@@ -9,6 +9,7 @@
 -export([
     t_hints_lead_to_a_real_restart/1,
     t_hints_start_from_any_room/1,
+    t_hints_alone_finish_every_quest/1,
     t_plain_phrases_work/1,
     t_basic_help_is_short_and_plain/1,
     t_a_refused_name_gets_an_idea/1,
@@ -64,6 +65,38 @@ t_hints_start_from_any_room(Config) ->
     ?assertEqual([<<"poke golem">>], quoted(cmd(Sock, <<"w; w">>))),
     %% Said once on arrival, not on every visit.
     ?assertEqual(nomatch, binary:match(cmd(Sock, <<"e; w">>), <<"Hint: ">>)).
+
+%% Doing only what hints quote finishes every quest, whatever room they start in.
+t_hints_alone_finish_every_quest(Config) ->
+    {ok, Sock} = connect_and_login(?config(port, Config), <<"Follower">>),
+    Said = follow_hints(Sock, 14),
+    ct:pal("~ts", [lists:join("\n", Said)]),
+    Quests = cmd(Sock, <<"quests">>),
+    ?assertEqual(nomatch, binary:match(Quests, [<<"not_started">>, <<"active">>])),
+    has(cmd(Sock, <<"deeds">>), <<"[x] Law Attuner">>),
+    has(lists:last(Said), <<"explore every corner">>),
+    ?assertEqual(low_g, law_gravity:profile()).
+
+follow_hints(Sock, Left) ->
+    Out = cmd(Sock, <<"hint">>),
+    [_, After] = binary:split(Out, <<"Hint: ">>),
+    %% Longer hints are wrapped, so join the lines before reading them.
+    [Hint | _] = binary:split(binary:replace(After, <<"\r\n">>, <<" ">>, [global]), <<" [vigor">>),
+    case {re:run(Hint, "'([a-z_; ]+)'", [global, {capture, all_but_first, binary}]), binary:match(Hint, <<"every corner">>)} of
+        {{match, Found}, nomatch} when Left > 0 ->
+            Quoted = [Q || [Q] <- Found, Q =/= <<"feint">>, Q =/= <<"brace">>],
+            Do = case binary:match(Hint, <<"To walk there">>) of
+                nomatch -> Quoted;
+                _ -> [lists:last(Quoted) | lists:droplast(Quoted)]
+            end,
+            Got = [cmd(Sock, C) || C <- Do],
+            [?assertEqual({C, nomatch}, {C, binary:match(G, <<"There is no exit">>)}) || {C, G} <- lists:zip(Do, Got)],
+            %% The golem comes back a moment after it breaks.
+            _ = [timer:sleep(1500) || C <- Do, C =:= <<"poke golem">>],
+            [Hint | follow_hints(Sock, Left - 1)];
+        _ ->
+            [Hint]
+    end.
 
 %% Phrasings that visitors tried, and what each should do.
 t_plain_phrases_work(Config) ->

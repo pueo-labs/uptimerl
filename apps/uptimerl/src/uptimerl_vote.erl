@@ -15,6 +15,7 @@
 -define(HALL, archive_hall).
 -define(OPEN_MS, 60000).
 -define(REST_MS, 60000).
+-define(SETTLE_MS, 60000).
 %% Short enough that a person leaving is noticed, cheap enough not to matter.
 -define(LOOK_MS, 500).
 -define(TRIES, 5).
@@ -30,7 +31,7 @@ enabled() ->
 
 %% The caller is the proposer and is counted as agreeing.
 -spec propose(binary(), atom(), atom()) ->
-    ok | {error, off | open | alone | same | {resting, pos_integer()} | unavailable | term()}.
+    ok | {error, off | open | alone | same | {resting | changed, pos_integer()} | unavailable | term()}.
 propose(Name, Mod, Preset) ->
     call({propose, Name, Mod, Preset}).
 
@@ -56,13 +57,15 @@ call(Request) ->
     end.
 
 init([]) ->
-    {ok, #{proposal => none, resting => #{}}}.
+    {ok, #{proposal => none, resting => #{}, changed => now_ms() - settle_ms(), told => now_ms() - rest_ms()}}.
 
 handle_call({propose, Name, Mod, Preset}, {Pid, _}, #{proposal := none} = State0) ->
-    #{resting := Resting} = State = rested(State0),
+    #{resting := Resting, changed := Changed} = State = rested(State0),
     Checks = [
         fun() -> enabled() orelse off end,
         fun() -> not is_map_key(Pid, Resting) orelse {resting, seconds(map_get(Pid, Resting) - now_ms())} end,
+        %% However many connections one person has, a law stands for a while.
+        fun() -> now_ms() >= Changed + settle_ms() orelse {changed, seconds(Changed + settle_ms() - now_ms())} end,
         fun() -> length(present()) >= 2 orelse alone end,
         fun() -> Mod:profile() =/= Preset orelse same end
     ],
@@ -72,11 +75,11 @@ handle_call({propose, Name, Mod, Preset}, {Pid, _}, #{proposal := none} = State0
         What = iolist_to_binary(io_lib:format("~s ~s", [short(Mod), Preset])),
         tell([Name, " proposes a change of law: ", What, ". ", lists:join(" ", Lines),
             " Type 'vote yes' or 'vote no'. You have ", integer_to_binary(seconds(open_ms())), " seconds."]),
-        ok = tell_the_others(What),
+        Told = tell_the_others(What, State),
         Id = make_ref(),
         Proposal = #{id => Id, law => Mod, preset => Preset, what => What, by => Pid, votes => #{Pid => yes}, ends => now_ms() + open_ms(), tries => ?TRIES},
         _ = erlang:send_after(?LOOK_MS, self(), {look, Id}),
-        {reply, ok, State#{proposal := Proposal}}
+        {reply, ok, State#{proposal := Proposal, told := Told}}
     else
         {error, _} = Err -> {reply, Err, State}
     end;
@@ -138,8 +141,8 @@ look(#{proposal := #{votes := Votes, ends := Ends}} = State) ->
 change(Tally, #{proposal := #{law := Mod, preset := Preset, what := What, tries := Tries} = P} = State) ->
     case uptimerl:shift_law(Mod, Preset) of
         {ok, _} ->
-            tell(["The vote carried", Tally, ": ", What, ". Anyone here can propose the way back."]),
-            State#{proposal := none};
+            tell(["The vote carried", Tally, ": ", What, ". Live with it for a while. After that, anyone here can propose the way back."]),
+            State#{proposal := none, changed := now_ms()};
         {error, interrupted} when Tries > 1 ->
             State#{proposal := P#{tries := Tries - 1}};
         {error, _} ->
@@ -170,13 +173,21 @@ tell(Text) ->
     _ = uptimerl_room:broadcast(?HALL, iolist_to_binary(Text)),
     ok.
 
-%% Said once, so that people in other rooms can come and have a say.
-tell_the_others(What) ->
-    Text = <<"People in the Law Hall, east of the Brass Gate, are voting on ", What/binary, ". Join them to have a say.">>,
-    lists:foreach(
-        fun(#{pid := Pid, room := Room}) -> [Pid ! {world_msg, dim, Text} || Room =/= ?HALL] end,
-        uptimerl_registry:who()
-    ).
+%% Said once, so that people in other rooms can come and have a say, and not
+%% again for a while, so that proposals cannot be used to flood the world.
+tell_the_others(What, #{told := Told}) ->
+    Now = now_ms(),
+    case Now >= Told + rest_ms() of
+        true ->
+            Text = <<"People in the Law Hall, east of the Brass Gate, are voting on ", What/binary, ". Join them to have a say.">>,
+            lists:foreach(
+                fun(#{pid := Pid, room := Room}) -> [Pid ! {world_msg, dim, Text} || Room =/= ?HALL] end,
+                uptimerl_registry:who()
+            ),
+            Now;
+        false ->
+            Told
+    end.
 
 short(Mod) ->
     <<"law_", Name/binary>> = atom_to_binary(Mod),
@@ -187,5 +198,8 @@ seconds(Ms) -> max(1, (Ms + 999) div 1000).
 open_ms() -> application:get_env(uptimerl, law_vote_ms, ?OPEN_MS).
 
 rest_ms() -> application:get_env(uptimerl, law_vote_rest_ms, ?REST_MS).
+
+%% How long a law that was voted in stands before the next proposal.
+settle_ms() -> application:get_env(uptimerl, law_vote_settle_ms, ?SETTLE_MS).
 
 now_ms() -> erlang:monotonic_time(millisecond).

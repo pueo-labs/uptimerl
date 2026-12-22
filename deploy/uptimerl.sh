@@ -25,6 +25,7 @@ usage() {
     cat <<USAGE
 Usage: uptimerl <command>
   setup              create this machine's server identity (once, before starting)
+  setup ssh          create the host key for the ssh profile
   foreground         run the world in this terminal, for service managers
   console            run the world with an Erlang shell attached
   daemon             run the world in the background
@@ -51,7 +52,7 @@ script() {
 cmd=${1:-help}
 [ $# -eq 0 ] || shift
 case "$cmd" in
-    setup) script identity.escript "$WORLD/data/identity" ;;
+    setup) script identity.escript "$WORLD/data/identity" "$@" ;;
     client) script client/pqtelnet.escript "$@" ;;
     foreground) world -noinput "$@" ;;
     console) world "$@" ;;

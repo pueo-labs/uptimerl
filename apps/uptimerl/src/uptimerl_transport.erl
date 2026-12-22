@@ -12,7 +12,8 @@
     send/3,
     close/2,
     sockname/2,
-    connection_info/2
+    connection_info/2,
+    journal_owner/2
 ]).
 
 -export_type([mode/0, socket/0, conn_info/0]).
@@ -20,8 +21,9 @@
 -define(GROUP, x25519mlkem768).
 
 %% tls is only seen on sessions opened by 0.4 and carried through a live upgrade.
--type mode() :: tcp | tls | pq_tls.
--type socket() :: gen_tcp:socket() | ssl:sslsocket().
+%% With ssh, a socket is a TCP connection until the login and a link after it.
+-type mode() :: tcp | tls | pq_tls | ssh.
+-type socket() :: gen_tcp:socket() | ssl:sslsocket() | uptimerl_ssh:link().
 -type conn_info() :: #{
     transport := mode(),
     protocol := binary(),
@@ -35,9 +37,15 @@
 pq_supported() ->
     lists:member(?GROUP, ssl:groups(default)).
 
--spec listen(tcp | pq_tls, uptimerl_config:config()) -> {ok, socket()} | {error, term()}.
+-spec listen(tcp | pq_tls | ssh, uptimerl_config:config()) -> {ok, socket()} | {error, term()}.
 listen(tcp, #{ip := Ip, port := Port}) ->
     gen_tcp:listen(Port, socket_opts(Ip));
+listen(ssh, #{ip := Ip, port := Port}) ->
+    maybe
+        {ok, _} ?= application:ensure_all_started(ssh),
+        %% The ssh application reads the first line of a connection as a list.
+        gen_tcp:listen(Port, [list | socket_opts(Ip) -- [binary]])
+    end;
 listen(pq_tls, #{ip := Ip, port := Port, tls := Identity}) ->
     ssl:listen(Port, socket_opts(Ip) ++ Identity ++ [
         {versions, ['tlsv1.3']},
@@ -65,7 +73,7 @@ socket_opts(Ip) ->
     ].
 
 -spec accept(mode(), socket(), timeout()) -> {ok, socket()} | {error, term()}.
-accept(tcp, ListenSock, Timeout) ->
+accept(Mode, ListenSock, Timeout) when Mode =:= tcp; Mode =:= ssh ->
     gen_tcp:accept(ListenSock, Timeout);
 accept(Mode, ListenSock, Timeout) when Mode =:= tls; Mode =:= pq_tls ->
     ssl:transport_accept(ListenSock, Timeout).
@@ -73,6 +81,8 @@ accept(Mode, ListenSock, Timeout) when Mode =:= tls; Mode =:= pq_tls ->
 -spec handshake(mode(), socket()) -> {ok, socket()} | {error, term()}.
 handshake(tcp, Sock) ->
     {ok, Sock};
+handshake(ssh, Link) ->
+    uptimerl_ssh:open(Link);
 handshake(Mode, Sock) when Mode =:= tls; Mode =:= pq_tls ->
     ssl:handshake(Sock, 10000).
 
@@ -85,18 +95,26 @@ controlling_process(Mode, Sock, Pid) when Mode =:= tls; Mode =:= pq_tls ->
 -spec setopts(mode(), socket(), list()) -> ok | {error, term()}.
 setopts(tcp, Sock, Opts) ->
     inet:setopts(Sock, Opts);
+%% Asking for input is the only option a session sets that means anything here.
+setopts(ssh, Link, _Opts) ->
+    uptimerl_ssh:next(Link);
 setopts(Mode, Sock, Opts) when Mode =:= tls; Mode =:= pq_tls ->
     ssl:setopts(Sock, Opts).
 
 -spec send(mode(), socket(), iodata()) -> ok | {error, term()}.
 send(tcp, Sock, Data) ->
     gen_tcp:send(Sock, Data);
+send(ssh, Link, Data) ->
+    uptimerl_ssh:send(Link, Data);
 send(Mode, Sock, Data) when Mode =:= tls; Mode =:= pq_tls ->
     ssl:send(Sock, Data).
 
 -spec close(mode(), socket()) -> ok.
 close(tcp, Sock) ->
     _ = gen_tcp:close(Sock),
+    ok;
+%% The bridge closes the channel when the session ends.
+close(ssh, _Link) ->
     ok;
 close(Mode, Sock) when Mode =:= tls; Mode =:= pq_tls ->
     _ = ssl:close(Sock),
@@ -106,7 +124,7 @@ close(Mode, Sock) when Mode =:= tls; Mode =:= pq_tls ->
 %% such a socket and would leave its processes running, so let a handshake that
 %% has no time to finish clean them up.
 -spec discard(mode(), socket()) -> ok.
-discard(tcp, Sock) ->
+discard(Mode, Sock) when Mode =:= tcp; Mode =:= ssh ->
     close(tcp, Sock);
 discard(Mode, Sock) when Mode =:= tls; Mode =:= pq_tls ->
     case ssl:handshake(Sock, 1) of
@@ -119,7 +137,7 @@ discard(Mode, Sock) when Mode =:= tls; Mode =:= pq_tls ->
 origin(Mode, Sock) ->
     Peer =
         case Mode of
-            tcp -> inet:peername(Sock);
+            _ when Mode =:= tcp; Mode =:= ssh -> inet:peername(Sock);
             _ -> ssl:peername(Sock)
         end,
     case Peer of
@@ -130,7 +148,7 @@ origin(Mode, Sock) ->
     end.
 
 -spec sockname(mode(), socket()) -> {ok, {inet:ip_address(), inet:port_number()}} | {error, term()}.
-sockname(tcp, Sock) ->
+sockname(Mode, Sock) when Mode =:= tcp; Mode =:= ssh ->
     inet:sockname(Sock);
 sockname(Mode, Sock) when Mode =:= tls; Mode =:= pq_tls ->
     ssl:sockname(Sock).
@@ -145,6 +163,12 @@ connection_info(tcp, _Sock) ->
         pq => false,
         badge => <<"[TCP]">>
     };
+connection_info(ssh, Link) ->
+    maps:merge(uptimerl_ssh:connection_info(Link), #{
+        transport => ssh,
+        protocol => <<"ssh-2.0">>,
+        badge => <<"[PQ-SSH]">>
+    });
 connection_info(Mode, Sock) when Mode =:= tls; Mode =:= pq_tls ->
     case ssl:connection_information(Sock, [protocol, selected_cipher_suite, selected_group]) of
         {ok, Info} ->
@@ -177,6 +201,11 @@ connection_info(Mode, Sock) when Mode =:= tls; Mode =:= pq_tls ->
                 badge => <<"[TLS]">>
             }
     end.
+
+%% A journal the connection itself proves a right to, by an SSH key.
+-spec journal_owner(mode(), socket()) -> {ok, binary()} | none.
+journal_owner(ssh, Link) -> uptimerl_ssh:owner(Link);
+journal_owner(_, _) -> none.
 
 is_pq_group(Group) ->
     S = atom_to_list(Group),

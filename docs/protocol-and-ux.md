@@ -1,6 +1,6 @@
 # Protocol and Terminal UX
 
-uptimerl speaks one plain-text line protocol on one socket. The default profile carries it inside verified TLS 1.3, and the `retro` profile leaves it as classic Telnet on the same machine ([operations.md](operations.md)). It then layers thoughtful modern ergonomics on top without breaking plain clients or creating a separate agent protocol.
+uptimerl speaks one plain-text line protocol on one socket. The default profile carries it inside verified TLS 1.3, the `retro` profile leaves it as classic Telnet on the same machine, and the `ssh` profile carries it over SSH ([operations.md](operations.md)). It then layers thoughtful modern ergonomics on top without breaking plain clients or creating a separate agent protocol.
 
 ## Telnet transport
 
@@ -11,6 +11,14 @@ uptimerl speaks one plain-text line protocol on one socket. The default profile 
   - Line endings accept `\r\n`, `\n`, or `\r\0` (standard NVT CR-NUL).
 - **RFC 1073 (NAWS, option 31):** on connect, the server offers `IAC DO NAWS` (`255 253 31`). Clients that support NAWS reply with `IAC SB 31 <W1> <W0> <H1> <H0> IAC SE`, updating the session's live terminal width and height. Clients that ignore NAWS (such as `nc` or minimal scripts) silently default to `80x24`.
 - **Word wrapping:** prose descriptions wrap cleanly to the session's current column width (clamped to `40..120` columns).
+
+## SSH terminal
+
+The `ssh` profile sends and accepts no Telnet bytes. The game text is the same.
+
+- **With a terminal,** the client sends each key as it is pressed, so the world echoes the line and handles Backspace and Ctrl-U. Ctrl-C and Ctrl-D leave, like `quit`. Arrow and function keys are ignored. The width follows the window, also when it is resized.
+- **Without one** (`ssh -T`), nothing is echoed and input is read line by line, for programs and pipes. End of input leaves.
+- `resume` with no key opens the journal owned by the SSH key the player connected with.
 
 ## Phosphor palettes and modes
 

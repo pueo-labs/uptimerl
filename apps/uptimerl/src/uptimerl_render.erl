@@ -175,6 +175,8 @@ banner(Stats, ConnInfo, #{theme := Theme, mode := Mode, width := Width}) ->
             ]
     end.
 
+format_sec_summary(#{transport := ssh, pq := true, protocol := Proto, group := Group}) ->
+    io_lib:format("~s | ~s (post-quantum hybrid)", [Proto, Group]);
 format_sec_summary(#{pq := true, protocol := Proto, group := Group, cipher := Cipher}) ->
     io_lib:format("~s | ~s (post-quantum hybrid) | ~s", [Proto, Group, Cipher]);
 format_sec_summary(#{transport := Mode, protocol := Proto, group := Group}) when Mode =:= tls; Mode =:= pq_tls ->

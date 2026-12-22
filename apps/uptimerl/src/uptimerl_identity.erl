@@ -6,7 +6,7 @@
 
 -include_lib("public_key/include/public_key.hrl").
 
--export([files/1, create/1]).
+-export([files/1, create/1, create_ssh/1, public/1, complete/1]).
 
 -define(VALID_DAYS, 730).
 
@@ -36,6 +36,37 @@ create(Dir) ->
                 {ok, Files}
             end
     end.
+
+%% The host key for the ssh profile, in files named as OpenSSH names them.
+-spec create_ssh(file:filename()) ->
+    {ok, #{key := string(), pub := string()}} | {error, {already_exists, string()} | file:posix()}.
+create_ssh(Dir) ->
+    Key = filename:join(Dir, "ssh_host_ed25519_key"),
+    Pub = Key ++ ".pub",
+    case [F || F <- [Key, Pub], filelib:is_file(F)] of
+        [Existing | _] ->
+            {error, {already_exists, Existing}};
+        [] ->
+            Private = public_key:generate_key({namedCurve, ed25519}),
+            maybe
+                ok ?= filelib:ensure_path(Dir),
+                ok ?= write_private(Key, public_key:pem_encode([public_key:pem_entry_encode('PrivateKeyInfo', Private)])),
+                ok ?= file:write_file(Pub, ssh_file:encode([{public(Private), [{comment, "uptimerl"}]}], openssh_key), [exclusive]),
+                {ok, #{key => Key, pub => Pub}}
+            end
+    end.
+
+-spec public(public_key:private_key()) -> public_key:public_key().
+public(#'ECPrivateKey'{parameters = Curve, publicKey = Point}) ->
+    {#'ECPoint'{point = Point}, Curve}.
+
+%% The usual file format for an Ed25519 key leaves out the public half.
+-spec complete(public_key:private_key()) -> public_key:private_key().
+complete(#'ECPrivateKey'{privateKey = Secret, parameters = {namedCurve, ?'id-Ed25519'}} = Key) ->
+    {Point, _} = crypto:generate_key(eddsa, ed25519, Secret),
+    Key#'ECPrivateKey'{publicKey = Point};
+complete(Key) ->
+    Key.
 
 write_private(File, Pem) ->
     maybe

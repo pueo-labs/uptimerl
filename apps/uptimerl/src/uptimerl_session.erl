@@ -46,7 +46,7 @@ init({Transport, Socket}) ->
             badge => <<"[TCP]">>
         },
         phase => awaiting_name,
-        telnet => uptimerl_telnet:new(),
+        telnet => case Transport of ssh -> uptimerl_ssh:new(); _ -> uptimerl_telnet:new() end,
         name => undefined,
         title => <<"Traveler">>,
         room => ?START_ROOM,
@@ -152,11 +152,13 @@ on_cast(activate, #{transport := Transport, socket := RawSock} = State) ->
                     Stats = uptimerl_chronicle:stats(),
                     Invited = uptimerl_gate:required(),
                     send_raw(State1, [
-                        uptimerl_telnet:greeting_negotiation(),
+                        [uptimerl_telnet:greeting_negotiation() || Transport =/= ssh],
                         "Using a screen reader? Type: mode reader\r\n",
                         uptimerl_render:banner(Stats, ConnInfo, render_opts(State1)),
                         [uptimerl_render:style(dim, "To resume a saved journal, type: resume <key>\r\n", plain)
                          || Transport =/= tcp, uptimerl_store:enabled()],
+                        [uptimerl_render:style(dim, "If your SSH key keeps a journal here, type only: resume\r\n", plain)
+                         || uptimerl_store:enabled(), uptimerl_transport:journal_owner(Transport, Socket) =/= none],
                         case Invited of
                             true -> ?INVITE_PROMPT;
                             false -> ?NAME_PROMPT
@@ -177,6 +179,13 @@ on_info({tcp, Socket, Data}, #{transport := tcp, socket := Socket} = State) ->
     handle_socket_data(Data, State);
 on_info({ssl, Socket, Data}, #{socket := Socket} = State) ->
     handle_socket_data(Data, State);
+
+on_info({ssh, Socket, Data}, #{socket := Socket} = State) ->
+    handle_socket_data(Data, State);
+on_info({ssh_terminal, Socket, What}, #{socket := Socket, telnet := TState} = State) ->
+    {noreply, State#{telnet := uptimerl_ssh:terminal(What, TState)}};
+on_info({{ssh_closed, Socket}, _, _, _, _}, #{socket := Socket} = State) ->
+    {stop, normal, State};
 
 on_info({tcp_closed, Socket}, #{socket := Socket} = State) ->
     {stop, normal, State};
@@ -384,6 +393,11 @@ process_events([screen_reader | Rest], #{phase := playing} = State) ->
     process_events(Rest, State#{mode := reader});
 process_events([screen_reader | Rest], State) ->
     process_events(Rest, State#{mode := reader, screen_reader := true});
+process_events([hangup | _], #{phase := playing} = State) ->
+    exec_cmd(quit, State);
+process_events([hangup | _], State) ->
+    send_raw(State, "\r\nGoodbye.\r\n"),
+    {stop, normal, State};
 process_events([{line, _} | _] = Events, State0) ->
     case take_token(State0) of
         {ok, State} -> process_line(Events, State);
@@ -449,6 +463,23 @@ handle_invite(Code, #{failures := N} = State) ->
 handle_login(<<"resume ", _/binary>>, #{transport := tcp} = State) ->
     send_raw(State, "Journal keys are not accepted on an unencrypted connection. Enter a name to play as a guest: "),
     {retry, State};
+handle_login(<<"resume">>, #{transport := ssh, socket := Socket, failures := N} = State) ->
+    case uptimerl_transport:journal_owner(ssh, Socket) of
+        {ok, Owner} ->
+            case uptimerl_store:load_journal({journal, Owner}) of
+                {ok, #{name := Name}} ->
+                    login_as(Name, State#{resuming := {journal, Owner}});
+                not_found ->
+                    send_raw(State, "Your SSH key keeps no journal here. Enter a name to play as a guest: "),
+                    {retry, State#{failures := N + 1}};
+                {error, unavailable} ->
+                    send_raw(State, "Saved journals cannot be read right now. Try again in a moment: "),
+                    {retry, State}
+            end;
+        none ->
+            send_raw(State, "To use an SSH key, connect as journal@ this address. Or type 'resume <key>', or enter a name to play as a guest: "),
+            {retry, State#{failures := N + 1}}
+    end;
 handle_login(<<"resume ", Rest/binary>>, #{failures := N} = State) ->
     {Key, NewName} =
         case binary:split(string:trim(Rest), <<" ">>) of
@@ -1852,12 +1883,29 @@ exec_cmd({journal, status}, State) ->
 exec_cmd({journal, keep}, #{transport := tcp} = State) ->
     send_line(State, dim, <<"Journal keys need an encrypted connection, so this world cannot issue one.">>),
     {continue, State};
+exec_cmd({journal, keep}, #{subject := {journal, <<"ssh-", _/binary>>}} = State) ->
+    send_line(State, dim, <<"Your journal is already kept by your SSH key.">>),
+    {continue, State};
 exec_cmd({journal, keep}, #{subject := {journal, _}} = State) ->
     send_line(State, dim, <<"Your journal is already kept. Its key was shown once and cannot be shown again.">>),
     {continue, State};
-exec_cmd({journal, keep}, #{name := Name, subject := OldSubject} = State) ->
+exec_cmd({journal, keep}, #{name := Name, subject := OldSubject, transport := Transport, socket := Socket} = State) ->
     Journal = journal(State),
-    case uptimerl_store:create_journal(Journal) of
+    Created =
+        case uptimerl_transport:journal_owner(Transport, Socket) of
+            {ok, Owner} -> uptimerl_store:create_journal(Owner, Journal);
+            none -> uptimerl_store:create_journal(Journal)
+        end,
+    case Created of
+        {ok, Subject} ->
+            _ = uptimerl_store:delete_journal(OldSubject),
+            ok = uptimerl_registry:update_session_meta(Name, #{subject => Subject}),
+            send_line(State, normal, <<"Your journal now belongs to the SSH key you connected with. There is nothing to write down. ",
+                "To return, connect as journal@ again and type 'resume' at the name prompt. Only a hash of the key is stored.">>),
+            {continue, State#{subject := Subject, saved := Journal}};
+        {error, exists} ->
+            send_line(State, dim, <<"Your SSH key already keeps a journal here. To open it, leave, connect again and type 'resume' at the name prompt.">>),
+            {continue, State};
         {ok, Subject, Key} ->
             %% A copy owned by the name would still open for anyone who types it.
             _ = uptimerl_store:delete_journal(OldSubject),
@@ -2180,7 +2228,12 @@ maybe_hud(_) ->
     [].
 
 handle_socket_data(Data, #{transport := Transport, socket := Socket, telnet := TState} = State) ->
-    {Events, ReplyBytes, NewTState} = uptimerl_telnet:feed(Data, TState),
+    %% What to send back: Telnet answers, or over ssh the player's own typing.
+    {Events, ReplyBytes, NewTState} =
+        case Transport of
+            ssh -> uptimerl_ssh:feed(Data, TState);
+            _ -> uptimerl_telnet:feed(Data, TState)
+        end,
     ok =
         case ReplyBytes of
             <<>> -> ok;

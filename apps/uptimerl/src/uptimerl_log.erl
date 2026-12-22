@@ -45,8 +45,22 @@ scrub(#{msg := {report, #{label := {proc_lib, crash}, report := [Info | _]} = Re
 scrub(#{msg := {report, #{label := {supervisor, _}, report := Items} = Report}} = Event, _) when is_list(Items) ->
     Kept = [case I of {reason, R} -> {reason, brief(R)}; _ -> I end || I <- Items],
     Event#{msg := {report, Report#{report := Kept}}};
+%% OTP's ssh writes what a client sent into its messages: its version, a user
+%% name, or a whole packet. The connection that failed is no loss to a log.
+scrub(#{msg := {report, #{label := {error_logger, _}, format := "Erlang SSH" ++ _}}} = Event, _) ->
+    ssh_hidden(Event);
+scrub(#{msg := {report, #{label := {error_logger, _}, report := "*** SSH" ++ _}}} = Event, _) ->
+    ssh_hidden(Event);
+scrub(#{meta := #{mfa := {Mod, _, _}}} = Event, _) ->
+    case atom_to_list(Mod) of
+        "ssh" ++ _ -> ssh_hidden(Event);
+        _ -> ignore
+    end;
 scrub(_Event, _) ->
     ignore.
+
+ssh_hidden(Event) ->
+    Event#{msg := {string, "an ssh connection failed, details hidden"}}.
 
 reason(#{reason := {Class, Reason, Stack}} = Report) when is_list(Stack) ->
     Report#{reason := {Class, name(Reason), where(Stack)}};

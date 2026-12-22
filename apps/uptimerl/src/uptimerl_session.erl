@@ -195,6 +195,10 @@ on_info(login_timeout, #{phase := Phase} = State) when Phase =/= playing ->
 on_info(login_timeout, State) ->
     {noreply, State};
 
+on_info(make_room, #{phase := Phase} = State) when Phase =/= playing ->
+    send_raw(State, "\r\nThis world is full, and somebody else is at the door. Please try again later.\r\n"),
+    {stop, normal, State};
+
 on_info(link_down, State) ->
     {stop, normal, State};
 on_info({'EXIT', Pid, Reason}, State) when is_pid(Pid), Reason =/= normal ->
@@ -580,11 +584,22 @@ run_chain([RawCmd | Rest], #{aliases := Aliases, history := Hist} = State) ->
             history -> Hist;
             _ -> lists:sublist([ActualRaw | Hist], 20)
         end,
-    case exec_cmd(understood(ActualCmd, ActualRaw, State), State#{history := NextHist}) of
+    case attempt(ActualCmd, ActualRaw, State#{history := NextHist}) of
         {stop, Reason, FinalState} ->
             {stop, Reason, FinalState};
         {continue, NextState} ->
             run_chain(Rest, NextState)
+    end.
+
+%% A chronicle that is restarting, or slow, costs a player one command and not
+%% their connection.
+attempt(Cmd, Line, State) ->
+    try
+        exec_cmd(understood(Cmd, Line, State), State)
+    catch
+        exit:{_, {gen_server, call, [uptimerl_chronicle | _]}} ->
+            send_line(State, alert, <<"The chronicle is being put back together, so that did not work. Try again in a moment.">>),
+            {continue, State}
     end.
 
 %% Second thoughts about a line that is not a command. Naming something in the
@@ -812,7 +827,8 @@ exec_cmd({report, About, Reason}, #{name := Name} = State) ->
 exec_cmd(Cmd, #{role := Role} = State)
   when Role =/= host,
        (Cmd =:= invites orelse Cmd =:= reports orelse
-        element(1, Cmd) =:= invite orelse element(1, Cmd) =:= revoke orelse element(1, Cmd) =:= kick) ->
+        element(1, Cmd) =:= invite orelse element(1, Cmd) =:= revoke orelse element(1, Cmd) =:= kick orelse
+        element(1, Cmd) =:= unpost) ->
     send_line(State, dim, <<"Only a host can do that.">>),
     {continue, State};
 exec_cmd({invite, Arg}, State) ->
@@ -911,7 +927,7 @@ exec_cmd({follow, Target}, #{room := Room, name := Name} = State) ->
     case uptimerl_registry:lookup_session(Target) of
         {ok, #{name := TargetName, room := Room, pid := Pid}} when Pid =/= self() ->
             send_line(State, accent, <<"You begin following ", TargetName/binary, ".">>),
-            Pid ! {world_msg, dim, <<Name/binary, " begins following you.">>},
+            Pid ! {chat, dim, Name, <<Name/binary, " begins following you.">>},
             {continue, State#{following := TargetName}};
         {ok, #{pid := Pid}} when Pid =:= self() ->
             send_line(State, dim, <<"You cannot follow yourself.">>),
@@ -1615,8 +1631,8 @@ exec_cmd({give, ItemQuery, TargetQuery}, #{room := Room, name := Name, inventory
             send_line(State, dim, <<"You are not carrying that item.">>),
             {continue, State};
         {ok, ItemId, RestInv} ->
-            case uptimerl_mob:find_in_room(Room, TargetQuery) of
-                error ->
+            case recipient(Room, TargetQuery) of
+                player ->
                     case uptimerl_registry:lookup_session(TargetQuery) of
                         {ok, #{name := TargetName, room := Room, pid := TargetPid}} when TargetPid =/= self() ->
                             {ok, #{name := IName}} = uptimerl_world_data:item_spec(ItemId),
@@ -1768,7 +1784,7 @@ exec_cmd({poke, Target}, #{room := Room, name := Name} = State) ->
 exec_cmd({ring, Target}, #{room := hearth_tavern, name := Name} = State) ->
     case Target =:= <<>> orelse string:find(string:lowercase(Target), <<"bell">>) =/= nomatch of
         true ->
-            ok = uptimerl_registry:broadcast_region(switchyard,
+            ok = uptimerl_registry:broadcast_region(switchyard, Name,
                 <<"CLANG! ", Name/binary, " rings the Tavern Bell. Everyone looks up. It's not an emergency. It's never an emergency.">>),
             {continue, State};
         false ->
@@ -1805,8 +1821,30 @@ exec_cmd({post, <<>>, _}, State) ->
     {continue, State};
 exec_cmd({post, Title, Body}, #{name := Name} = State) ->
     ActualBody = case Body of <<>> -> Title; _ -> Body end,
-    {ok, Id} = uptimerl_chronicle:post_board(Name, Title, ActualBody),
-    send_line(State, accent, iolist_to_binary(io_lib:format("Posted notice #~p to the Switchyard Noticeboard.", [Id]))),
+    Party = case uptimerl_gate:party() of {error, unavailable} -> self(); Known -> Known end,
+    case uptimerl_chronicle:post_board(Name, Title, ActualBody, Party) of
+        {ok, Id} ->
+            send_line(State, accent, iolist_to_binary(io_lib:format("Posted notice #~p to the Switchyard Noticeboard.", [Id])));
+        {error, {wait, Seconds}} ->
+            send_line(State, dim, iolist_to_binary(io_lib:format(
+                "You have put up plenty of notices, and the board has other people to think of. You can post again in ~p minutes.",
+                [(Seconds + 59) div 60])));
+        {error, busy} ->
+            send_line(State, dim, <<"The board has had enough new notices for one hour. Try again later.">>)
+    end,
+    {continue, State};
+
+exec_cmd({unpost, Arg}, State) ->
+    Said =
+        case parse_pos_int(notice_number(string:lowercase(Arg))) of
+            error -> <<"Usage: unpost <number>. Type 'board' to see the numbers.">>;
+            {ok, Id} ->
+                case uptimerl_chronicle:take_down(Id) of
+                    ok -> <<"The notice is gone.">>;
+                    not_found -> <<"No notice with that number. Type 'board' to list notices.">>
+                end
+        end,
+    send_line(State, dim, Said),
     {continue, State};
 
 exec_cmd(library, State) ->
@@ -1896,8 +1934,15 @@ exec_cmd({journal, keep}, #{subject := {journal, _}} = State) ->
     {continue, State};
 exec_cmd({journal, keep}, #{name := Name, subject := OldSubject} = State) ->
     Journal = journal(State),
-    case uptimerl_store:create_journal(Journal) of
+    Kept = case uptimerl_gate:may_keep() of
+        true -> uptimerl_store:create_journal(Journal);
+        false -> {error, enough};
+        {error, _} = Err -> Err
+    end,
+    case Kept of
         {ok, Subject, Key} ->
+            ok = uptimerl_gate:kept(),
+            ok = uptimerl_traces:adopt(OldSubject, Subject),
             %% A copy owned by the name would still open for anyone who types it.
             _ = uptimerl_store:delete_journal(OldSubject),
             ok = uptimerl_registry:update_session_meta(Name, #{subject => Subject}),
@@ -1907,6 +1952,9 @@ exec_cmd({journal, keep}, #{name := Name, subject := OldSubject} = State) ->
             {continue, State#{subject := Subject, saved := Journal}};
         {error, disabled} ->
             send_line(State, dim, <<"The operator of this world has not turned on saving.">>),
+            {continue, State};
+        {error, enough} ->
+            send_line(State, dim, <<"Your invitation has been used for as many saved journals as it allows. Ask the host for another.">>),
             {continue, State};
         {error, full} ->
             send_line(State, dim, <<"This world has no room for more saved journals. Tell the operator.">>),
@@ -1922,6 +1970,7 @@ exec_cmd({journal, forget}, #{subject := Subject, name := Name} = State) ->
     case uptimerl_store:delete_journal(Subject) of
         ok ->
             ok = uptimerl_registry:update_session_meta(Name, #{subject => guest}),
+            ok = uptimerl_traces:adopt(Subject, guest),
             send_line(State, normal, <<"Your saved journal is deleted. You are now a guest.">>),
             {continue, State#{subject := guest}};
         {error, _} ->
@@ -2297,6 +2346,25 @@ show_room(#{room := Room} = State, UseBrief) ->
         {error, _} ->
             send_line(State, alert, <<"The room shimmers as the Loom stitches it back together. Try 'look' again.">>),
             ok
+    end.
+
+%% A player here by exactly that name comes before a creature whose longer name
+%% contains it. A creature's own names stay its own.
+recipient(Room, Query) ->
+    case uptimerl_registry:lookup_session(Query) of
+        {ok, #{room := Room, pid := Pid}} when Pid =/= self() ->
+            case uptimerl_mob:called(Room, string:lowercase(string:trim(Query))) of
+                true -> creature(Room, Query);
+                false -> player
+            end;
+        _ ->
+            creature(Room, Query)
+    end.
+
+creature(Room, Query) ->
+    case uptimerl_mob:find_in_room(Room, Query) of
+        {ok, MobId} -> {ok, MobId};
+        error -> player
     end.
 
 %% Every change of room goes through uptimerl_presence. On error nothing moved.

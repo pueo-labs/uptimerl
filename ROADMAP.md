@@ -153,6 +153,15 @@ Built in disciplined waves, each with runnable exit criteria. Every wave strictl
 
 **Exit:** a scripted player walks the whole story and hears the first line of everything. Twelve keys turned in a row do not wear out a region.
 
+## Wave 18: One player cannot spoil it for the rest
+
+- An independent security and bug review of the whole product, and a fix with a test for all ten things it found.
+- The chronicle no longer waits for the disk. A slow or stuck one used to stop it, and with it every player. Saving a journal still waits, up to five seconds, for the one player it belongs to.
+- Posting, dropping things, keeping journals and holding connections open have limits that leave room for everyone else. A host can take a notice down.
+- A second review of those fixes found ways round some of them, which are closed too.
+
+**Exit:** the new tests fail on the code before this wave and pass after it. Forty connections posting as fast as they can disconnect nobody.
+
 ## Where this goes next
 
 At its core this is a place that keeps going while it breaks and changes around you, and lets you see why. More rooms would not make it much better. What is left are questions that code cannot settle:

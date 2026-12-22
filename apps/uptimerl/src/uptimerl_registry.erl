@@ -25,6 +25,7 @@
     broadcast_all/1,
     broadcast_room/2,
     broadcast_region/2,
+    broadcast_region/3,
     notify_all_sessions/1
 ]).
 
@@ -218,11 +219,19 @@ broadcast_room(RoomId, Msg) ->
 
 -spec broadcast_region(atom(), binary()) -> ok.
 broadcast_region(Region, Msg) ->
+    send_region(Region, {world_msg, accent, Msg}).
+
+%% Something a player did, which whoever muted them does not hear.
+-spec broadcast_region(atom(), binary(), binary()) -> ok.
+broadcast_region(Region, Player, Msg) ->
+    send_region(Region, {chat, accent, Player, Msg}).
+
+send_region(Region, Event) ->
     RegionRooms = [Id || {Id, _Pid, Reg} <- all_rooms(), Reg =:= Region],
     lists:foreach(
         fun(#{pid := Pid, room := R}) ->
             case lists:member(R, RegionRooms) of
-                true -> Pid ! {world_msg, accent, Msg};
+                true -> Pid ! Event;
                 false -> ok
             end
         end,

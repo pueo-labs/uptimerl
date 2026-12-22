@@ -26,7 +26,10 @@
     recent_events/1,
     list_board/0,
     read_board/1,
-    post_board/3
+    post_board/3,
+    post_board/4,
+    take_down/1,
+    forget/1
 ]).
 
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2, code_change/3]).
@@ -46,6 +49,22 @@
 %% without warning loses half a second and misjudges its length by half a minute.
 -define(SAVE_MS, 500).
 -define(SEEN_MS, 30000).
+
+%% A save that was never answered, as after a visit to an older release, stops
+%% holding up the next one after this long.
+-define(SAVE_LOST_MS, 30000).
+
+%% Notices in one hour: from one connection, from everyone on one invitation, and
+%% from the whole world. A host has no limit.
+-define(HOUR_MS, 3600000).
+-define(POSTS_EACH, 3).
+-define(POSTS_PARTY, 6).
+-define(POSTS_ALL, 20).
+
+%% The chronicle remembers 50 things. No more than this many are about notices,
+%% or about restarts, which any player can cause again and again.
+-define(POST_EVENTS, 5).
+-define(RESTART_EVENTS, 20).
 
 -spec start_link() -> {ok, pid()} | {error, term()}.
 start_link() ->
@@ -144,9 +163,27 @@ list_board() ->
 read_board(Id) ->
     gen_server:call(?MODULE, {read_board, Id}).
 
--spec post_board(binary(), binary(), binary()) -> {ok, pos_integer()}.
+%% The calling process is the author, for the limits and for forget/1.
+-spec post_board(binary(), binary(), binary()) -> {ok, pos_integer()} | {error, {wait, pos_integer()} | busy}.
 post_board(Author, Title, Body) ->
-    gen_server:call(?MODULE, {post_board, Author, Title, Body}).
+    post_board(Author, Title, Body, self()).
+
+%% Party is what coming back does not change, where the world knows it.
+-spec post_board(binary(), binary(), binary(), host | {invitation, pos_integer()} | pid()) ->
+    {ok, pos_integer()} | {error, {wait, pos_integer()} | busy}.
+post_board(Author, Title, Body, Party) ->
+    gen_server:call(?MODULE, {post_board, Author, Title, Body, Party}).
+
+%% For a host, and for the operator's console.
+-spec take_down(pos_integer()) -> ok | not_found.
+take_down(Id) ->
+    gen_server:call(?MODULE, {take_down, Id}).
+
+%% Someone was removed by a host, so what they posted on this visit goes too,
+%% and they post nothing more on their way out.
+-spec forget(pid()) -> ok.
+forget(Pid) ->
+    gen_server:cast(?MODULE, {forget, Pid}).
 
 init([]) ->
     process_flag(trap_exit, true),
@@ -233,19 +270,38 @@ snapshot(#{world := World, law_ledger := Ledger} = State, Clean) ->
     maps:merge(Facts#{seen => erlang:system_time(second), clean => Clean, laws => maps:merge(Waiting, Now)},
         maps:with([restarts, region_restarts, law_upgrades, law_history, events], State)).
 
+%% Does not wait for the disk, because every player waits for the chronicle. One
+%% save is under way at a time, and what changes meanwhile goes into the next.
+save_later(#{saving := off} = State) ->
+    State;
+save_later(#{save_timer := Timer} = State) ->
+    Now = erlang:monotonic_time(millisecond),
+    case {persistent_term:get({uptimerl, opened}, false), State} of
+        {false, _} ->
+            State;
+        {true, #{pending_save := {_, At}}} when Now - At < ?SAVE_LOST_MS, Timer =:= none ->
+            State#{save_timer := erlang:send_after(?SAVE_MS, self(), save)};
+        {true, #{pending_save := {_, At}}} when Now - At < ?SAVE_LOST_MS ->
+            State;
+        {true, _} ->
+            State#{pending_save => {uptimerl_store:request_save(snapshot(State, false)), Now}}
+    end.
+
+%% Waits, for when this process is about to stop or change its code.
 %% A failed write is reported once and tried again at the next change.
 save(#{saving := Saving} = State, Clean) when Saving =/= off ->
     case persistent_term:get({uptimerl, opened}, false) andalso uptimerl_store:save_world(snapshot(State, Clean)) of
-        false ->
-            State;
-        ok ->
-            State#{saving := on};
-        {error, _} ->
-            _ = [logger:error("the world's memory could not be saved", []) || Saving =:= on],
-            State#{saving := failing}
+        false -> State;
+        Result -> saved(Result, State#{saving := Saving})
     end;
 save(State, _Clean) ->
     State.
+
+saved(ok, State) ->
+    State#{saving := on};
+saved({error, _}, #{saving := Saving} = State) ->
+    _ = [logger:error("the world's memory could not be saved", []) || Saving =:= on],
+    State#{saving := failing}.
 
 %% Every change is written, a little later and together with its neighbours.
 handle_call(Req, From, State) ->
@@ -325,6 +381,7 @@ on_call({entity_start, Kind, Id, Region}, _From, State) ->
                 [Kind, Id, Region, NextInc, TotalRestarts]
             )),
             NewState = append_event(Event, State#{
+                events := keep_newest(?RESTART_EVENTS - 1, <<"Supervisor reconstructed ">>, maps:get(events, State)),
                 incarnations := NewIncs,
                 pending_crashes := NewPending,
                 restarts := TotalRestarts,
@@ -405,35 +462,112 @@ on_call({read_board, Id}, _From, State) ->
         end,
     {reply, Reply, State};
 
-on_call({post_board, Author, Title0, Body0}, _From, State) ->
+on_call({post_board, Author, Title, Body, Party}, {Pid, _}, State) ->
+    Now = erlang:monotonic_time(millisecond),
+    Posters = posters(Now, State),
+    Lately = [Entry || {Id, _, _, At} = Entry <- Posters, Id > 0, At > Now - ?HOUR_MS],
+    Mine = [At || {_, P, _, At} <- Lately, P =:= Pid],
+    Ours = [At || {_, _, Q, At} <- Lately, Q =:= Party],
+    Wait = fun(Times) -> {reply, {error, {wait, (lists:min(Times) + ?HOUR_MS - Now + 999) div 1000}}, State} end,
+    case lists:any(fun({Id, P, _, _}) -> Id =:= 0 andalso P =:= Pid end, Posters) of
+        true -> {reply, {error, busy}, State};
+        false when Party =:= host -> put_up(Author, Title, Body, Pid, Party, State#{posters => Posters});
+        false when length(Mine) >= ?POSTS_EACH -> Wait(Mine);
+        false when length(Ours) >= ?POSTS_PARTY -> Wait(Ours);
+        false when length(Lately) >= ?POSTS_ALL -> {reply, {error, busy}, State};
+        false -> put_up(Author, Title, Body, Pid, Party, State#{posters => Posters})
+    end;
+
+on_call({take_down, Id}, _From, #{board := Board} = State) ->
+    case lists:any(fun(#{id := I}) -> I =:= Id end, Board) of
+        true -> {reply, ok, remove_posts([Id], State)};
+        false -> {reply, not_found, State}
+    end.
+
+%% Who put up which notice: {Id, Pid, Party, When}. A 0 stands for someone removed.
+%% It is kept in memory only, for an hour or while the notice is up. One that was
+%% taken down still counts. An older release has no such key.
+posters(Now, #{board := Board} = State) ->
+    Up = [Id || #{id := Id} <- Board],
+    [Entry || {Id, _, _, At} = Entry <- maps:get(posters, State, []), At > Now - ?HOUR_MS orelse lists:member(Id, Up)].
+
+put_up(Author, Title0, Body0, Pid, Party, #{posters := Posters} = State) ->
     Id = maps:get(next_post_id, State),
     Title = truncate_bin(Title0, ?MAX_TITLE_BYTES),
     Body = truncate_bin(Body0, ?MAX_BODY_BYTES),
     Post = #{id => Id, author => Author, title => Title, body => Body},
     Board0 = maps:get(board, State) ++ [Post],
-    Board =
-        case length(Board0) > ?MAX_BOARD_POSTS of
-            true -> lists:nthtail(length(Board0) - ?MAX_BOARD_POSTS, Board0);
-            false -> Board0
-        end,
-    case whereis(uptimerl_store) of
-        undefined -> ok;
-        _ -> ok = uptimerl_store:save_board_post(Post)
-    end,
+    Now = erlang:monotonic_time(millisecond),
+    NextPosters = [{Id, Pid, Party, Now} | Posters],
+    Board = fit(Board0, NextPosters),
+    ok = uptimerl_store:save_board_post(Post),
+    _ = [uptimerl_store:remove_board_posts([I || #{id := I} <- Board0 -- Board]) || Board =/= Board0],
     Event = iolist_to_binary(io_lib:format("~s posted notice #~p: ~s", [Author, Id, Title])),
-    NewState = append_event(Event, State#{board := Board, next_post_id := Id + 1}),
+    NewState = append_event(Event, State#{
+        board := Board,
+        next_post_id := Id + 1,
+        events := keep_newest(?POST_EVENTS - 1, <<" posted notice #">>, maps:get(events, State)),
+        posters := NextPosters
+    }),
     {reply, {ok, Id}, NewState}.
 
+%% On a full board, whoever has the most notices up loses their oldest. One whose
+%% author is not known any more counts alone.
+fit(Board, _Posters) when length(Board) =< ?MAX_BOARD_POSTS ->
+    Board;
+fit(Board, Posters) ->
+    Parties = #{Id => Party || {Id, _, Party, _} <- Posters},
+    Groups = maps:values(maps:groups_from_list(fun(Id) -> maps:get(Id, Parties, {unknown, Id}) end, [Id || #{id := Id} <- Board])),
+    Most = lists:max([length(G) || G <- Groups]),
+    Oldest = lists:min([lists:min(G) || G <- Groups, length(G) =:= Most]),
+    fit([P || #{id := Id} = P <- Board, Id =/= Oldest], Posters).
+
+%% Events are newest first.
+keep_newest(N, Words, Events) ->
+    {Kept, _} = lists:foldl(
+        fun(Event, {Acc, Seen}) ->
+            case binary:match(Event, Words) of
+                nomatch -> {[Event | Acc], Seen};
+                _ when Seen < N -> {[Event | Acc], Seen + 1};
+                _ -> {Acc, Seen}
+            end
+        end, {[], 0}, Events),
+    lists:reverse(Kept).
+
+%% The chronicle quotes a notice's title, so that line goes with it.
+remove_posts([], State) ->
+    State;
+remove_posts(Ids, #{board := Board, events := Events} = State) ->
+    ok = uptimerl_store:remove_board_posts(Ids),
+    Quotes = [<<" posted notice #", (integer_to_binary(Id))/binary, ": ">> || Id <- Ids],
+    State#{
+        board := [P || #{id := Id} = P <- Board, not lists:member(Id, Ids)],
+        events := [E || E <- Events, binary:match(E, Quotes) =:= nomatch]
+    }.
+
 handle_cast(opened, State) ->
-    {noreply, save(State, false)};
+    {noreply, save_later(State)};
+handle_cast({forget, Pid}, State) ->
+    Now = erlang:monotonic_time(millisecond),
+    Posters = posters(Now, State),
+    Theirs = [Id || {Id, P, _, _} <- Posters, P =:= Pid, Id > 0],
+    #{posters := Rest} = Next = remove_posts(Theirs, State#{posters => Posters}),
+    {noreply, save_soon(State, Next#{posters := [{0, Pid, removed, Now} | Rest]})};
 handle_cast(_Msg, State) ->
     {noreply, State}.
 
 handle_info(save, State) ->
-    {noreply, save(State#{save_timer := none}, false)};
+    {noreply, save_later(State#{save_timer := none})};
 handle_info(seen, State) ->
     _ = erlang:send_after(?SEEN_MS, self(), seen),
-    {noreply, save(State, false)};
+    {noreply, save_later(State)};
+handle_info(Msg, #{pending_save := {Request, _}} = State) ->
+    Rest = maps:remove(pending_save, State),
+    case gen_server:check_response(Msg, Request) of
+        {reply, Result} -> {noreply, saved(Result, Rest)};
+        {error, _} -> {noreply, saved({error, unavailable}, Rest)};
+        no_reply -> {noreply, State}
+    end;
 handle_info(_Info, State) ->
     {noreply, State}.
 
@@ -454,7 +588,7 @@ code_change({down, _Vsn}, State, _Extra) ->
         _ ->
             ok
     end,
-    {ok, maps:without([world, saving, save_timer], State)};
+    {ok, maps:without([world, saving, save_timer, pending_save, posters], State)};
 code_change(_OldVsn, State, _Extra) when is_map_key(world, State) ->
     {ok, State};
 code_change(_OldVsn, #{boot_ms := BootMs} = State, _Extra) ->

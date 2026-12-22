@@ -792,8 +792,9 @@ help_text(<<"host">>) ->
       "  invite [people] [hours]  make a code (default: one person, 24 hours)\r\n"
       "  invites                  list open invitations and who is inside\r\n"
       "  revoke <number>          withdraw one and remove everyone who used it\r\n"
-      "  kick <player>            remove one player and the marks they left\r\n"
+      "  kick <player>            remove one player, their marks and their notices\r\n"
       "  erase <number>           remove one mark in any room\r\n"
+      "  unpost <number>          take one notice off the board\r\n"
       "  reports                  read what players told you\r\n"
       "Give each person their own code, so you can withdraw one without the rest.\r\n"
     >>;

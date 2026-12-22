@@ -2,6 +2,10 @@
 
 -behaviour(gen_server).
 
+%% How many things may lie about besides what belongs here. Everyone arrives with
+%% something to drop, so without a limit a floor only ever fills up.
+-define(MAX_LEFT, 30).
+
 -export([
     start_link/1,
     enter/3,
@@ -269,11 +273,11 @@ handle_call({take_item, Query}, _From, #{items := Items} = State) ->
             {reply, {error, not_found}, State}
     end;
 
-handle_call({drop_item, ItemId}, _From, #{items := Items} = State) ->
-    {reply, ok, State#{items := [ItemId | Items]}};
+handle_call({drop_item, ItemId}, _From, State) ->
+    {reply, ok, put_down(ItemId, State)};
 
-handle_call({add_item, ItemId}, _From, #{items := Items} = State) ->
-    {reply, ok, State#{items := [ItemId | Items]}};
+handle_call({add_item, ItemId}, _From, State) ->
+    {reply, ok, put_down(ItemId, State)};
 
 handle_call({parapet_drop, PlayerName, ItemId}, _From, #{tags := Tags, exits := Exits, players := Players} = State) ->
     case lists:member(parapet, Tags) of
@@ -406,6 +410,19 @@ code_change(_OldVsn, #{schema_vsn := 2} = State, v1) ->
     {ok, State1#{schema_vsn := 1}};
 code_change(_OldVsn, State, _Extra) ->
     {ok, State}.
+
+%% Newest first, so the last thing that does not belong here has lain longest.
+put_down(ItemId, #{items := Items, seed_items := Seeds, players := Players} = State) ->
+    Now = [ItemId | Items],
+    Left = lists:reverse(Now) -- Seeds,
+    case lists:sublist(Left, max(0, length(Left) - ?MAX_LEFT)) of
+        [] ->
+            State#{items := Now};
+        Swept ->
+            What = case Swept of [One] -> item_name(One); _ -> <<"a whole heap of things">> end,
+            notify_players(Players, dim, <<"The floor is full, so whatever has been there longest is swept away: ", What/binary, ".">>),
+            State#{items := lists:reverse(lists:reverse(Now) -- Swept)}
+    end.
 
 drop_monitors(Name, Mons) ->
     maps:filter(

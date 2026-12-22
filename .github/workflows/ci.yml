@@ -6,6 +6,10 @@ on:
   pull_request:
     branches: [main]
 
+# Nothing here writes to the repository.
+permissions:
+  contents: read
+
 jobs:
   verify:
     # Ubuntu 26.04 ships OpenSSL 3.5, the first LTS with ML-KEM. Older images

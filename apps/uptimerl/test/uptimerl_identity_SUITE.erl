@@ -5,6 +5,7 @@
 
 -include_lib("common_test/include/ct.hrl").
 -include_lib("stdlib/include/assert.hrl").
+-include_lib("public_key/include/public_key.hrl").
 
 -export([all/0, init_per_suite/1, end_per_suite/1, end_per_testcase/2]).
 -export([
@@ -13,6 +14,7 @@
     t_plaintext_gets_nothing_on_secure_port/1,
     t_bad_setup_opens_no_listener/1,
     t_identity_is_never_replaced/1,
+    t_identity_satisfies_strict_clients/1,
     t_certificate_rotation_keeps_players/1,
     t_shipped_scripts_play/1,
     t_guests_share_nothing/1,
@@ -50,6 +52,7 @@ all() ->
         t_plaintext_gets_nothing_on_secure_port,
         t_bad_setup_opens_no_listener,
         t_identity_is_never_replaced,
+        t_identity_satisfies_strict_clients,
         t_certificate_rotation_keeps_players,
         t_shipped_scripts_play,
         t_guests_share_nothing,
@@ -169,6 +172,22 @@ t_identity_is_never_replaced(Config) ->
         _ ->
             ok
     end.
+
+%% Some clients, Python's among them, refuse a certificate that does not name
+%% the key that signed it.
+t_identity_satisfies_strict_clients(Config) ->
+    #{ca := Ca, cert := Cert} = ?config(files, Config),
+    [Anchor, Server] = [begin
+        {ok, Pem} = file:read_file(F),
+        [{'Certificate', Der, _}] = public_key:pem_decode(Pem),
+        #'OTPCertificate'{tbsCertificate = #'OTPTBSCertificate'{extensions = Exts}} = public_key:pkix_decode_cert(Der, otp),
+        #{Id => Value || #'Extension'{extnID = Id, extnValue = Value} <- Exts}
+    end || F <- [Ca, Cert]],
+    #{?'id-ce-subjectKeyIdentifier' := AnchorKey} = Anchor,
+    #{?'id-ce-subjectKeyIdentifier' := ServerKey} = Server,
+    ?assertEqual({20, 20}, {byte_size(AnchorKey), byte_size(ServerKey)}),
+    ?assertNotEqual(AnchorKey, ServerKey),
+    [?assertMatch(#{?'id-ce-authorityKeyIdentifier' := #'AuthorityKeyIdentifier'{keyIdentifier = AnchorKey}}, E) || E <- [Anchor, Server]].
 
 t_certificate_rotation_keeps_players(Config) ->
     Live = filename:join(?config(priv_dir, Config), "live"),

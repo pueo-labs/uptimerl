@@ -802,6 +802,7 @@ help_text(<<"agents">>) ->
       "Humans and agents share the same connection and commands.\r\n"
       "1. Protocol: send one ASCII command per line terminated by \\n or \\r\\n.\r\n"
       "   You may chain up to 8 commands with ';' (example: w; buy lantern; light lantern).\r\n"
+      "   What you say, tell or post runs to the end of the line, semicolons included.\r\n"
       "   'help all' lists every command.\r\n"
       "2. Output format: send 'theme plain' and 'mode compact' for zero ANSI codes\r\n"
       "   and crisp single-line tags: ROOM:, DESC:, EXITS:, FIXTURES:, ITEMS:, MOBS:, PLAYERS:.\r\n"

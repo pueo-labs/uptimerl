@@ -2101,11 +2101,16 @@ not_proposed(_) ->
     <<"That cannot be proposed right now. Try again in a moment.">>.
 
 %% "ask prices" is a question for whoever here knows about prices.
-nobody_called(Words, #{room := Room} = State) ->
-    case uptimerl_mob:who_knows(Room, string:lexemes(string:lowercase(Words), " ?!.,'")) of
-        {ok, MobId, Topic} ->
+nobody_called(Words, #{room := Room, name := Me} = State) ->
+    Asked = string:lexemes(string:lowercase(Words), " ?!.,':"),
+    Players = [N || #{name := N, room := R} <- uptimerl_registry:who(), R =:= Room, N =/= Me, lists:member(string:lowercase(N), Asked)],
+    case {Players, uptimerl_mob:who_knows(Room, Asked)} of
+        {[Player | _], _} ->
+            send_line(State, dim, <<Player/binary, " is a player like you. Everyone here hears 'say <words>'. Only they hear 'tell ", Player/binary, " <words>'.">>),
+            {continue, State};
+        {[], {ok, MobId, Topic}} ->
             exec_cmd({ask, atom_to_binary(MobId), Topic}, State);
-        error ->
+        {[], error} ->
             Here = [N || {_, N} <- uptimerl_room:mobs_here(Room)],
             send_line(State, dim, iolist_to_binary(["There is nobody here by that name.",
                 usually_elsewhere(Words, Room),

@@ -26,7 +26,7 @@ bin/uptimerl client       # in another terminal
 
 In a checkout, `escript tools/identity.escript` is the setup step and `escript tools/client/pqtelnet.escript` is the client.
 
-Setup writes three files to `data/identity`: the server certificate, its private key, and `ca.pem`, the trust anchor that clients check against. The anchor's own private key is thrown away, so nobody can use it to vouch for another server. Setup never replaces an existing identity. The certificate lasts two years.
+Setup writes three files to `data/identity`: the server certificate, its private key, and `ca.pem`, the trust anchor that clients check against. The anchor's own private key is thrown away, so nobody can use it to vouch for another server. Setup never replaces an existing identity. The certificate lasts two years. An identity made by 0.5.0 or earlier works with the bundled client, but some strict clients, such as Python 3.13 and later, refuse it. To replace it, move `data/identity` away, run `setup` again, then [reload it](#renewing-a-certificate).
 
 For classic Telnet on the same machine, use `rebar3 shell --config config/retro.config`, or `UPTIMERL_CONFIG=etc/retro.config bin/uptimerl foreground` from the release directory. Then `telnet 127.0.0.1 4000`.
 

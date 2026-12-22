@@ -104,10 +104,35 @@
 
 -spec split_chain(binary()) -> [binary()].
 split_chain(Line) ->
-    Parts = binary:split(Line, <<";">>, [global]),
-    Trimmed = [string:trim(P) || P <- Parts],
-    NonEmpty = [P || P <- Trimmed, P =/= <<>>],
-    lists:sublist(NonEmpty, ?MAX_CHAIN_CMDS).
+    lists:sublist(chain(string:trim(Line)), ?MAX_CHAIN_CMDS).
+
+%% People use semicolons in sentences, so words for others run to the end of
+%% the line: "look; say mind the gap; it bites" is two commands.
+chain(<<>>) ->
+    [];
+chain(Line) ->
+    case is_speech(Line) orelse binary:split(Line, <<";">>) of
+        true -> [Line];
+        [Last] -> [Last];
+        [First, Rest] -> [F || F <- [string:trim(First)], F =/= <<>>] ++ chain(string:trim(Rest))
+    end.
+
+is_speech(<<C, _/binary>>) when C =:= $'; C =:= $: ->
+    true;
+is_speech(Line) ->
+    {Verb, Words} = split_first_word(Line),
+    Words =/= <<>> andalso lists:member(plain_verb(Verb), [
+        <<"say">>, <<"hello">>, <<"hi">>, <<"emote">>, <<"me">>, <<"shout">>, <<"yell">>, <<"tell">>, <<"t">>,
+        <<"whisper">>, <<"reply">>, <<"r">>, <<"post">>, <<"leave">>, <<"report">>
+    ]).
+
+%% "Say, who is here?" and "look." are what they seem.
+plain_verb(Verb) ->
+    Low = string:lowercase(Verb),
+    case string:trim(Low, trailing, ",.:!") of
+        <<>> -> Low;
+        Plain -> Plain
+    end.
 
 -spec parse(binary(), #{binary() => binary()}) -> command().
 parse(RawLine, Aliases) ->
@@ -141,8 +166,7 @@ parse(RawLine, Aliases) ->
 
 parse_direct(Trimmed) ->
     {Verb0, Arg} = split_first_word(Trimmed),
-    Verb = string:lowercase(Verb0),
-    dispatch(Verb, Arg).
+    dispatch(plain_verb(Verb0), Arg).
 
 dispatch(<<"n">>, <<>>) -> {move, north};
 dispatch(<<"north">>, <<>>) -> {move, north};

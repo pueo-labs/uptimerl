@@ -101,7 +101,11 @@ t_plain_phrases_work(Config) ->
     [?assertMatch({T, _, {_, _}}, {T, Out, binary:match(Out, W)}) || {T, W} <- Tries, Out <- [cmd(Sock, T)]],
     %% A greeting is spoken, and speech comes back through the room.
     ok = gen_tcp:send(Sock, <<"hello\r\n">>),
-    _ = recv_until(Sock, <<"\"hello\"">>, 3000).
+    _ = recv_until(Sock, <<"\"hello\"">>, 3000),
+    %% Another player is not a creature with topics.
+    {ok, Other} = connect_and_login(?config(port, Config), <<"Rowan">>),
+    _ = cmd(Other, <<"s; w">>),
+    ?assertMatch({_, _}, binary:match(cmd(Sock, <<"ask Rowan what is this place?">>), <<"tell Rowan <words>">>)).
 
 %% A first page that fits a screen and holds no words from the workshop.
 t_basic_help_is_short_and_plain(_Config) ->

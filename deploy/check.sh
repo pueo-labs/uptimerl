@@ -103,6 +103,10 @@ ss -Hltn 'sport = :4000' | awk '{print $4}' | tee "$TMP/listeners"
 grep -qx '127.0.0.1:4000' "$TMP/listeners" || fail "not on loopback"
 [ "$(wc -l < "$TMP/listeners")" -eq 1 ] || fail "more than one listener"
 
+echo "== The certificate satisfies strict clients"
+in_world data/identity/server.pem > "$TMP/server.pem"
+openssl verify -x509_strict -CAfile "$TMP/ca.pem" "$TMP/server.pem" || fail "refused by a strict client"
+
 echo "== A certificate from someone else is refused"
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 -subj /CN=stranger \
     -keyout /dev/null -out "$TMP/stranger.pem" 2> /dev/null

@@ -41,6 +41,9 @@
     | hall
     | laws
     | trian
+    | {propose, binary(), binary()}
+    | {vote, binary()}
+    | withdraw
     | {inspect, binary()}
     | {attune, binary(), binary()}
     | loom
@@ -212,6 +215,11 @@ dispatch(<<"laws">>, _) -> laws;
 dispatch(<<"trian">>, _) -> trian;
 dispatch(<<"inspect">>, Arg) -> {inspect, Arg};
 dispatch(<<"attune">>, Arg) -> parse_attune(Arg);
+dispatch(<<"propose">>, Arg) ->
+    {attune, Law, Preset} = parse_attune(Arg),
+    {propose, Law, Preset};
+dispatch(<<"vote">>, Arg) -> {vote, string:lowercase(Arg)};
+dispatch(<<"withdraw">>, _) -> withdraw;
 dispatch(<<"loom">>, _) -> loom;
 dispatch(<<"sense">>, _) -> loom;
 dispatch(<<"beam">>, _) -> beam;
@@ -398,7 +406,7 @@ known_verbs() ->
         <<"map">>, <<"atlas">>, <<"where">>, <<"exits">>, <<"weather">>, <<"time">>,
         <<"say">>, <<"emote">>, <<"shout">>, <<"tell">>, <<"reply">>, <<"follow">>, <<"unfollow">>, <<"who">>,
         <<"mute">>, <<"unmute">>, <<"report">>, <<"invite">>, <<"invites">>, <<"revoke">>, <<"kick">>, <<"reports">>,
-        <<"uptime">>, <<"chronicle">>, <<"hall">>, <<"laws">>, <<"trian">>, <<"inspect">>, <<"attune">>, <<"loom">>, <<"beam">>,
+        <<"uptime">>, <<"chronicle">>, <<"hall">>, <<"laws">>, <<"trian">>, <<"inspect">>, <<"attune">>, <<"propose">>, <<"vote">>, <<"withdraw">>, <<"loom">>, <<"beam">>,
         <<"inventory">>, <<"status">>, <<"quests">>, <<"deeds">>, <<"hint">>, <<"get">>, <<"drop">>,
         <<"examine">>, <<"compare">>, <<"equip">>, <<"unequip">>, <<"use">>, <<"light">>,
         <<"extinguish">>, <<"weigh">>, <<"recipes">>, <<"craft">>, <<"turn">>, <<"talk">>, <<"ask">>, <<"give">>, <<"list">>,

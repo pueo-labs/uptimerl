@@ -27,10 +27,11 @@ uptimerl_sup (rest_for_one, intensity=5, period=30), in this order:
 +-- uptimerl_session_sup  one transient uptimerl_session for each player
 +-- uptimerl_gate         invitations and reports, in memory only
 +-- uptimerl_listener     the one listening socket and its acceptors
++-- uptimerl_vote         the one open proposal in the Law Hall, if any
 +-- uptimerl_law_mgr      serialized law changes, probation, reconciliation
 ```
 
-With `rest_for_one`, a crash restarts everything started after it. The law manager is last, so an interrupted law change never touches a player.
+With `rest_for_one`, a crash restarts everything started after it. The law manager is last, so an interrupted law change never touches a player. The vote sits just before it: a vote in progress survives a law manager restart, and a crash in the vote drops only the vote.
 
 ## Region blast radius
 

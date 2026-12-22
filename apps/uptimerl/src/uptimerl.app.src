@@ -11,6 +11,7 @@
         uptimerl_clock,
         uptimerl_session_sup,
         uptimerl_gate,
+        uptimerl_vote,
         uptimerl_listener
     ]},
     {mod, {uptimerl_app, []}},

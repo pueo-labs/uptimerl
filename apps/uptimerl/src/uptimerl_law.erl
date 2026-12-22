@@ -7,7 +7,7 @@
 %% call that crashes or breaks a promise is reported to uptimerl_law_mgr, which
 %% may go back to the previous version once.
 
--export([call/3, check/2]).
+-export([call/3, check/2, preview/2]).
 
 %% Never the name of a law, so trying a candidate cannot disturb the world.
 -define(CANDIDATE, uptimerl_law_candidate).
@@ -40,13 +40,27 @@ call(Mod, Fun, Args) ->
 %% memory. The law in force is not touched.
 -spec check(module(), binary()) -> ok | {error, binary()}.
 check(Mod, Bin) ->
+    try_out(Mod, Bin, fun() -> try_promises(Mod) end).
+
+%% The same few moments under the law in force and under the candidate.
+-spec preview(module(), binary()) -> {ok, [binary()]} | {error, binary()}.
+preview(Mod, Bin) ->
+    try_out(Mod, Bin, fun() ->
+        Answers = [{Label, Say(ask(Mod, Q)), Say(ask(?CANDIDATE, Q))} || {Label, Say, Q} <- moments(Mod)],
+        case [iolist_to_binary([L, ": ", Now, " now, ", Then, " after."]) || {L, Now, Then} <- Answers, Now =/= Then] of
+            [] -> {ok, [<<"Nothing differs in the examples tried.">>]};
+            Lines -> {ok, Lines}
+        end
+    end).
+
+try_out(Mod, Bin, Fun) ->
     case candidate(Mod, Bin) of
         {ok, CandidateBin} ->
             %% Nothing outlives a check, so these always find the name free.
             _ = code:delete(?CANDIDATE),
             true = code:soft_purge(?CANDIDATE),
             {module, ?CANDIDATE} = code:load_binary(?CANDIDATE, "uptimerl_law_candidate.beam", CandidateBin),
-            Result = in_a_box(fun() -> try_promises(Mod) end),
+            Result = in_a_box(Fun),
             _ = code:delete(?CANDIDATE),
             _ = code:soft_purge(?CANDIDATE),
             Result;
@@ -137,6 +151,37 @@ kind(_) -> "something of the wrong kind".
 text(Format, Args) ->
     Bin = iolist_to_binary(io_lib:format(Format, Args)),
     binary:part(Bin, 0, min(byte_size(Bin), 160)).
+
+%% --- Worked examples for each law ---
+
+moments(law_gravity) ->
+    [{"Stones you can carry", fun num/1, {max_carry, []}},
+     {"Harm from a wrench dropped off the tower", fun num/1, {fall_damage, [12, 5]}}];
+moments(law_weather) ->
+    [{"Outside", fun quoted/1, {ambient_line, []}}];
+moments(law_combat) ->
+    [{"Damage from a fair hit", fun({_, D}) -> num(D) end, {resolve_strike, [8, 2, 10, 1]}},
+     {"Chance to run away", fun(F) -> [num(F), " in 100"] end, {flee_chance, [1]}}];
+moments(law_economy) ->
+    [{"Price of a thing worth 20 copper", fun num/1, {buy_price, [20]}},
+     {"What you get for selling it", fun num/1, {sell_price, [20]}}];
+moments(law_speech) ->
+    [{"A word spoken", fun(L) -> L end, {format_speech, [<<"Ada">>, <<"hello">>, []]}},
+     {"Shouts reach", fun(true) -> "the next room"; (false) -> "this room only" end, {shout_reaches_adjacent, []}}];
+moments(law_time) ->
+    [{"The first four hours", fun(L) -> L end, {fun hours/1, []}},
+     {"Lantern oil burned an hour", fun num/1, {lantern_burn, []}}];
+moments(_) ->
+    [].
+
+ask(In, {Fun, []}) when is_function(Fun) -> Fun(In);
+ask(In, {Fun, Args}) -> apply(In, Fun, Args).
+
+hours(In) -> lists:join(" then ", [atom_to_list(In:phase(T)) || T <- [0, 1, 2, 3]]).
+
+num(N) -> io_lib:format("~0p", [N]).
+
+quoted(L) -> [$", L, $"].
 
 %% --- The promises ---
 

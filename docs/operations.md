@@ -120,6 +120,9 @@ uptimerl:shift_law(law_economy, scarcity).
 uptimerl:shift_law(law_speech, cavern_echo).
 uptimerl:shift_law(law_time, twilight).
 
+%% Stop players from voting on laws, ending any open vote. true allows it again.
+uptimerl:votes(false).
+
 %% Trigger a real supervised mob crash to verify recovery and announcements
 uptimerl:poke_crash(paradox_golem).
 

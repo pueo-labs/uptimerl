@@ -41,6 +41,18 @@ The way back follows the same rules as the way forward:
 
 Limits: this catches crashes and broken promises, not poor taste. A law that is valid but unpleasant stays until someone changes it. A candidate needs `debug_info`, which this project's builds include; without it the upgrade is refused, because the code cannot be tried under another name. A candidate is still code chosen by the operator: the checks guard against mistakes, not against malice.
 
+## Players can change a law together
+
+In the Law Hall, `propose gravity low_g` names a preset that ships. Players never supply code or numbers. The room sees what would differ, worked out by running the law in force and the candidate on the same examples, and then has 60 seconds for `vote yes` or `vote no`.
+
+- The proposer counts as agreeing. It passes if at least two people agree and they outnumber those against. It closes early once everyone present has voted.
+- Only people still in the hall count. Walking out or disconnecting takes a vote away.
+- A change that passes is the ordinary upgrade above, probation included, and anyone can propose the way back at once. After a proposal that led nowhere, its proposer waits a minute before the next.
+- Totals are announced; who voted for what is not. The vote lives in memory, is forgotten when it ends, and leaves nothing in the chronicle but the law change itself.
+- In an invite-only world guests may vote, although `attune` is kept for hosts. A host can `withdraw` any proposal. The operator can switch votes off with `uptimerl:votes(false)`, or from the start with `{law_votes, false}`.
+
+Limit: each session has one vote, and nothing stops a person from opening several. That is fine among invited guests and not for a world open to strangers, where votes should be switched off.
+
 ## Leaving and restarts
 
 - Sessions, mobs and rooms run under supervisors. A **transient** child "is restarted only if it terminates abnormally, that is, with another exit reason than `normal`, `shutdown`, or `{shutdown,Term}`" ([supervisor](https://www.erlang.org/doc/apps/stdlib/supervisor.html)).

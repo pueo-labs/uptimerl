@@ -66,7 +66,7 @@ rooms() ->
             id => archive_hall,
             region => switchyard,
             title => <<"The Law Hall">>,
-            desc => <<"Quiet limestone arches shelter six brass Codex Pedestals arranged in a semicircle. Each tablet pulses faintly whenever a sysop hot-loads a new version of a world law, updating its engraved version stamp without a blink.">>,
+            desc => <<"Quiet limestone arches shelter six brass Codex Pedestals arranged in a semicircle. Each tablet pulses faintly whenever a sysop hot-loads a new version of a world law, updating its engraved version stamp without a blink. A slate by the door reads: two who agree can change a law, see 'help laws'.">>,
             exits => #{west => switchyard_gate},
             outdoor => false,
             dark => false,
@@ -833,6 +833,13 @@ help_text(<<"laws">>) ->
       "Use 'laws' to list active versions, 'inspect <law>' for details, and\r\n"
       "'loom' to inspect supervised BEAM processes in your current region.\r\n"
       "Use 'trian' to see what a proposed rule would change, without changing it.\r\n"
+      "\r\n"
+      "Together you can change them. In the Law Hall, with at least two people:\r\n"
+      "  propose gravity low_g   show what would differ and open a vote\r\n"
+      "  vote yes | vote no      for as long as you stay in the hall\r\n"
+      "  withdraw                take your own proposal back\r\n"
+      "It passes if at least two agree and they outnumber those against. Nobody\r\n"
+      "writes down who voted for what.\r\n"
     >>;
 help_text(<<"welcome">>) ->
     <<
@@ -907,7 +914,7 @@ help_text(_) ->
       "           list, buy <item>, sell <item>, attack <mob>, feint <mob>,\r\n"
       "           brace, flee, status, quests, deeds, hint\r\n"
       "World/OTP: uptime, chronicle, hall, laws, trian, inspect <law>, attune <law> <preset>,\r\n"
-      "           loom, beam, weather\r\n"
+      "           propose <law> <preset>, vote <yes|no>, withdraw, loom, beam, weather\r\n"
       "Terminal:  theme <plain|green|amber>, mode <standard|compact|reader>, hud <on|off>,\r\n"
       "           brief <on|off>, alias [name expansion], unalias <name>, history, !!, quit\r\n"
       "Topics:    help agents | help laws | help quests | help journal\r\n"

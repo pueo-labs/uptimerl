@@ -6,6 +6,18 @@
 ]).
 
 -spec render_region_map(atom(), atom(), uptimerl_render:opts()) -> iodata().
+render_region_map(CurrentRoom, Region, #{mode := reader}) ->
+    Rooms = lists:sort([
+        {Id =/= CurrentRoom, Title, Exits}
+        || {RoomId, _Pid, Reg} <- uptimerl_registry:all_rooms(), Reg =:= Region,
+           {ok, #{id := Id, title := Title, exits := Exits}} <- [uptimerl_room:info(RoomId)]
+    ]),
+    [
+        [Title, case Elsewhere of true -> ": "; false -> ", where you are: " end,
+         lists:join(", ", [[atom_to_list(Dir), " to ", title(Dest)] || {Dir, Dest} <- lists:sort(maps:to_list(Exits))]),
+         ".\r\n"]
+        || {Elsewhere, Title, Exits} <- Rooms
+    ];
 render_region_map(CurrentRoom, Region, #{theme := Theme, width := Width}) ->
     Rooms = [
         begin
@@ -28,6 +40,19 @@ render_region_map(CurrentRoom, Region, #{theme := Theme, width := Width}) ->
     ].
 
 -spec render_world_map(atom(), uptimerl_render:opts()) -> iodata().
+render_world_map(CurrentRoom, #{mode := reader}) ->
+    Here = fun(Id) ->
+        [N || #{room := R, name := N} <- lists:sort(uptimerl_registry:who()), R =:= Id]
+    end,
+    [
+        [Name, ". Restart budget ", integer_to_list(Int), " in ", integer_to_list(Per), " seconds.\r\n",
+         [
+             [title(Id), case Id of CurrentRoom -> ", where you are"; _ -> "" end,
+              [[". Players: ", lists:join(", ", Here(Id))] || Here(Id) =/= []], ".\r\n"]
+             || {Id, _Pid, R} <- lists:sort(uptimerl_registry:all_rooms()), R =:= RegId
+         ]]
+        || #{id := RegId, name := Name, intensity := Int, period := Per} <- uptimerl_world_data:regions()
+    ];
 render_world_map(CurrentRoom, #{theme := Theme, width := Width}) ->
     Players = uptimerl_registry:who(),
     ByRoom = lists:foldl(
@@ -77,6 +102,12 @@ render_world_region(#{id := RegId, name := RegName, intensity := Int, period := 
         RoomLines
     ].
 
+title(RoomId) ->
+    case uptimerl_room:info(RoomId) of
+        {ok, #{title := Title}} -> Title;
+        {error, _} -> atom_to_list(RoomId)
+    end.
+
 %% Build a 2D spatial ASCII grid grouped by elevation Z
 render_spatial_grid([], _CurrentRoom, _Theme) ->
     [];
@@ -123,9 +154,9 @@ render_grid_row(Y, MinX, MaxX, ByXY, CurrentRoom) ->
                 case maps:find({X, Y}, ByXY) of
                     {ok, #{id := Id, exits := Exits}} ->
                         Tag = short_tag(Id, Id =:= CurrentRoom, Exits),
-                        io_lib:format("~-15s", [Tag]);
+                        io_lib:format("~-18s", [Tag]);
                     error ->
-                        "               "
+                        "                  "
                 end,
             Link =
                 case X < MaxX of
@@ -156,11 +187,11 @@ render_vert_row(Y, MinX, MaxX, ByXY) ->
                 case {maps:find({X, Y}, ByXY), maps:find({X, Y + 1}, ByXY)} of
                     {{ok, #{exits := ExA}}, {ok, #{id := IdB}}} ->
                         case maps:get(south, ExA, undefined) of
-                            IdB -> "      |        ";
-                            _ -> "               "
+                            IdB -> "      |           ";
+                            _ -> "                  "
                         end;
                     _ ->
-                        "               "
+                        "                  "
                 end,
             Pad = case X < MaxX of true -> "   "; false -> "" end,
             [Conn, Pad]
@@ -169,8 +200,8 @@ render_vert_row(Y, MinX, MaxX, ByXY) ->
     ].
 
 short_tag(Id, IsHere, Exits) ->
-    Base0 = atom_to_list(Id),
-    Base = lists:sublist(Base0, 10),
+    Name = atom_to_list(Id),
+    Base = case length(Name) > 13 of true -> lists:sublist(Name, 12) ++ "."; false -> Name end,
     Elev =
         case {maps:is_key(up, Exits), maps:is_key(down, Exits)} of
             {true, true} -> "^v";
@@ -179,8 +210,8 @@ short_tag(Id, IsHere, Exits) ->
             {false, false} -> ""
         end,
     case IsHere of
-        true -> "[" ++ Base ++ "*" ++ Elev ++ "]";
-        false -> "[" ++ Base ++ Elev ++ "]"
+        true -> "[" ++ Base ++ "*]" ++ Elev;
+        false -> "[" ++ Base ++ "]" ++ Elev
     end.
 
 format_room_node(#{id := Id, title := Title, exits := Exits}, CurrentRoom, Theme) ->

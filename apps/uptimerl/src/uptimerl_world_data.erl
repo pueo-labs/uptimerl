@@ -896,10 +896,11 @@ help_text(_) ->
       "           brace, flee, status, quests, deeds, hint\r\n"
       "World/OTP: uptime, chronicle, hall, laws, trian, inspect <law>, attune <law> <preset>,\r\n"
       "           loom, beam, weather\r\n"
-      "Terminal:  theme <plain|green|amber>, mode <standard|compact>, hud <on|off>,\r\n"
+      "Terminal:  theme <plain|green|amber>, mode <standard|compact|reader>, hud <on|off>,\r\n"
       "           brief <on|off>, alias [name expansion], unalias <name>, history, !!, quit\r\n"
       "Topics:    help agents | help laws | help quests | help journal\r\n"
       "           help welcome | help host\r\n"
+      "Using a screen reader? 'mode reader' gives short sentences and no drawings.\r\n"
     >>.
 
 %% Names a player may not take, because others would trust them as the world's.

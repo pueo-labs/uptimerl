@@ -27,6 +27,8 @@ Display modes:
 - `mode standard` (default): framed room headers, aligned exit bars, atmospheric descriptions.
 - `mode compact`: strips decorative ASCII borders and emits crisp, single-line tagged output (`ROOM: ...`, `EXITS: ...`, `MOBS: ...`, `ITEMS: ...`) while staying 100% human-readable plain text. Live messages say who is speaking: `WORLD: ` for the world, `CHAT: ` for what players say, emote or shout, and `TELL: ` for private messages. A notice read from the board is labelled `CHAT: ` too. Player text is printable ASCII on one line, so it cannot imitate a tag. Anyone (human or agent) can toggle it with `mode compact`.
 
+- `mode reader`: for screen readers. Short sentences, no boxes, rules, columns, drawings or colour, and what changes most is said first. The map becomes a list of rooms and where their exits lead. It can be typed at the first prompt, and it turns on by itself when a client reports a screen reader ([MTTS](https://tintin.mudhalla.net/protocols/mtts/) bit 64). Other players cannot see who uses it. Tests check that nothing is drawn and no facts are lost. Nobody who uses a screen reader has reviewed it yet ([#13](https://github.com/pueo-labs/uptimerl/issues/13)).
+
 ## Modern command ergonomics in a retro shell
 
 - **Short aliases built in:**
@@ -54,7 +56,7 @@ Display modes:
 | World and OTP | `uptime`, `chronicle`, `laws`, `inspect <law>`, `loom` |
 | Journal | `journal`, `journal keep`, `journal forget`, and `resume <key> [new name]` at the name prompt |
 | Hosts only | `invite [people] [hours]`, `invites`, `revoke <number>`, `kick <player>`, `reports` |
-| Ergonomics | `theme <plain\|green\|amber>`, `mode <standard\|compact>`, `alias`, `unalias`, `history`, `!!`, `help [topic]`, `quit` |
+| Ergonomics | `theme <plain\|green\|amber>`, `mode <standard\|compact\|reader>`, `alias`, `unalias`, `history`, `!!`, `help [topic]`, `quit` |
 
 ## Plain-text grammar for agents (`help agents`)
 

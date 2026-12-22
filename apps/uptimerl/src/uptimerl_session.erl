@@ -12,6 +12,7 @@
 -define(MAX_MAILBOX, 5000).
 -define(LOGIN_MS, 60000).
 -define(NAME_PROMPT, "Enter your name (1-20 letters, digits, _ or -): ").
+-define(INVITE_PROMPT, "This world is invite-only.\r\nInvitation code: ").
 -define(JOURNAL_KEYS, [title, quests, deeds, notes, aliases, coins, theme, mode, hud, brief]).
 
 -export([start_link/2, activate/1]).
@@ -85,6 +86,8 @@ new_fields() ->
         failures => 0,
         role => guest,
         muted => #{},
+        screen_reader => false,
+        walk => new,
         saved => undefined,
         pending => [],
         tokens => float(?COMMAND_BURST),
@@ -147,11 +150,12 @@ on_cast(activate, #{transport := Transport, socket := RawSock} = State) ->
                     Invited = uptimerl_gate:required(),
                     send_raw(State1, [
                         uptimerl_telnet:greeting_negotiation(),
+                        "Using a screen reader? Type: mode reader\r\n",
                         uptimerl_render:banner(Stats, ConnInfo, render_opts(State1)),
                         [uptimerl_render:style(dim, "To resume a saved journal, type: resume <key>\r\n", plain)
                          || Transport =/= tcp, uptimerl_store:enabled()],
                         case Invited of
-                            true -> "This world is invite-only.\r\nInvitation code: ";
+                            true -> ?INVITE_PROMPT;
                             false -> ?NAME_PROMPT
                         end
                     ]),
@@ -359,6 +363,10 @@ process_events([{ttype, TType} | Rest], State) ->
             _ -> State
         end,
     process_events(Rest, NextState);
+process_events([screen_reader | Rest], #{phase := playing} = State) ->
+    process_events(Rest, State#{mode := reader});
+process_events([screen_reader | Rest], State) ->
+    process_events(Rest, State#{mode := reader, screen_reader := true});
 process_events([{line, _} | _] = Events, State0) ->
     case take_token(State0) of
         {ok, State} -> process_line(Events, State);
@@ -369,6 +377,10 @@ process_line([{line, Line} | Rest], #{phase := Phase} = State) when Phase =/= pl
     Entered = string:trim(Line),
     Result =
         case Phase of
+            _ when Entered =:= <<"mode reader">> ->
+                Next = State#{mode := reader, screen_reader := true},
+                send_raw(Next, ["Reader mode is on.\r\n", case Phase of awaiting_invite -> ?INVITE_PROMPT; _ -> ?NAME_PROMPT end]),
+                {retry, Next};
             awaiting_invite -> handle_invite(Entered, State);
             awaiting_name -> handle_login(Entered, State)
         end,
@@ -490,7 +502,9 @@ login_as(Name, State) ->
 
 enter_world(Name, Badge, State) ->
     cancel_login_timer(State),
-    State1 = State#{phase := playing, login_timer := undefined},
+    %% Asking for reader mode at the door outranks what a journal remembers.
+    Mode = case State of #{screen_reader := true} -> reader; #{mode := M} -> M end,
+    State1 = State#{phase := playing, login_timer := undefined, mode := Mode},
     ok = uptimerl_registry:update_session_meta(Name, #{
         badge => Badge,
         title => maps:get(title, State1),
@@ -500,7 +514,7 @@ enter_world(Name, Badge, State) ->
     %% gate picks this session up from the registry.
     _ = uptimerl_room:enter(?START_ROOM, Name, self()),
     State2 = State1#{room := ?START_ROOM, region := switchyard, visited := [?START_ROOM]},
-    send_line(State2, accent, <<"Welcome, ", Name/binary, ". Type 'help', 'hint', or 'help agents' at any time.">>),
+    send_line(State2, accent, <<"Welcome, ", Name/binary, ". New here? Type 'hint'. Otherwise 'help', or 'help agents'.">>),
     ok = show_room(State2, false),
     send_raw(State2, prompt(State2)),
     State2.
@@ -1063,9 +1077,9 @@ exec_cmd(deeds, #{deeds := Earned} = State) ->
     {continue, State};
 
 exec_cmd(hint, State) ->
-    HintMsg = compute_context_hint(State),
+    {HintMsg, Next} = next_hint(State),
     send_line(State, accent, <<"Hint: ", HintMsg/binary>>),
-    {continue, State};
+    {continue, Next};
 
 exec_cmd(quests, #{quests := Q, witnessed_seam := Witnessed} = State) ->
     send_line(State, title, <<"QUEST LOG:">>),
@@ -1746,8 +1760,12 @@ exec_cmd({mode, <<"compact">>}, State) ->
     Next = State#{mode := compact},
     send_line(Next, accent, <<"Display mode set to compact (borderless tagged output).">>),
     {continue, Next};
+exec_cmd({mode, <<"reader">>}, State) ->
+    Next = State#{mode := reader},
+    send_line(Next, accent, <<"Reader mode is on: plain sentences, no drawings or colour. Nobody else can see this setting.">>),
+    {continue, Next};
 exec_cmd({mode, _}, State) ->
-    send_line(State, dim, <<"Available modes: standard, compact.">>),
+    send_line(State, dim, <<"Available modes: standard, compact, reader.">>),
     {continue, State};
 
 exec_cmd({hud, <<"on">>}, State) ->
@@ -1852,10 +1870,16 @@ render_opts(#{theme := Theme, mode := Mode, telnet := TState}) ->
 prompt(#{hp := Hp, max_hp := MaxHp, room := Room, theme := Theme, mode := compact} = State) ->
     Hud = maybe_hud(State),
     [Hud, uptimerl_render:style(prompt, io_lib:format("[~p ~p/~p]> ", [Room, Hp, MaxHp]), Theme)];
+prompt(#{hp := Hp, max_hp := Hp, mode := reader}) ->
+    "> ";
+prompt(#{hp := Hp, max_hp := MaxHp, mode := reader}) ->
+    io_lib:format("vigor ~p of ~p > ", [Hp, MaxHp]);
 prompt(#{hp := Hp, max_hp := MaxHp, theme := Theme} = State) ->
     Hud = maybe_hud(State),
     [Hud, uptimerl_render:style(prompt, io_lib:format("[vigor ~p/~p] > ", [Hp, MaxHp]), Theme)].
 
+maybe_hud(#{mode := reader}) ->
+    [];
 maybe_hud(#{hud := true, room := Room, hp := Hp, max_hp := MaxHp, coins := Coins, lantern_lit := Lit, lantern_fuel := Fuel, conn_info := CI} = State) ->
     Info = #{
         room => Room,
@@ -1912,8 +1936,9 @@ read_lore_volume(NumBin, State) ->
             {continue, State}
     end.
 
-send_raw(#{transport := Transport, socket := Socket}, IoData) ->
-    case uptimerl_transport:send(Transport, Socket, IoData) of
+send_raw(#{transport := Transport, socket := Socket, mode := Mode}, IoData) ->
+    Out = case Mode of reader -> uptimerl_render:spoken(IoData); _ -> IoData end,
+    case uptimerl_transport:send(Transport, Socket, Out) of
         ok ->
             ok;
         {error, _} ->
@@ -2255,6 +2280,23 @@ do_combat_action(Target, IsFeint, #{room := Room, name := Name, hp := Hp, max_hp
                     {continue, State#{braced := false}}
             end
     end.
+
+%% A newcomer's first hints lead to one real restart. Anyone who has started
+%% something else, or has seen one, gets the usual hints.
+next_hint(#{walk := done} = State) ->
+    {compute_context_hint(State), State};
+next_hint(#{witnessed_seam := true, walk := shown} = State) ->
+    {<<"That was real. The golem's process crashed, and the supervisor watching it started a new one. "
+       "You, your connection and everything else kept running. Type 'loom' again: only the golem's process id "
+       "and number changed. Then 'hint' for a quest.">>, State#{walk := done}};
+next_hint(#{room := tinker_workshop, witnessed_seam := false, quests := #{tavern := not_started}} = State) ->
+    {<<"Every creature here is a running process. Type 'loom' and find paradox_golem: note its process id and "
+       "'inc' number. Then break it: 'poke golem'. Then 'hint'.">>, State#{walk := shown}};
+next_hint(#{room := ?START_ROOM, witnessed_seam := false, walk := new, quests := #{tavern := not_started}, deeds := []} = State) ->
+    {<<"This world breaks and repairs itself while you stand in it. See it happen: type 's; w' to walk to the "
+       "Tinker's Workshop, then 'hint'.">>, State};
+next_hint(State) ->
+    {compute_context_hint(State), State}.
 
 compute_context_hint(#{quests := Q, deeds := Deeds, lantern_lit := Lit} = State) ->
     HasLantern = has_item(brass_lantern, State),

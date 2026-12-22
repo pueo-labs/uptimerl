@@ -4,6 +4,7 @@
     style/3,
     wrap/2,
     strip_ansi/1,
+    spoken/1,
     rule/2,
     banner/2,
     banner/3,
@@ -19,7 +20,7 @@
 -export_type([theme/0, mode/0, opts/0, style_role/0]).
 
 -type theme() :: plain | green | amber.
--type mode() :: standard | compact.
+-type mode() :: standard | compact | reader.
 -type style_role() :: title | accent | normal | dim | alert | prompt.
 -type opts() :: #{
     theme := theme(),
@@ -74,6 +75,34 @@ skip_csi(<<C, Rest/binary>>) when C >= $@, C =< $~ ->
 skip_csi(<<_, Rest/binary>>) ->
     skip_csi(Rest).
 
+%% Reader mode passes everything through here last, so nothing drawn is read
+%% aloud: no colour codes, rules, padding, or bars between columns.
+-spec spoken(iodata()) -> iodata().
+spoken(Text) ->
+    case binary:split(strip_ansi(Text), <<"\r\n">>, [global]) of
+        [Only] ->
+            spoken_end(Only);
+        [First | Rest] ->
+            Lines = [L || L <- lists:map(fun spoken_line/1, lists:droplast(Rest)), L =/= <<>>],
+            lists:join("\r\n", [spoken_line(First)] ++ Lines ++ [spoken_end(lists:last(Rest))])
+    end.
+
+spoken_line(Line) ->
+    string:trim(spoken_end(Line)).
+
+%% The end may be a prompt, so its trailing space stays.
+spoken_end(Line) ->
+    Steps = [
+        {"[-=+_~*]{3,}", ""},
+        {"  +\\| +", ", "},
+        {" -> |(?<=[a-z])->(?=[a-z])", " to "},
+        {" :: ", ": "},
+        {"  +", " "},
+        {" \\)", ")"},
+        {"^ (?=.)", ""}
+    ],
+    lists:foldl(fun({Re, With}, L) -> re:replace(L, Re, With, [global, {return, binary}]) end, Line, Steps).
+
 -spec wrap(iodata(), pos_integer()) -> [binary()].
 wrap(Text, Width0) ->
     Width = clamp_width(Width0),
@@ -122,6 +151,9 @@ banner(Stats, ConnInfo, #{theme := Theme, mode := Mode, width := Width}) ->
     Restarts = maps:get(restarts, Stats, 0),
     SecLine = format_sec_summary(ConnInfo),
     case Mode of
+        reader ->
+            ["UPTIMERL. Up for ", UpStr, ". Laws changed ", integer_to_list(Upgrades), ", restarts ",
+             integer_to_list(Restarts), ". Connection: ", SecLine, "\r\n"];
         compact ->
             [
                 style(title, "UPTIMERL - The Kiln and the Loom", Theme), "\r\n",
@@ -162,6 +194,8 @@ box_row(Text, BoxW, Role, Theme) ->
     [style(dim, "| ", Theme), style(Role, [Clamped, Pad], Theme), style(dim, " |\r\n", Theme)].
 
 -spec room_brief(map(), opts()) -> iodata().
+room_brief(View, #{mode := reader}) ->
+    spoken_room(View);
 room_brief(View, #{theme := Theme}) ->
     Title = maps:get(title, View),
     Exits = format_exits(maps:get(exits, View, #{})),
@@ -201,6 +235,20 @@ hud_bar(Info, #{theme := Theme, width := Width}) ->
     [style(dim, Clamped, Theme), "\r\n"].
 
 -spec room(map(), opts()) -> iodata().
+room(View, #{mode := reader}) ->
+    Desc =
+        case maps:get(dark, View, false) of
+            true -> <<"It is too dark to see more. Light a brass lantern.">>;
+            false -> maps:get(desc, View)
+        end,
+    [
+        spoken_room(View),
+        Desc, "\r\n",
+        maps:get(weather, View, <<>>), "\r\n",
+        spoken_list("Fixtures", maps:get(fixtures, View, [])),
+        "Region ", atom_to_list(maps:get(region, View)),
+        [[", rebuilt ", integer_to_list(N - 1), " times"] || N <- [maps:get(incarnation, View, 1)], N > 1], ".\r\n"
+    ];
 room(View, #{theme := Theme, mode := compact}) ->
     Title = maps:get(title, View),
     Id = maps:get(id, View),
@@ -266,6 +314,19 @@ room(View, #{theme := Theme, mode := standard, width := Width}) ->
         format_std_section("Present", Mobs, normal, Theme),
         format_std_section("Also here", Players, accent, Theme)
     ].
+
+%% What changes from visit to visit comes first.
+spoken_room(View) ->
+    [
+        maps:get(title, View), ".\r\n",
+        spoken_list("Players here", maps:get(players, View, [])),
+        spoken_list("Characters", maps:get(mobs, View, [])),
+        spoken_list("Items", maps:get(items, View, [])),
+        "Exits: ", format_exits(maps:get(exits, View, #{})), ".\r\n"
+    ].
+
+spoken_list(_Label, []) -> [];
+spoken_list(Label, List) -> [Label, ": ", lists:join(", ", [to_str(E) || E <- List]), ".\r\n"].
 
 format_exits(Exits) when map_size(Exits) =:= 0 ->
     "none";

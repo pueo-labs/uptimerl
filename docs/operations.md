@@ -174,3 +174,5 @@ It either succeeds or refuses with a reason and leaves the world as it was. It r
 - Moving from 0.5.0 to 0.6.0 works live, and back. If saving is on, what the world remembers starts with its present laws. Moving from 0.4.0 to 0.5.0 needs a restart.
 
 CI upgrades each change to a made-up next release and back with two players connected, and checks that they keep the same process, connection and room. It also checks that every release upgrades the last published one the same way, or that its [notes](releases) name the restart it needs.
+
+To make the package yourself, run `deploy/package.sh 0.6.0 out` on the operating system it is for. It builds the checked-out commit with upgrade instructions from the version you name.

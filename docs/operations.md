@@ -108,7 +108,8 @@ Use the shell of `rebar3 shell` or `bin/uptimerl console`. For a world started w
 %% Operational dashboard (uptime, sessions, regions, laws, restarts)
 uptimerl:status().
 
-%% Reload a freshly compiled law_* module safely (soft_purge gated)
+%% Reload a freshly compiled law_* module. It is tried first, and for a minute
+%% its first failure brings the previous version back.
 uptimerl:upgrade_law(law_gravity).
 
 %% Compile and hot-load a built-in live law preset via pure OTP compile:forms/2

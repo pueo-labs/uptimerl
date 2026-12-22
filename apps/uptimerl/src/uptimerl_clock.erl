@@ -40,7 +40,7 @@ handle_call({trigger_event, Event}, _From, State) ->
     Reply = fire_world_event(Event),
     {reply, Reply, State};
 handle_call(current_phase, _From, #{tick := Tick} = State) ->
-    {reply, law_time:phase(Tick), State}.
+    {reply, uptimerl_law:call(law_time, phase, [Tick]), State}.
 
 handle_cast(_Msg, State) ->
     {noreply, State}.
@@ -66,15 +66,15 @@ schedule(_) ->
 
 do_tick(#{tick := Tick0} = State) ->
     Tick = Tick0 + 1,
-    Burn = law_time:lantern_burn(),
-    uptimerl_registry:notify_all_sessions({clock_tick, Tick, law_time:phase(Tick), Burn}),
+    Burn = uptimerl_law:call(law_time, lantern_burn, []),
+    uptimerl_registry:notify_all_sessions({clock_tick, Tick, uptimerl_law:call(law_time, phase, [Tick]), Burn}),
     lists:foreach(
         fun({MobId, _Pid, _Reg}) -> uptimerl_mob:tick(MobId) end,
         uptimerl_registry:all_mobs()
     ),
     case Tick rem 3 of
         0 ->
-            Line = law_weather:ambient_line(),
+            Line = uptimerl_law:call(law_weather, ambient_line, []),
             lists:foreach(
                 fun({RoomId, _Pid, _Reg}) -> uptimerl_room:ambient_weather(RoomId, Line) end,
                 uptimerl_registry:all_rooms()

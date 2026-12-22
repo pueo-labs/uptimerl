@@ -686,8 +686,8 @@ exec_cmd(weather, State) ->
     Phase = uptimerl_clock:current_phase(),
     Msg = iolist_to_binary(io_lib:format(
         "Weather: ~p (law_weather v~p) - ~s\r\nTime phase: ~p (law_time v~p, lantern burn ~p/tick).",
-        [law_weather:condition(), law_weather:vsn(), law_weather:ambient_line(),
-         Phase, law_time:vsn(), law_time:lantern_burn()]
+        [law_weather:condition(), law_weather:vsn(), uptimerl_law:call(law_weather, ambient_line, []),
+         Phase, law_time:vsn(), uptimerl_law:call(law_time, lantern_burn, [])]
     )),
     send_line(State, normal, Msg),
     {continue, State};
@@ -995,7 +995,7 @@ exec_cmd(trian, State) ->
                 ["Going ", Move, " with ", integer_to_binary(Load), " stones:"])),
             send_line(State, accent, trian_result(uptimerl_trian:compare(Facts)))
         end,
-        uptimerl_trian:examples(law_gravity:max_carry())
+        uptimerl_trian:examples(uptimerl_law:call(law_gravity, max_carry, []))
     ),
     send_line(State, dim, <<"This was only a comparison. Nothing was changed.">>),
     {continue, State};
@@ -1004,11 +1004,15 @@ exec_cmd({inspect, Target0}, State) ->
     [Target | _] = binary:split(string:trim(Target0), <<" ">>),
     Mod = resolve_law_atom(Target),
     case uptimerl_law_mgr:inspect_law(Mod) of
-        {ok, #{module := M, vsn := Vsn, profile := Prof, describe := Desc, presets := Presets}} ->
+        {ok, #{module := M, vsn := Vsn, profile := Prof, describe := Desc, presets := Presets, probation_ms := Left}} ->
             PresetStr = string:join([atom_to_list(P) || P <- Presets], ", "),
             send_line(State, title, iolist_to_binary(io_lib:format("~p (v~p, profile: ~p)", [M, Vsn, Prof]))),
             send_line(State, normal, <<"  ", Desc/binary>>),
-            send_line(State, dim, iolist_to_binary(io_lib:format("  Known presets: ~s", [PresetStr])));
+            send_line(State, dim, iolist_to_binary(io_lib:format("  Known presets: ~s", [PresetStr]))),
+            [send_line(State, accent, iolist_to_binary(io_lib:format(
+                "  New: for another ~b seconds the world goes back to the version before it if this one fails.", [Left div 1000 + 1])))
+             || Left > 0],
+            ok;
         {error, unknown_law} ->
             send_line(State, dim, <<"No such law. Try: laws, or inspect law_gravity.">>)
     end,
@@ -1045,7 +1049,7 @@ exec_cmd(beam, State) ->
 
 exec_cmd(inventory, #{inventory := Inv, equipment := Eq, coins := Coins, lantern_fuel := Fuel, lantern_lit := Lit} = State) ->
     Carry = total_apparent_weight(State),
-    Limit = law_gravity:max_carry(),
+    Limit = uptimerl_law:call(law_gravity, max_carry, []),
     send_line(State, title, iolist_to_binary(io_lib:format(
         "INVENTORY  |  Coins: ~p copper  |  Weight: ~p/~p stones (gravity v~p)",
         [Coins, Carry, Limit, law_gravity:vsn()]
@@ -1222,7 +1226,7 @@ exec_cmd({compare, Query}, #{equipment := Eq} = State) ->
             case lists:member(Slot, [weapon, armor, trinket]) of
                 true ->
                     NewP = maps:get(power, Spec, 0),
-                    NewW = law_gravity:apparent_weight(maps:get(weight, Spec, 1)),
+                    NewW = uptimerl_law:call(law_gravity, apparent_weight, [maps:get(weight, Spec, 1)]),
                     CurId = maps:get(Slot, Eq, undefined),
                     CurP = item_power(CurId),
                     CurLabel = case CurId of undefined -> "none"; _ -> item_display(CurId) end,
@@ -1338,7 +1342,7 @@ exec_cmd({weigh, Query}, State) ->
     case uptimerl_world_data:find_item_id(Query) of
         {ok, ItemId} ->
             {ok, #{name := IName, weight := BaseW}} = uptimerl_world_data:item_spec(ItemId),
-            AppW = law_gravity:apparent_weight(BaseW),
+            AppW = uptimerl_law:call(law_gravity, apparent_weight, [BaseW]),
             send_line(State, accent, iolist_to_binary(io_lib:format(
                 "Gravity Scales read ~s: base mass ~p, apparent weight ~p stones (law_gravity v~p ~p).",
                 [IName, BaseW, AppW, law_gravity:vsn(), law_gravity:profile()]))),
@@ -1558,7 +1562,7 @@ exec_cmd({sell, Query}, #{room := Room, coins := Coins, inventory := Inv} = Stat
             case take_from_inventory(Query, Inv) of
                 {ok, ItemId, RestInv} ->
                     {ok, #{name := IName, value := Base}} = uptimerl_world_data:item_spec(ItemId),
-                    Price = law_economy:sell_price(Base),
+                    Price = uptimerl_law:call(law_economy, sell_price, [Base]),
                     send_line(State, accent, iolist_to_binary(io_lib:format(
                         "Sold ~s for ~p copper (law_economy v~p).", [IName, Price, law_economy:vsn()]))),
                     {continue, State#{coins := Coins + Price, inventory := RestInv}};
@@ -1585,7 +1589,7 @@ exec_cmd(flee, #{room := Room} = State) ->
             send_line(State, dim, <<"Nowhere to flee!">>),
             {continue, State};
         [{Dir, Dest} | _] ->
-            Chance = law_combat:flee_chance(1),
+            Chance = uptimerl_law:call(law_combat, flee_chance, [1]),
             Roll = (erlang:unique_integer([positive]) rem 100) + 1,
             case Roll =< Chance of
                 true ->
@@ -2127,6 +2131,9 @@ attune(LawBin, PresetBin, #{room := Room} = State) ->
                             send_line(State, alert, iolist_to_binary(io_lib:format(
                                 "Law upgrade refused safely: ~p process(es) lingering in old code.", [length(Pids)]))),
                             {continue, State};
+                        {error, {refused, Why}} ->
+                            send_line(State, alert, <<"The new law was refused before it took effect: ", Why/binary, ". Nothing changed.">>),
+                            {continue, State};
                         {error, Reason} ->
                             send_line(State, alert, iolist_to_binary(io_lib:format("Attune failed: ~p", [Reason]))),
                             {continue, State}
@@ -2161,7 +2168,7 @@ total_apparent_weight(#{inventory := Inv, equipment := Eq}) ->
     AllIds = Inv ++ [Id || Id <- maps:values(Eq), Id =/= undefined],
     lists:sum([
         case uptimerl_world_data:item_spec(Id) of
-            {ok, #{weight := W}} -> law_gravity:apparent_weight(W);
+            {ok, #{weight := W}} -> uptimerl_law:call(law_gravity, apparent_weight, [W]);
             error -> 1
         end
         || Id <- AllIds
@@ -2169,7 +2176,7 @@ total_apparent_weight(#{inventory := Inv, equipment := Eq}) ->
 
 check_carry_limit(State) ->
     Carry = total_apparent_weight(State),
-    Limit = law_gravity:max_carry(),
+    Limit = uptimerl_law:call(law_gravity, max_carry, []),
     case uptimerl_trian:today(#{direction => any, steep => false, load => Carry, limit => Limit}) of
         {refused, _} ->
             {error, iolist_to_binary(io_lib:format(
@@ -2180,7 +2187,7 @@ check_carry_limit(State) ->
     end.
 
 maybe_gravity_stair_note(#{tags := Tags}, State) ->
-    case lists:member(steep, Tags) andalso law_gravity:multiplier() > 1.2 of
+    case lists:member(steep, Tags) andalso uptimerl_law:call(law_gravity, multiplier, []) > 1.2 of
         true ->
             send_line(State, dim, <<"Heavy gravity tugs sharply at your knees on the steep basalt stairs.">>);
         false ->
@@ -2289,7 +2296,7 @@ examine_entity(Room, Target, State) ->
             case uptimerl_world_data:find_item_id(Target) of
                 {ok, ItemId} ->
                     {ok, #{name := Name, desc := Desc, weight := W}} = uptimerl_world_data:item_spec(ItemId),
-                    AppW = law_gravity:apparent_weight(W),
+                    AppW = uptimerl_law:call(law_gravity, apparent_weight, [W]),
                     send_line(State, title, iolist_to_binary(io_lib:format(
                         "~s (~p stones under gravity v~p)", [Name, AppW, law_gravity:vsn()]))),
                     send_line(State, normal, Desc),

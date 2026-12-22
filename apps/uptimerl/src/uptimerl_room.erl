@@ -237,7 +237,7 @@ handle_call({look, HasLight}, _From, State) ->
     {reply, {ok, View}, State};
 
 handle_call({say, Speaker, Text}, _From, #{players := Players, tags := Tags} = State) ->
-    Formatted = law_speech:format_speech(Speaker, Text, Tags),
+    Formatted = uptimerl_law:call(law_speech, format_speech, [Speaker, Text, Tags]),
     notify_chat(Players, normal, Speaker, Formatted),
     {reply, ok, State};
 
@@ -249,7 +249,7 @@ handle_call({emote, Speaker, Action}, _From, #{players := Players} = State) ->
 handle_call({shout, Speaker, Text}, _From, #{players := Players, exits := Exits, title := Title} = State) ->
     Msg = <<Speaker/binary, " shouts: \"", Text/binary, "\"">>,
     notify_chat(Players, alert, Speaker, Msg),
-    case erlang:apply(law_speech, shout_reaches_adjacent, []) of
+    case uptimerl_law:call(law_speech, shout_reaches_adjacent, []) of
         true ->
             AdjMsg = <<"From ", Title/binary, ", ", Speaker/binary, " shouts: \"", Text/binary, "\"">>,
             lists:foreach(
@@ -282,7 +282,7 @@ handle_call({parapet_drop, PlayerName, ItemId}, _From, #{tags := Tags, exits := 
         true ->
             Dest = maps:get(down, Exits, switchyard_gate),
             {ok, #{name := ItemName, weight := Mass}} = uptimerl_world_data:item_spec(ItemId),
-            Impact = law_gravity:fall_damage(12, Mass),
+            Impact = uptimerl_law:call(law_gravity, fall_damage, [12, Mass]),
             ok = add_item(Dest, ItemId),
             DropMsg = iolist_to_binary(io_lib:format(
                 "~s drops ~s over the parapet (gravity v~p: impact ~p).",

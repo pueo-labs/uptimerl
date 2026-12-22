@@ -15,6 +15,7 @@
     record_law_baseline/2,
     record_law_upgrade/4,
     mark_law_announced/1,
+    end_law_probation/1,
     record_event/1,
     recent_events/1,
     list_board/0,
@@ -27,7 +28,9 @@
 -export_type([law_id/0]).
 
 %% The md5 identifies the exact code, so a retry of one change is not a new one.
--type law_id() :: #{vsn := non_neg_integer(), profile := atom(), md5 := binary()}.
+%% Beside it: the code itself, the highest version seen, and while a new law is
+%% on probation, the version before it and until when.
+-type law_id() :: #{vsn := non_neg_integer(), profile := atom(), md5 := binary(), atom() => term()}.
 
 -define(MAX_EVENTS, 50).
 -define(MAX_TITLE_BYTES, 80).
@@ -67,13 +70,17 @@ law_ledger() ->
 record_law_baseline(Mod, Id) ->
     gen_server:call(?MODULE, {law_baseline, Mod, Id}).
 
--spec record_law_upgrade(atom(), non_neg_integer(), law_id(), live | recovered) -> recorded | already_recorded.
+-spec record_law_upgrade(atom(), non_neg_integer(), law_id(), live | recovered | returned) -> recorded | already_recorded.
 record_law_upgrade(Mod, OldVsn, Id, Origin) ->
     gen_server:call(?MODULE, {law_upgrade, Mod, OldVsn, Id, Origin}).
 
 -spec mark_law_announced(atom()) -> ok.
 mark_law_announced(Mod) ->
     gen_server:call(?MODULE, {law_announced, Mod}).
+
+-spec end_law_probation(atom()) -> ok.
+end_law_probation(Mod) ->
+    gen_server:call(?MODULE, {end_law_probation, Mod}).
 
 -spec record_event(binary()) -> ok.
 record_event(Text) ->
@@ -219,18 +226,22 @@ handle_call({law_announced, Mod}, _From, #{law_ledger := Ledger} = State) ->
     Entry = maps:get(Mod, Ledger),
     {reply, ok, State#{law_ledger := Ledger#{Mod := Entry#{announced := true}}}};
 
+handle_call({end_law_probation, Mod}, _From, #{law_ledger := Ledger} = State) ->
+    {reply, ok, State#{law_ledger := Ledger#{Mod := maps:remove(until, maps:get(Mod, Ledger))}}};
+
 handle_call({law_upgrade, Mod, _OldVsn, #{md5 := Md5}, _Origin}, _From, #{law_ledger := Ledger} = State)
   when map_get(md5, map_get(Mod, Ledger)) =:= Md5 ->
     {reply, already_recorded, State};
 handle_call({law_upgrade, Mod, OldVsn, #{vsn := NewVsn, profile := Profile} = Id, Origin}, _From, State) ->
     Ledger = maps:get(law_ledger, State),
-    Note = case Origin of live -> ""; recovered -> " Recorded after an interrupted upgrade." end,
+    Note = case Origin of recovered -> " Recorded after an interrupted upgrade."; _ -> "" end,
     Count = maps:get(law_upgrades, State) + 1,
     Entry = #{module => Mod, from => OldVsn, to => NewVsn, profile => Profile},
     Hist = lists:sublist([Entry | maps:get(law_history, State)], 25),
+    What = case Origin of returned -> "returned"; _ -> "upgraded live" end,
     Event = iolist_to_binary(io_lib:format(
-        "Law ~p upgraded live: v~p -> v~p (~p).~s",
-        [Mod, OldVsn, NewVsn, Profile, Note]
+        "Law ~p ~s: v~p -> v~p (~p).~s",
+        [Mod, What, OldVsn, NewVsn, Profile, Note]
     )),
     NewState = append_event(Event, State#{
         law_upgrades := Count,

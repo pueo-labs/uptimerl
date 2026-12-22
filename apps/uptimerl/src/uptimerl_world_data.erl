@@ -639,7 +639,7 @@ lookup_topic(vex, <<"valve">>) ->
 lookup_topic(brass_automaton, <<"weather">>) ->
     {ok, iolist_to_binary(io_lib:format(
         "Brass Automaton clicks: 'Atmospheric module law_weather v~p reports ~p. Visibility penalty: ~p.'",
-        [law_weather:vsn(), law_weather:condition(), law_weather:visibility_penalty()]))};
+        [law_weather:vsn(), law_weather:condition(), uptimerl_law:call(law_weather, visibility_penalty, [])]))};
 lookup_topic(brass_automaton, <<"patrol">>) ->
     {ok, <<"Brass Automaton replies: 'Patrol loop: clockwork_alley <-> market_arcade on world clock ticks. Status: nominal.'">>};
 lookup_topic(brass_automaton, <<"foundry">>) ->
@@ -673,13 +673,13 @@ fixture_desc(<<"hearth">>) ->
 fixture_desc(<<"parapet">>) ->
     {ok, iolist_to_binary(io_lib:format(
         "A weathered stone parapet 12 spans above the Brass Gate. Under law_gravity v~p (~p, ~.2fx), anything you 'drop <item> parapet' tumbles straight down to the plaza below.",
-        [law_gravity:vsn(), law_gravity:profile(), law_gravity:multiplier()]))};
+        [law_gravity:vsn(), law_gravity:profile(), uptimerl_law:call(law_gravity, multiplier, [])]))};
 fixture_desc(<<"grate">>) ->
     {ok, <<"A heavy slotted iron grate set into the cobblestones of Clockwork Alley. Cool damp air and faint echoes rise from the Sunken Cistern down below.">>};
 fixture_desc(<<"scales">>) ->
     {ok, iolist_to_binary(io_lib:format(
         "Twin brass pans calibrated directly against law_gravity v~p (~p, carry limit ~p stones). Type 'weigh <item>' to measure any item's apparent weight.",
-        [law_gravity:vsn(), law_gravity:profile(), law_gravity:max_carry()]))};
+        [law_gravity:vsn(), law_gravity:profile(), uptimerl_law:call(law_gravity, max_carry, [])]))};
 fixture_desc(<<"kiln">>) ->
     {ok, iolist_to_binary(io_lib:format(
         "Concentric copper cooling coils ringing the Furnace Crown. The vents glow in sync with law_combat v~p (~p) and the steady pulse of the BEAM.",
@@ -707,7 +707,7 @@ dynamic_ambience(Outdoor, Tags) ->
     Speech = erlang:apply(law_speech, profile, []),
     Parts = lists:filter(fun(B) -> B =/= <<>> end, [
         case Outdoor of
-            true -> law_weather:ambient_line();
+            true -> uptimerl_law:call(law_weather, ambient_line, []);
             false -> <<>>
         end,
         phase_flavor(Outdoor, Phase),

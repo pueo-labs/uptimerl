@@ -26,7 +26,7 @@ compile_preset(Mod, Vsn, Preset) ->
 compile_source(Mod, Src) ->
     case scan_and_parse_forms(Src) of
         {ok, Forms} ->
-            case compile:forms(Forms, [return_errors]) of
+            case compile:forms(Forms, [debug_info, return_errors]) of
                 {ok, Mod, Bin} -> {ok, Bin};
                 {ok, Mod, Bin, _Warnings} -> {ok, Bin};
                 {error, Errors, _Warnings} -> {error, {compile_failed, Errors}}

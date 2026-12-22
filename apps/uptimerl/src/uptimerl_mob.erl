@@ -15,7 +15,9 @@
     poke_crash/1,
     tick/1,
     info/1,
-    find_in_room/2
+    find_in_room/2,
+    called/2,
+    who_knows/2
 ]).
 
 -export([
@@ -50,6 +52,26 @@ find_in_room(RoomId, Query0) ->
     ],
     case Matches of
         [First | _] -> {ok, First};
+        [] -> error
+    end.
+
+%% Whether someone here goes by exactly this name.
+-spec called(atom(), binary()) -> boolean().
+called(RoomId, Name) ->
+    lists:any(
+        fun({MobId, MobName}) ->
+            {ok, #{keywords := Keywords}} = uptimerl_world_data:mob_spec(MobId),
+            lists:member(Name, [string:lowercase(MobName) | Keywords])
+        end,
+        uptimerl_room:mobs_here(RoomId)
+    ).
+
+%% The first one here with something to say about any of these words.
+-spec who_knows(atom(), [binary()]) -> {ok, atom(), binary()} | error.
+who_knows(RoomId, Words) ->
+    Known = [{MobId, T} || {MobId, _} <- uptimerl_room:mobs_here(RoomId), T <- uptimerl_world_data:npc_topics(MobId), lists:member(T, Words)],
+    case Known of
+        [{MobId, Topic} | _] -> {ok, MobId, Topic};
         [] -> error
     end.
 
@@ -425,8 +447,8 @@ handle_attack(StateName, From, PlayerName, AttackPower, PlayerArmor, Opts, Data)
                         <<" Drops: ", LName/binary, ".">>
                 end,
             Msg = iolist_to_binary(io_lib:format(
-                "You land a decisive ~p (~p dmg) on ~s! It shatters into sparks.~s",
-                [Outcome, Dmg, Name, LootMsg]
+                "You land a decisive ~p (~p dmg) on ~s! It shatters into sparks.~s [law_combat v~p]",
+                [Outcome, Dmg, Name, LootMsg, law_combat:vsn()]
             )),
             ok = uptimerl_room:broadcast(Room, <<PlayerName/binary, " defeats ", Name/binary, "!">>),
             Extra =

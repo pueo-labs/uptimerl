@@ -8,6 +8,9 @@
 -export([all/0, init_per_testcase/2, end_per_testcase/2]).
 -export([
     t_hints_lead_to_a_real_restart/1,
+    t_hints_start_from_any_room/1,
+    t_plain_phrases_work/1,
+    t_a_refused_name_gets_an_idea/1,
     t_hints_do_not_nag/1,
     t_reader_mode_draws_nothing/1,
     t_reader_mode_keeps_the_facts/1,
@@ -30,25 +33,71 @@ end_per_testcase(_TC, _Config) ->
 t_hints_lead_to_a_real_restart(Config) ->
     {ok, Sock} = connect_and_login(?config(port, Config), <<"Newcomer">>),
     {ok, #{pid := Session}} = uptimerl_registry:lookup_session(<<"Newcomer">>),
-    First = cmd(Sock, <<"hint">>),
-    [Walk, <<"hint">>] = quoted(First),
-    _ = cmd(Sock, Walk),
-    Second = cmd(Sock, <<"hint">>),
-    [<<"loom">>, <<"inc">>, Break, <<"hint">>] = quoted(Second),
+    [Walk] = quoted(cmd(Sock, <<"hint">>)),
+    [Break] = quoted(cmd(Sock, Walk)),
     Before = golem_line(cmd(Sock, <<"loom">>)),
     ok = gen_tcp:send(Sock, [Break, "\r\n"]),
-    _ = recv_until(Sock, <<"reconstructed by the Loom">>, 5000),
-    Third = cmd(Sock, <<"hint">>),
-    ?assertMatch({_, _}, binary:match(Third, <<"That was real">>)),
+    %% The explanation comes by itself, right after the crash.
+    Told = recv_until(Sock, <<"for a quest.">>, 5000),
+    {Crash, _} = binary:match(Told, <<"reconstructed by the Loom">>),
+    {Why, _} = binary:match(Told, <<"That was real">>),
+    ?assert(Crash < Why),
+    ?assertEqual([<<"loom">>, <<"hint">>], quoted(Told)),
     After = golem_line(cmd(Sock, <<"loom">>)),
     ?assertNotEqual(Before, After),
     ?assertMatch({{_, _}, {_, _}}, {binary:match(Before, <<"inc #1">>), binary:match(After, <<"inc #2">>)}),
     %% Same person, same connection, and the world wrote it down.
     ?assertMatch({ok, #{pid := Session}}, uptimerl_registry:lookup_session(<<"Newcomer">>)),
     ?assertMatch({_, _}, binary:match(cmd(Sock, <<"chronicle">>), <<"golem">>)),
-    Typed = [<<"Newcomer">>, <<"hint">>, Walk, <<"hint">>, <<"loom">>, Break, <<"hint">>, <<"loom">>],
-    ct:pal("commands from the name prompt to a proven restart: ~p", [length(Typed)]),
-    ?assert(length(Typed) =< 10).
+    Typed = [<<"Newcomer">>, <<"hint">>, Walk, Break],
+    ct:pal("commands from the name prompt to an explained restart: ~p", [length(Typed)]),
+    ?assertEqual(4, length(Typed)).
+
+%% The way there is worked out from wherever the player is standing.
+t_hints_start_from_any_room(Config) ->
+    {ok, Sock} = connect_and_login(?config(port, Config), <<"Wanderer">>),
+    _ = cmd(Sock, <<"s">>),
+    ?assertEqual([<<"w">>], quoted(cmd(Sock, <<"hint">>))),
+    _ = cmd(Sock, <<"e">>),
+    ?assertEqual([<<"w; w">>], quoted(cmd(Sock, <<"hint">>))),
+    ?assertEqual([<<"poke golem">>], quoted(cmd(Sock, <<"w; w">>))),
+    %% Said once on arrival, not on every visit.
+    ?assertEqual(nomatch, binary:match(cmd(Sock, <<"e; w">>), <<"Hint: ">>)).
+
+%% Phrasings that visitors tried, and what each should do.
+t_plain_phrases_work(Config) ->
+    {ok, Sock} = connect_and_login(?config(port, Config), <<"Plain">>),
+    Tries = [
+        {<<"look at the monolith">>, <<"UPTIME">>},
+        {<<"examine board">>, <<"NOTICEBOARD">>},
+        {<<"pick up the copper dagger">>, <<"You pick up copper dagger">>},
+        {<<"inspect law_combat brutal">>, <<"Known presets">>},
+        {<<"s; w; talk to vex">>, <<"soldering iron">>},
+        {<<"ask vex about the harmonic key">>, <<"Harmonic Key">>},
+        {<<"ask vex harmonic key">>, <<"Harmonic Key">>},
+        {<<"ask tinkerer vex about golem">>, <<"olem">>},
+        {<<"get iron wrench; craft resonance spanner">>, <<"You still need: ember shard.">>},
+        {<<"look at">>, <<"Workshop">>},
+        {<<"examine ground">>, <<"Workshop">>},
+        {<<"n">>, <<"From here you can go: east.">>},
+        {<<"ask golem">>, <<"DIVIDE">>},
+        {<<"ask craft">>, <<"pats the workbench">>},
+        {<<"what is this key for?">>, <<"Harmonic Key">>},
+        {<<"paradox golem">>, <<"incarnation">>},
+        {<<"workbench">>, <<"RECIPES">>},
+        {<<"talk to mara">>, <<"Here with you: ">>},
+        {<<"can i buy bread">>, <<"To speak aloud, start with 'say'">>},
+        {<<"hlep">>, <<"help?">>}
+    ],
+    [?assertMatch({T, _, {_, _}}, {T, Out, binary:match(Out, W)}) || {T, W} <- Tries, Out <- [cmd(Sock, T)]].
+
+t_a_refused_name_gets_an_idea(Config) ->
+    {ok, Sock} = gen_tcp:connect({127, 0, 0, 1}, ?config(port, Config), [binary, {active, false}]),
+    _ = recv_until(Sock, <<"or -): ">>, 5000),
+    Say = fun(T) -> ok = gen_tcp:send(Sock, [T, "\r\n"]), recv_until(Sock, <<"your name: ">>, 5000) end,
+    ?assertMatch({_, _}, binary:match(Say("Marta the librarian"), <<"For example: Marta\r\n">>)),
+    ?assertEqual(nomatch, binary:match(Say("\e[31m!!"), <<"\e">>)),
+    ?assertEqual(nomatch, binary:match(Say("***"), <<"For example">>)).
 
 t_hints_do_not_nag(Config) ->
     {ok, Sock} = connect_and_login(?config(port, Config), <<"Busy">>),
@@ -143,7 +192,9 @@ cmd(Sock, Cmd) ->
     recv_until(Sock, <<"zzmarker">>, 5000).
 
 quoted(Text) ->
-    [Hint] = [L || <<"Hint: ", _/binary>> = L <- binary:split(Text, <<"\r\n">>, [global])],
+    %% A prompt may still be in front of it.
+    [_, After | _] = binary:split(Text, <<"Hint: ">>, [global]),
+    [Hint | _] = binary:split(After, <<"\r\n">>),
     {match, Found} = re:run(Hint, "'([a-z; ]+)'", [global, {capture, all_but_first, binary}]),
     [Q || [Q] <- Found].
 

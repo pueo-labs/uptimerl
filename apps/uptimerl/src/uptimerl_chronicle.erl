@@ -110,7 +110,7 @@ init([]) ->
                         id => 1,
                         author => <<"Archivist Wren">>,
                         title => <<"Welcome to The Kiln and the Loom">>,
-                        body => <<"Every room and creature here runs as a supervised BEAM process. Type 'laws', 'loom', or 'help agents' to inspect the machinery.">>
+                        body => <<"Every room and creature here is a running process, and one that breaks is rebuilt while you watch. Type 'hint' to see it happen, or 'laws', 'loom' and 'help agents' to look closer.">>
                     }
                 ];
             Existing ->

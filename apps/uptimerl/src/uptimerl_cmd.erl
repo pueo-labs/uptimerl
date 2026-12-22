@@ -167,8 +167,9 @@ dispatch(<<"go">>, Dir) ->
         <<"down">> -> {move, down};
         _ -> {unknown, <<"go ", Dir/binary>>, suggest(Dir)}
     end;
-dispatch(<<"l">>, Arg) -> {look, Arg};
-dispatch(<<"look">>, Arg) -> {look, Arg};
+dispatch(<<"l">>, Arg) -> {look, thing(Arg)};
+dispatch(<<"look">>, <<"at">>) -> {look, <<>>};
+dispatch(<<"look">>, Arg) -> {look, thing(Arg)};
 dispatch(<<"map">>, Arg) ->
     case string:lowercase(Arg) of
         <<"world">> -> {map, world};
@@ -227,52 +228,57 @@ dispatch(<<"deeds">>, _) -> deeds;
 dispatch(<<"achievements">>, _) -> deeds;
 dispatch(<<"hint">>, _) -> hint;
 dispatch(<<"guide">>, _) -> hint;
-dispatch(<<"g">>, Arg) -> {get, Arg};
-dispatch(<<"get">>, Arg) -> {get, Arg};
-dispatch(<<"take">>, Arg) -> {get, Arg};
+dispatch(<<"g">>, Arg) -> {get, thing(Arg)};
+dispatch(<<"get">>, Arg) -> {get, thing(Arg)};
+dispatch(<<"take">>, Arg) -> {get, thing(Arg)};
+dispatch(<<"pick">>, Arg0) ->
+    case split_first_word(Arg0) of
+        {<<"up">>, Arg} when Arg =/= <<>> -> {get, thing(Arg)};
+        _ -> {unknown, <<"pick">>, [<<"get">>]}
+    end;
 dispatch(<<"drop">>, Arg) -> parse_drop(Arg);
-dispatch(<<"ex">>, Arg) -> {examine, Arg};
-dispatch(<<"exam">>, Arg) -> {examine, Arg};
-dispatch(<<"examine">>, Arg) -> {examine, Arg};
+dispatch(<<"ex">>, Arg) -> {examine, thing(Arg)};
+dispatch(<<"exam">>, Arg) -> {examine, thing(Arg)};
+dispatch(<<"examine">>, Arg) -> {examine, thing(Arg)};
 dispatch(<<"compare">>, Arg) -> {compare, Arg};
 dispatch(<<"cmp">>, Arg) -> {compare, Arg};
-dispatch(<<"eq">>, Arg) -> {equip, Arg};
-dispatch(<<"equip">>, Arg) -> {equip, Arg};
-dispatch(<<"wear">>, Arg) -> {equip, Arg};
-dispatch(<<"wield">>, Arg) -> {equip, Arg};
+dispatch(<<"eq">>, Arg) -> {equip, thing(Arg)};
+dispatch(<<"equip">>, Arg) -> {equip, thing(Arg)};
+dispatch(<<"wear">>, Arg) -> {equip, thing(Arg)};
+dispatch(<<"wield">>, Arg) -> {equip, thing(Arg)};
 dispatch(<<"unequip">>, Arg) -> {unequip, Arg};
 dispatch(<<"remove">>, Arg) -> {unequip, Arg};
-dispatch(<<"use">>, Arg) -> {use, Arg};
-dispatch(<<"drink">>, Arg) -> {use, Arg};
-dispatch(<<"eat">>, Arg) -> {use, Arg};
+dispatch(<<"use">>, Arg) -> {use, thing(Arg)};
+dispatch(<<"drink">>, Arg) -> {use, thing(Arg)};
+dispatch(<<"eat">>, Arg) -> {use, thing(Arg)};
 dispatch(<<"refill">>, Arg) -> {use, Arg};
-dispatch(<<"light">>, Arg) -> {light, Arg};
+dispatch(<<"light">>, Arg) -> {light, thing(Arg)};
 dispatch(<<"extinguish">>, Arg) -> {extinguish, Arg};
 dispatch(<<"douse">>, Arg) -> {extinguish, Arg};
 dispatch(<<"weigh">>, Arg) -> {weigh, Arg};
 dispatch(<<"recipes">>, _) -> recipes;
 dispatch(<<"craft">>, Arg) -> {craft, Arg};
 dispatch(<<"forge">>, Arg) -> {craft, Arg};
-dispatch(<<"turn">>, Arg) -> {turn, Arg};
-dispatch(<<"talk">>, Arg) -> {talk, Arg};
-dispatch(<<"speak">>, Arg) -> {talk, Arg};
+dispatch(<<"turn">>, Arg) -> {turn, thing(Arg)};
+dispatch(<<"talk">>, Arg) -> {talk, thing(Arg)};
+dispatch(<<"speak">>, Arg) -> {talk, thing(Arg)};
 dispatch(<<"ask">>, Arg) -> parse_ask(Arg);
 dispatch(<<"give">>, Arg) -> parse_give(Arg);
 dispatch(<<"list">>, _) -> list_shop;
 dispatch(<<"shop">>, _) -> list_shop;
-dispatch(<<"buy">>, Arg) -> {buy, Arg};
-dispatch(<<"sell">>, Arg) -> {sell, Arg};
-dispatch(<<"attack">>, Arg) -> {attack, Arg};
-dispatch(<<"strike">>, Arg) -> {attack, Arg};
-dispatch(<<"hit">>, Arg) -> {attack, Arg};
-dispatch(<<"kill">>, Arg) -> {attack, Arg};
-dispatch(<<"feint">>, Arg) -> {feint, Arg};
+dispatch(<<"buy">>, Arg) -> {buy, thing(Arg)};
+dispatch(<<"sell">>, Arg) -> {sell, thing(Arg)};
+dispatch(<<"attack">>, Arg) -> {attack, thing(Arg)};
+dispatch(<<"strike">>, Arg) -> {attack, thing(Arg)};
+dispatch(<<"hit">>, Arg) -> {attack, thing(Arg)};
+dispatch(<<"kill">>, Arg) -> {attack, thing(Arg)};
+dispatch(<<"feint">>, Arg) -> {feint, thing(Arg)};
 dispatch(<<"brace">>, _) -> brace;
 dispatch(<<"defend">>, _) -> brace;
 dispatch(<<"flee">>, _) -> flee;
 dispatch(<<"run">>, _) -> flee;
-dispatch(<<"poke">>, Arg) -> {poke, Arg};
-dispatch(<<"ring">>, Arg) -> {ring, Arg};
+dispatch(<<"poke">>, Arg) -> {poke, thing(Arg)};
+dispatch(<<"ring">>, Arg) -> {ring, thing(Arg)};
 dispatch(<<"rest">>, _) -> rest;
 dispatch(<<"board">>, _) -> board;
 dispatch(<<"post">>, Arg) -> parse_post(Arg);
@@ -354,11 +360,26 @@ parse_attune(Arg) ->
     {Law, Preset} = split_first_word(Arg),
     {attune, string:lowercase(Law), string:lowercase(Preset)}.
 
-parse_ask(Arg) ->
-    {Target, Topic} = split_first_word(Arg),
+parse_ask(Arg0) ->
+    Arg = thing(Arg0),
+    {Target, Topic} =
+        case binary:split(Arg, <<" about ">>) of
+            [Who, What] -> {string:trim(Who), <<"about ", (string:trim(What))/binary>>};
+            [_] -> split_first_word(Arg)
+        end,
     case Topic of
         <<>> -> {talk, Target};
         _ -> {ask, Target, Topic}
+    end.
+
+%% People type "look at the monolith" and "talk to vex". Drop the small words
+%% in front, but never the last word.
+thing(Arg) ->
+    {First, Rest} = split_first_word(Arg),
+    Small = [<<"at">>, <<"to">>, <<"with">>, <<"the">>, <<"a">>, <<"an">>],
+    case Rest =/= <<>> andalso lists:member(string:lowercase(First), Small) of
+        true -> thing(Rest);
+        false -> Arg
     end.
 
 join_spaces(List) ->

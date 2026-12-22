@@ -1,3 +1,64 @@
-%% 0.4.0 to 0.5.0 needs a restart (docs/releases/0.5.0.md). The next release puts
-%% its instructions here, and CI checks them with players connected.
-{"0.5.0", [], []}.
+%% Moves a running 0.5.0 here with players connected, and back. CI does both.
+%% Going up, what is called is loaded before what calls it. Going down is the
+%% reverse. Law modules did not change, so laws changed live stay in force.
+{"0.6.0",
+ [{"0.5.0", [
+    {add_module, uptimerl_law},
+    {add_module, uptimerl_memory},
+    {add_module, uptimerl_caution},
+    {add_module, uptimerl_vote},
+    {add_module, uptimerl_traces},
+    {load_module, uptimerl_world_data, soft_purge, soft_purge, []},
+    {load_module, uptimerl_render, soft_purge, soft_purge, []},
+    {load_module, uptimerl_identity, soft_purge, soft_purge, []},
+    {load_module, uptimerl_law_compiler, soft_purge, soft_purge, []},
+    {load_module, uptimerl_store, soft_purge, soft_purge, []},
+    {load_module, uptimerl_registry, soft_purge, soft_purge, []},
+    {update, uptimerl_chronicle, {advanced, []}, soft_purge, soft_purge, []},
+    {update, uptimerl_law_mgr, {advanced, []}, soft_purge, soft_purge, []},
+    {update, uptimerl_sup, static, default, {advanced, []}, soft_purge, soft_purge, []},
+    {apply, {supervisor, restart_child, [uptimerl_sup, uptimerl_vote]}},
+    {apply, {supervisor, restart_child, [uptimerl_sup, uptimerl_traces]}},
+    {load_module, uptimerl_region_sup, soft_purge, soft_purge, []},
+    {load_module, uptimerl_room, soft_purge, soft_purge, []},
+    {load_module, uptimerl_mob, soft_purge, soft_purge, []},
+    {load_module, uptimerl_clock, soft_purge, soft_purge, []},
+    {load_module, uptimerl_gate, soft_purge, soft_purge, []},
+    {load_module, uptimerl_app, soft_purge, soft_purge, []},
+    {load_module, uptimerl, soft_purge, soft_purge, []},
+    {apply, {supervisor, restart_child, [uptimerl_sup, uptimerl_memory]}},
+    {load_module, uptimerl_cmd, soft_purge, soft_purge, []},
+    {update, uptimerl_session, {advanced, []}, soft_purge, soft_purge, []}
+ ]}],
+ [{"0.5.0", [
+    {update, uptimerl_session, {advanced, []}, soft_purge, soft_purge, []},
+    {load_module, uptimerl_cmd, soft_purge, soft_purge, []},
+    {load_module, uptimerl, soft_purge, soft_purge, []},
+    {load_module, uptimerl_app, soft_purge, soft_purge, []},
+    {load_module, uptimerl_gate, soft_purge, soft_purge, []},
+    {load_module, uptimerl_clock, soft_purge, soft_purge, []},
+    {load_module, uptimerl_mob, soft_purge, soft_purge, []},
+    {load_module, uptimerl_room, soft_purge, soft_purge, []},
+    {load_module, uptimerl_region_sup, soft_purge, soft_purge, []},
+    {apply, {supervisor, terminate_child, [uptimerl_sup, uptimerl_traces]}},
+    {apply, {supervisor, delete_child, [uptimerl_sup, uptimerl_traces]}},
+    {apply, {supervisor, terminate_child, [uptimerl_sup, uptimerl_vote]}},
+    {apply, {supervisor, delete_child, [uptimerl_sup, uptimerl_vote]}},
+    {apply, {supervisor, terminate_child, [uptimerl_sup, uptimerl_memory]}},
+    {apply, {supervisor, delete_child, [uptimerl_sup, uptimerl_memory]}},
+    {update, uptimerl_sup, static, default, {advanced, []}, soft_purge, soft_purge, []},
+    {update, uptimerl_law_mgr, {advanced, []}, soft_purge, soft_purge, []},
+    {update, uptimerl_chronicle, {advanced, []}, soft_purge, soft_purge, []},
+    {load_module, uptimerl_store, soft_purge, soft_purge, []},
+    {load_module, uptimerl_registry, soft_purge, soft_purge, []},
+    {load_module, uptimerl_law_compiler, soft_purge, soft_purge, []},
+    {load_module, uptimerl_identity, soft_purge, soft_purge, []},
+    {load_module, uptimerl_render, soft_purge, soft_purge, []},
+    {load_module, uptimerl_world_data, soft_purge, soft_purge, []},
+    {delete_module, uptimerl_traces},
+    {delete_module, uptimerl_vote},
+    {delete_module, uptimerl_caution},
+    {delete_module, uptimerl_memory},
+    {delete_module, uptimerl_law}
+ ]}]
+}.

@@ -90,10 +90,11 @@ shift_law(Mod, Preset) ->
     uptimerl_law_mgr:shift_law(Mod, Preset).
 
 %% Lets players vote on laws in the Law Hall, or stops that at once, including a
-%% vote that is open. The setting `law_votes` decides it when the world starts.
+%% vote that is open. This holds until the world stops, also
+%% through a live upgrade. The setting `law_votes` decides it when it starts.
 -spec votes(boolean()) -> ok.
 votes(Allowed) when is_boolean(Allowed) ->
-    application:set_env(uptimerl, law_votes, Allowed).
+    persistent_term:put({uptimerl, law_votes}, Allowed).
 
 -spec poke_crash(atom()) -> ok | {error, term()}.
 poke_crash(MobId) ->

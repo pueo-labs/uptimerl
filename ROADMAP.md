@@ -117,28 +117,40 @@ Built in disciplined waves, each with runnable exit criteria. Every wave strictl
 
 - Done: `trian` previews a rule without changing it. Remote worlds are invite-only, with mute, report, kick and revoke, labelled player speech, and no talk in logs or files.
 - Done: a sample service unit and a container, each installed, used, replaced and removed in CI.
-- Next: a pilot with real invited guests.
+- Done: four [simulated gatherings](docs/simulated-visits.md) over an encrypted, invite-only connection, with a hostile guest. They led to a plain warning after words that pose as the world.
+- Not done: a gathering of real people.
 
-**Exit:** a scripted person and agent join by invitation, talk, walk together and stay connected through a room restart. Uninvited, expired and withdrawn codes are refused. Real guests then try it.
+**Exit:** a scripted person and agent join by invitation, talk, walk together and stay connected through a room restart. Uninvited, expired and withdrawn codes are refused.
 
 ## Wave 14: The promise, tested ([#12](https://github.com/pueo-labs/uptimerl/issues/12), [#10](https://github.com/pueo-labs/uptimerl/issues/10), [#13](https://github.com/pueo-labs/uptimerl/issues/13))
 
 - Done: a running release moves to the next one, or refuses. Notes for every release either pass that check or name the restart.
 - Done: a newcomer's first hints lead to a real restart, and `mode reader` speaks instead of drawing.
-- Next: watch a real newcomer and a real screen reader user try them.
+- Done: [simulated first visits](docs/simulated-visits.md) before and after each change, which led to shorter help and to hints that give the way from any room.
+- Not done: watching a real newcomer, or someone who uses a screen reader.
 
 **Exit:** two players keep their connection, process and room while the release under them is upgraded and rolled back.
 
+## Wave 15: Outlives its machine and its mistakes ([#11](https://github.com/pueo-labs/uptimerl/issues/11), [#14](https://github.com/pueo-labs/uptimerl/issues/14))
+
+- A law is tried before it loads and goes back by itself if it fails in its first minute.
+- With saving on, the world keeps its age, laws, opened rooms and history over a restart, and counts every interruption.
+
+**Exit:** a node is killed without warning and comes back as the same world. A law that crashes in use is replaced by the version before it, without ending a connection.
+
+## Wave 16: Worth coming back to ([#16](https://github.com/pueo-labs/uptimerl/issues/16), [#17](https://github.com/pueo-labs/uptimerl/issues/17))
+
+- The people in the Law Hall change a law together, after seeing what would differ. Nothing is kept about who voted.
+- Visitors leave marks for whoever comes next, and a returning player hears what changed.
+
+**Exit:** scripted players carry, reject and withdraw a proposal while the law manager and the vote itself are restarted. Two players who never meet find what the other left.
+
 ## Where this goes next
 
-At its core this is a place that keeps going while it breaks and changes around you, and lets you see why. More rooms would not make it much better. These would, in this order:
+At its core this is a place that keeps going while it breaks and changes around you, and lets you see why. More rooms would not make it much better. What is left are questions that code cannot settle:
 
-| Wave | Question | Work |
-|---|---|---|
-| 13 | Can people actually gather here? | A pilot with invited guests ([#7](https://github.com/pueo-labs/uptimerl/issues/7)) |
-| 14 | Is the promise true, and does a newcomer see it? | A first visit by someone new ([#10](https://github.com/pueo-labs/uptimerl/issues/10)) and by someone who uses a screen reader ([#13](https://github.com/pueo-labs/uptimerl/issues/13)) |
-| 15 | Does the world outlive its machine and its mistakes? | Law probation ([#11](https://github.com/pueo-labs/uptimerl/issues/11)), world age and counted interruptions ([#14](https://github.com/pueo-labs/uptimerl/issues/14)) |
-| 16 | Do people come back? | Players decide the laws ([#16](https://github.com/pueo-labs/uptimerl/issues/16)), traces between visitors who never overlap ([#17](https://github.com/pueo-labs/uptimerl/issues/17)) |
-| Explore | Can joining need no install? | Ordinary SSH clients ([#15](https://github.com/pueo-labs/uptimerl/issues/15)) |
-
-A test can show that the first three work. Only real visitors can answer the fourth, so its exit is a small invited gathering and an honest count of who returned.
+| Question | What would answer it |
+|---|---|
+| Do people come back? | A small gathering at a named time, and an honest count of who arrived, how long joining took, and who returned. [How to host one](docs/gatherings.md) |
+| Is reader mode pleasant to use? | Someone who uses a screen reader every day |
+| Should joining need no install? | A decision on ordinary SSH clients ([#15](https://github.com/pueo-labs/uptimerl/issues/15)). A draft works, but the language rule forbids every `ssh` call, and widening it is the owner's choice |

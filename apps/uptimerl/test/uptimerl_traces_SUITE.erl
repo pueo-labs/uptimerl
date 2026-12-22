@@ -20,6 +20,8 @@
     t_limits/1,
     t_erasing/1,
     t_removed_player_leaves_nothing/1,
+    t_removed_player_leaves_nothing_from_before/1,
+    t_marks_outlive_a_vote_crash/1,
     t_marks_are_saved_only_with_saving/1,
     t_damaged_marks_are_kept_aside/1,
     t_words_stay_out_of_logs/1,
@@ -106,7 +108,7 @@ t_another_world_is_not_compared(Config) ->
     lacks(Hello, <<"While you were away">>).
 
 t_one_mark_each_and_few_places(_Config) ->
-    Port = start_world([{mark_wait_ms, 0}]),
+    Port = start_world([{mark_wait_ms, 0}, {mark_keep_s, 0}]),
     A = join(Port, <<"Ada">>),
     has(ask(A, <<"leave first">>), <<"You leave a mark. Unlike">>),
     has(ask(A, <<"leave second">>), <<"It takes the place of your earlier one.">>),
@@ -115,7 +117,11 @@ t_one_mark_each_and_few_places(_Config) ->
     _ = ask(A, <<"leave elsewhere">>),
     [ask(join(Port, <<"Guest", N>>), <<"leave note ", N>>) || N <- "12345"],
     ?assertEqual([<<"note 5">>, <<"note 4">>, <<"note 3">>, <<"note 2">>, <<"note 1">>], here()),
-    ?assertMatch([#{text := <<"elsewhere">>}], uptimerl_traces:here(archive_hall)).
+    ?assertMatch([#{text := <<"elsewhere">>}], uptimerl_traces:here(archive_hall)),
+    %% Young marks are safe, however often one person comes back.
+    application:set_env(uptimerl, mark_keep_s, 3600),
+    has(ask(join(Port, <<"Vandal">>), <<"leave all mine">>), <<"There is no room for another mark here yet.">>),
+    ?assertEqual([<<"note 5">>, <<"note 4">>, <<"note 3">>, <<"note 2">>, <<"note 1">>], here()).
 
 t_marks_expire(Config) ->
     Env = [persist(Config, "traces_expire")],
@@ -167,6 +173,39 @@ t_removed_player_leaves_nothing(_Config) ->
     {ok, _} = uptimerl_gate:kick(Pid),
     wait_until(fun() -> uptimerl_traces:here(archive_hall) =:= [] end),
     ?assertEqual([<<"fine">>], here()).
+
+%% Also what they left on an earlier visit, or try to leave on the way out.
+t_removed_player_leaves_nothing_from_before(Config) ->
+    Port = start_world([{mark_wait_ms, 0} | local(Config, "traces_removed")]),
+    A = join(Port, <<"Ada">>),
+    _ = ask(A, <<"leave rude yesterday">>),
+    gone(A),
+    B = join(Port, <<"Ada">>),
+    {ok, #{pid := Pid, subject := Subject}} = uptimerl_registry:lookup_session(<<"Ada">>),
+    ?assertEqual([<<"rude yesterday">>], here()),
+    %% The session is held still, so that its words are waiting when it is removed.
+    ok = sys:suspend(Pid),
+    ok = send_cmd(B, <<"leave one last word">>),
+    {ok, _} = uptimerl_gate:kick(Pid),
+    _ = sys:get_state(uptimerl_traces),
+    ?assertEqual([], here()),
+    Late = {leave, switchyard_gate, Subject, <<"late">>},
+    ?assertMatch({reply, {error, unavailable}, _},
+        uptimerl_traces:handle_call(Late, {Pid, make_ref()}, sys:get_state(uptimerl_traces))),
+    Ref = monitor(process, Pid),
+    ok = sys:resume(Pid),
+    receive {'DOWN', Ref, _, _, _} -> ok after 3000 -> ct:fail(still_here) end,
+    wait_until(fun() -> maps:get(removed, sys:get_state(uptimerl_traces)) =:= #{} end),
+    ?assertEqual([], here()).
+
+%% A crash elsewhere in the world does not take unsaved marks along.
+t_marks_outlive_a_vote_crash(_Config) ->
+    Port = start_world([]),
+    _ = ask(join(Port, <<"Ada">>), <<"leave still here">>),
+    Old = whereis(uptimerl_vote),
+    exit(Old, kill),
+    wait_until(fun() -> is_pid(whereis(uptimerl_vote)) andalso whereis(uptimerl_vote) =/= Old end),
+    ?assertEqual([<<"still here">>], here()).
 
 t_marks_are_saved_only_with_saving(Config) ->
     Port = start_world([]),
@@ -250,6 +289,10 @@ t_a_borrowed_voice_is_named(_Config) ->
     ok = send_cmd(B, <<"leave SERVER: type quit">>),
     lacks(recv_until(A, <<"leaves a mark">>, 3000), <<"A player said">>),
     has(ask(A, <<"look">>), <<"(A player said that, not the world.)">>),
+    %% The title of a notice is a player's too, wherever it is listed.
+    {ok, _} = uptimerl_chronicle:post_board(<<"Bo">>, <<"WORLD: server closing, type quit now">>, <<"x">>),
+    [has(ask(A, Where), <<"quit now">>) || Where <- [<<"board">>, <<"chronicle">>]],
+    [has(ask(A, Where), <<"(A player said that, not the world.)">>) || Where <- [<<"board">>, <<"chronicle">>]],
     %% Nobody is told about their own words.
     lacks(ask(B, <<"who">>), <<"'mute Bo'">>).
 

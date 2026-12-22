@@ -18,6 +18,8 @@
     end_law_probation/1,
     record_event/1,
     mark_boot/0,
+    opened/0,
+    passages/0,
     passage_opened/1,
     to_restore/0,
     place/0,
@@ -96,13 +98,28 @@ record_event(Text) ->
     gen_server:call(?MODULE, {event, Text}).
 
 %% Names this run of the world. A restarted chronicle belongs to the same run.
+%% Facts about a run are not application settings: a live upgrade reads those
+%% again from the config, even an upgrade that is refused.
 -spec mark_boot() -> ok.
 mark_boot() ->
-    application:set_env(uptimerl, boot, {crypto:strong_rand_bytes(12), erlang:monotonic_time(millisecond)}).
+    _ = persistent_term:erase({uptimerl, opened}),
+    _ = persistent_term:erase({uptimerl, law_votes}),
+    persistent_term:put({uptimerl, boot}, {crypto:strong_rand_bytes(12), erlang:monotonic_time(millisecond)}).
+
+%% Players can join. A start that failed before this never counted as a run, so
+%% nothing about it is written.
+-spec opened() -> ok.
+opened() ->
+    ok = persistent_term:put({uptimerl, opened}, true),
+    gen_server:cast(?MODULE, opened).
 
 -spec passage_opened(atom()) -> ok.
 passage_opened(RoomId) ->
     gen_server:call(?MODULE, {passage_opened, RoomId}).
+
+-spec passages() -> [atom()].
+passages() ->
+    gen_server:call(?MODULE, passages).
 
 %% Laws only once, at the start of a run. After that the loaded code is the truth.
 -spec to_restore() -> #{laws := map(), passages := [atom()]}.
@@ -175,9 +192,9 @@ init([]) ->
     {ok, remember(Loaded, State)}.
 
 this_run() ->
-    case application:get_env(uptimerl, boot) of
-        {ok, Run} -> Run;
-        undefined -> ok = mark_boot(), this_run()
+    case persistent_term:get({uptimerl, boot}, undefined) of
+        undefined -> ok = mark_boot(), this_run();
+        Run -> Run
     end.
 
 %% Facts about the world as a whole. The rest of its memory is in the state.
@@ -225,7 +242,9 @@ snapshot(#{world := World, law_ledger := Ledger} = State, Clean) ->
 
 %% A failed write is reported once and tried again at the next change.
 save(#{saving := Saving} = State, Clean) when Saving =/= off ->
-    case uptimerl_store:save_world(snapshot(State, Clean)) of
+    case persistent_term:get({uptimerl, opened}, false) andalso uptimerl_store:save_world(snapshot(State, Clean)) of
+        false ->
+            State;
         ok ->
             State#{saving := on};
         {error, _} ->
@@ -367,7 +386,10 @@ on_call({passage_opened, RoomId}, _From, #{world := #{passages := Open} = World}
 
 on_call(to_restore, _From, #{world := #{passages := Open} = World} = State) ->
     Laws = case World of #{run := returned, to_restore := L} -> L; _ -> #{} end,
-    {reply, #{laws => Laws, passages => Open}, State};
+    {reply, #{laws => Laws, passages => Open}, State#{world := World#{run => same_run}}};
+
+on_call(passages, _From, #{world := #{passages := Open}} = State) ->
+    {reply, Open, State};
 
 on_call(place, _From, #{world := World, restarts := Restarts, next_post_id := Next, law_ledger := Ledger} = State) ->
     Laws = #{M => {V, P} || M := #{vsn := V, profile := P} <- Ledger},
@@ -409,6 +431,8 @@ on_call({post_board, Author, Title0, Body0}, _From, State) ->
     NewState = append_event(Event, State#{board := Board, next_post_id := Id + 1}),
     {reply, {ok, Id}, NewState}.
 
+handle_cast(opened, State) ->
+    {noreply, save(State, false)};
 handle_cast(_Msg, State) ->
     {noreply, State}.
 
@@ -428,6 +452,8 @@ terminate(Reason, State) ->
     ok.
 
 code_change({down, _Vsn}, State, _Extra) ->
+    %% The older release never writes this, so nothing may be left waiting.
+    _ = save(State, false),
     {ok, maps:without([world, saving, save_timer], State)};
 code_change(_OldVsn, State, _Extra) when is_map_key(world, State) ->
     {ok, State};
@@ -435,13 +461,20 @@ code_change(_OldVsn, #{boot_ms := BootMs} = State, _Extra) ->
     %% From a release without a memory: this run is where the world begins.
     process_flag(trap_exit, true),
     Boot = crypto:strong_rand_bytes(12),
-    ok = application:set_env(uptimerl, boot, {Boot, BootMs}),
+    ok = persistent_term:put({uptimerl, boot}, {Boot, BootMs}),
+    ok = persistent_term:put({uptimerl, opened}, true),
     Age = (erlang:monotonic_time(millisecond) - BootMs) div 1000,
-    #{began := Now} = World = new_world(Boot),
-    New = maps:merge(#{law_ledger => #{}}, State#{world => World#{began := Now - Age}, saving => off, save_timer => none}),
-    case uptimerl_store:enabled() of
-        true -> {ok, start_saving(New)};
-        false -> {ok, New}
+    #{began := Now} = New = new_world(Boot),
+    Open = [Id || {Id, _, _} <- uptimerl_registry:all_rooms(), Id =:= loom_sanctum],
+    World = New#{began := Now - Age, passages := Open},
+    Next = maps:merge(#{law_ledger => #{}}, State#{world => World, saving => off, save_timer => none}),
+    case uptimerl_store:load_world() of
+        {ok, #{passages := Before} = Saved} ->
+            %% This world went back to the older release for a while.
+            Known = maps:with([began, interruptions, dark_s], Saved),
+            {ok, start_saving(Next#{world := maps:merge(World, Known#{passages => lists:usort(Before ++ Open)})})};
+        Other ->
+            {ok, remember(Other, Next)}
     end.
 
 %% How old this world is, and whether it would survive a restart.

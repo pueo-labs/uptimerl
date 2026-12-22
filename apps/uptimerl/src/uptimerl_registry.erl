@@ -127,7 +127,7 @@ all_mobs() ->
         ?TAB
     ).
 
--spec who() -> [#{name := binary(), room := atom(), pid := pid()}].
+-spec who() -> [#{name := binary(), room := atom(), pid := pid(), subject => uptimerl_store:subject(), atom() => term()}].
 who() ->
     List = ets:foldl(
         fun

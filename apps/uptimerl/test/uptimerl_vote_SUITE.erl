@@ -22,6 +22,8 @@
     t_withdraw/1,
     t_refusals_say_what_works/1,
     t_nothing_is_written_down/1,
+    t_the_world_is_told_once/1,
+    t_switching_off_outlives_the_config/1,
     t_every_preset_can_be_previewed/1
 ]).
 
@@ -58,7 +60,11 @@ t_three_people_change_a_law(Config) ->
      || S <- [A, B, C]],
     ?assertEqual({2, low_g}, {law_gravity:vsn(), law_gravity:profile()}),
     ?assertMatch(#{law_upgrades := 1}, uptimerl_chronicle:stats()),
-    %% The way back is open to anyone, at once.
+    %% However many connections one person has, laws cannot be flipped quickly.
+    say(B, <<"propose gravity normal">>),
+    _ = recv_until(B, <<"A law has only just changed. Live with it for 60 seconds first.">>, 3000),
+    %% After that the way back is open to anyone.
+    application:set_env(uptimerl, law_vote_settle_ms, 0),
     say(B, <<"propose gravity normal">>),
     _ = recv_until(A, <<"You have 60 seconds.">>, 5000),
     say(A, <<"vote yes">>),
@@ -71,6 +77,7 @@ t_more_against_than_for(Config) ->
     open(A, B),
     say(B, <<"vote yes">>),
     _ = recv_until(A, <<"The vote carried">>, 5000),
+    application:set_env(uptimerl, law_vote_settle_ms, 0),
     say(A, <<"propose weather amber_fog">>),
     _ = recv_until(B, <<"You have 60 seconds.">>, 5000),
     say(B, <<"vote no">>),
@@ -193,6 +200,28 @@ t_nothing_is_written_down(Config) ->
     Written = iolist_to_binary(io_lib:format("~p", [[uptimerl_chronicle:recent_events(100), uptimerl_chronicle:law_ledger()]])),
     [?assertEqual({Word, nomatch}, {Word, re:run(Written, Word, [caseless])}) || Word <- ["propos", "vote", "ballot"]],
     ?assertMatch(#{proposal := none}, sys:get_state(uptimerl_vote)).
+
+%% Coming back under new names to propose again does not flood other rooms.
+t_the_world_is_told_once(Config) ->
+    [A, B] = hall(Config, [<<"Ada">>, <<"Bo">>]),
+    {ok, Elsewhere} = connect_and_login(proplists:get_value(port, Config), <<"Di">>),
+    open(A, B),
+    _ = recv_until(Elsewhere, <<"are voting on">>, 3000),
+    say(A, <<"withdraw">>),
+    _ = recv_until(B, <<"withdrawn">>, 3000),
+    say(B, <<"propose gravity low_g">>),
+    _ = recv_until(A, <<"Bo proposes">>, 3000),
+    say(Elsewhere, <<"zzmarker">>),
+    ?assertEqual(nomatch, binary:match(recv_until(Elsewhere, <<"zzmarker">>, 3000), <<"are voting on">>)).
+
+%% A live upgrade reads the settings from the config again.
+t_switching_off_outlives_the_config(_Config) ->
+    ok = uptimerl:votes(false),
+    application:unset_env(uptimerl, law_votes),
+    ?assertNot(uptimerl_vote:enabled()),
+    %% The next start asks the config again.
+    _ = start_world([]),
+    ?assert(uptimerl_vote:enabled()).
 
 t_every_preset_can_be_previewed(_Config) ->
     [begin

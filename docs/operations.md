@@ -143,14 +143,14 @@ With `{persist_dir, "data"}`, the world remembers itself across restarts: notice
 **The world's memory** (`uptimerl_world.dat`) holds when the world began, how often and how long it was interrupted, the laws in force, whether the Whispering Valve was opened, the last 50 chronicle events and the restart totals. Chat, presence, invitations and unkept journals are never in it. Chronicle events do name players who did something the world remembers, such as posting a notice or defeating the dragon.
 
 - It is written half a second after a change and replaced as a whole. A stop without warning can lose that half second, and the world says so when it returns. The length of the gap is then accurate to about half a minute.
-- Laws are stored by name, and only presets that ship with the release are put back. The file never contains code. A law you loaded from your own file, or a room you added in the console, is not remembered.
+- Laws are stored by name, and only presets that ship with the release are put back. A law nobody changed follows the release, so a newer version that ships is used. The file never contains code. A law you loaded from your own file, or a room you added in the console, is not remembered.
 - A file that cannot be understood is renamed to `uptimerl_world.dat.damaged-...`, never changed again, and a new world begins. Look at it, restore a backup under the original name, or delete it.
 - A file that cannot be opened, or that a newer release wrote, is left alone. The world starts, says that nothing will be remembered, and does not write over it.
 - To begin a new world on purpose, stop the server and move the file away.
 
 Stop the server before copying the directory as a backup.
 
-**Marks** (`uptimerl_marks.dat`). A player can `leave` up to 80 characters in a room for whoever comes next. Each player has one mark in a room, a room holds five and the oldest gives way, and a mark is gone after a week. Without saving, marks live in memory and end with the server. The file holds the words, the room, the time and when somebody last left, with no names. A `kick` removes what that player left, as long as the server has not restarted since, and a host can `erase <number>`. In the console, `uptimerl_traces:erase(12)` or `uptimerl_traces:erase(all)` does the same. Settings: `mark_hours` (168), `mark_places` (5, and 0 switches marks off), `mark_wait_ms` (20000 between two marks).
+**Marks** (`uptimerl_marks.dat`). A player can `leave` up to 80 characters in a room for whoever comes next. Each player has one mark in a room, a room holds five, and a mark is gone after a week. When a room is full the oldest gives way, but never in its first hour, so nobody can clear a room by coming back often. Without saving, marks live in memory. They end with the server, or earlier if its listener or invitations crash and restart. The file holds the words, the room, the time and when somebody last left, with no names. A `kick` removes what that player left on this connection, and with the same journal before, as long as the server has not restarted since. Marks that a guest without a journal left on an earlier visit stay, and a host can `erase <number>` any of them. In the console, `uptimerl_traces:erase(12)` or `uptimerl_traces:erase(all)` does the same. Settings: `mark_hours` (168), `mark_places` (5, and 0 switches marks off), `mark_wait_ms` (20000 between two marks), `mark_keep_s` (3600, how long a mark is safe from newer ones).
 
 **Journals.** Everyone starts as a guest, and a guest's progress is gone when they leave. A player who types `journal keep` gets a key, shown once. `resume <key>` at the name prompt brings the journal back, under any free name. Whoever has the key owns the journal. It also notes where the world was when they left, so it can tell them what changed. Only a hash of it is stored, so a lost key cannot be recovered. `journal forget` deletes the saved copy. Changes are written every ten seconds and when a player or the server stops, so a power cut can lose the last few seconds. A world keeps up to 1000 journals (`max_journals`).
 
@@ -161,13 +161,13 @@ Stop the server before copying the directory as a backup.
 A running world can move to the next release with players connected. Put the package at `releases/<version>/uptimerl.tar.gz` inside the installation, then in the console:
 
 ```erlang
-uptimerl:upgrade_release("0.6.0").
+uptimerl:upgrade_release("0.7.0").
 ```
 
 It either succeeds or refuses with a reason and leaves the world as it was. It refuses when the release needs a restart, when there are no instructions from the running version, or when a process still runs old code. Your config is carried over, and laws you changed live stay as they are. Calling it with the older version goes back, where the release supports that.
 
 - The user running the world must be able to write to the installation, so this does not work with the sample service or the container. Both keep the program read-only, and replacing it ends connections.
 - A new Erlang runtime always needs a restart.
-- Moving from 0.4.0 to 0.5.0 needs a restart.
+- Moving from 0.5.0 to 0.6.0 works live, and back. If saving is on, what the world remembers starts with its present laws. Moving from 0.4.0 to 0.5.0 needs a restart.
 
 CI upgrades each change to a made-up next release and back with two players connected, and checks that they keep the same process, connection and room. It also checks that every release upgrades the last published one the same way, or that its [notes](releases) name the restart it needs.

@@ -9,7 +9,7 @@
 %% The owner of a mark is a journal or a live connection. Neither is saved, so
 %% after a restart a mark belongs to nobody and only a host can remove it early.
 
--export([start_link/0, arrived/0, leave/3, here/1, erase/3, erase/1, forget/1, last_left/0]).
+-export([start_link/0, arrived/0, leave/3, here/1, erase/3, erase/1, forget/2, last_left/0]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2, code_change/3, format_status/1]).
 
 -define(FILE_NAME, "uptimerl_marks.dat").
@@ -18,6 +18,7 @@
 -define(PLACES, 5).
 -define(HOURS, 168).
 -define(WAIT_MS, 20000).
+-define(KEEP_S, 3600).
 -define(SWEEP_MS, 60000).
 
 -spec start_link() -> {ok, pid()} | {error, term()}.
@@ -29,9 +30,10 @@ start_link() ->
 arrived() ->
     gen_server:cast(?MODULE, {arrived, self()}).
 
-%% One mark for each owner and room. The oldest gives way when places run out.
+%% One mark for each owner and room. When places run out the oldest gives way,
+%% but not in its first hour, so nobody can clear a room by coming back often.
 -spec leave(atom(), uptimerl_store:subject(), binary()) ->
-    {ok, new | replaced} | {error, off | too_long | {wait, pos_integer()} | unavailable}.
+    {ok, new | replaced} | {error, off | full | too_long | {wait, pos_integer()} | unavailable}.
 leave(Room, Subject, Text) ->
     call({leave, Room, owner(Subject), Text}, {error, unavailable}).
 
@@ -52,10 +54,11 @@ erase(all) ->
 erase(Id) ->
     erase(Id, guest, host).
 
-%% Someone was removed by a host, so what they left goes too.
--spec forget(pid()) -> ok.
-forget(Pid) ->
-    gen_server:cast(?MODULE, {forget, Pid}).
+%% Someone was removed by a host, so what they left goes too, also from earlier
+%% visits with the same journal. They leave nothing more on their way out.
+-spec forget(pid(), [uptimerl_store:subject()]) -> ok.
+forget(Pid, Subjects) ->
+    gen_server:cast(?MODULE, {forget, Pid, Subjects}).
 
 %% Seconds since the last person left, if anybody has.
 -spec last_left() -> none | non_neg_integer().
@@ -76,14 +79,20 @@ owner(Subject) -> Subject.
 init([]) ->
     _ = process_flag(trap_exit, true),
     _ = erlang:send_after(?SWEEP_MS, self(), sweep),
-    State = #{marks => [], next => 1, last_left => none, present => #{}, waiting => #{}, saving => off},
+    State = #{marks => [], next => 1, last_left => none, present => #{}, waiting => #{}, removed => #{}, saving => off},
     Known = lists:foldl(fun(#{pid := Pid}, S) -> watch(Pid, S) end, State, uptimerl_registry:who()),
     {ok, recall(application:get_env(uptimerl, persist_dir, undefined), Known)}.
 
+handle_call({leave, _, _, _}, {Pid, _}, #{removed := Removed} = State) when is_map_key(Pid, Removed) ->
+    {reply, {error, unavailable}, State};
 handle_call({leave, Room, Owner, Text}, {Pid, _}, State0) ->
     State = #{marks := Marks, next := Id, waiting := Waiting} = sweep(State0),
     Now = now_ms(),
-    Checks = {places() > 0, string:length(Text) =< ?MAX_CHARS, maps:get(Pid, Waiting, Now) - Now},
+    Mine = [M || #{room := R, owner := O} = M <- Marks, R =:= Room, O =:= Owner],
+    {InRoom, Elsewhere} = lists:partition(fun(#{room := R}) -> R =:= Room end, Marks -- Mine),
+    Young = [M || #{at := At} = M <- InRoom, At > now_s() - keep_s()],
+    Places = places(),
+    Checks = {Places > 0, string:length(Text) =< ?MAX_CHARS, maps:get(Pid, Waiting, Now) - Now},
     case Checks of
         {false, _, _} ->
             {reply, {error, off}, State};
@@ -91,12 +100,12 @@ handle_call({leave, Room, Owner, Text}, {Pid, _}, State0) ->
             {reply, {error, too_long}, State};
         {_, _, Ms} when Ms > 0 ->
             {reply, {error, {wait, (Ms + 999) div 1000}}, State};
+        _ when length(Young) >= Places ->
+            {reply, {error, full}, State};
         _ ->
             Mark = #{id => Id, room => Room, text => Text, at => now_s(), owner => Owner, pid => Pid},
-            Mine = [M || #{room := R, owner := O} = M <- Marks, R =:= Room, O =:= Owner],
             Said = case Mine of [] -> new; _ -> replaced end,
-            {InRoom, Elsewhere} = lists:partition(fun(#{room := R}) -> R =:= Room end, Marks -- Mine),
-            Kept = lists:sublist([Mark | InRoom], places()) ++ Elsewhere,
+            Kept = lists:sublist([Mark | InRoom], Places) ++ Elsewhere,
             {reply, {ok, Said}, save(State#{marks := Kept, next := Id + 1, waiting := Waiting#{Pid => Now + wait_ms()}})}
     end;
 handle_call({here, Room}, _From, State0) ->
@@ -118,8 +127,10 @@ handle_call(last_left, _From, #{last_left := At} = State) ->
 
 handle_cast({arrived, Pid}, State) ->
     {noreply, watch(Pid, State)};
-handle_cast({forget, Pid}, #{marks := Marks} = State) ->
-    Owners = [Pid | [O || #{pid := P, owner := O} <- Marks, P =:= Pid]],
+handle_cast({forget, Pid, Subjects}, State0) when is_pid(Pid) ->
+    #{marks := Marks, removed := Removed} = State1 = watch(Pid, State0),
+    State = State1#{removed := Removed#{Pid => true}},
+    Owners = [Pid | Subjects] ++ [O || #{pid := P, owner := O} <- Marks, P =:= Pid],
     case [M || #{owner := O} = M <- Marks, not lists:member(O, Owners)] of
         Marks -> {noreply, State};
         Rest -> {noreply, save(State#{marks := Rest})}
@@ -127,8 +138,8 @@ handle_cast({forget, Pid}, #{marks := Marks} = State) ->
 handle_cast(_Msg, State) ->
     {noreply, State}.
 
-handle_info({'DOWN', Ref, process, Pid, _Reason}, #{present := Present, waiting := Waiting} = State) when is_map_key(Ref, Present) ->
-    {noreply, save(State#{present := maps:remove(Ref, Present), waiting := maps:remove(Pid, Waiting), last_left := now_s()})};
+handle_info({'DOWN', Ref, process, Pid, _Reason}, #{present := Present, waiting := Waiting, removed := Removed} = State) when is_map_key(Ref, Present) ->
+    {noreply, save(State#{present := maps:remove(Ref, Present), waiting := maps:remove(Pid, Waiting), removed := maps:remove(Pid, Removed), last_left := now_s()})};
 handle_info(sweep, State) ->
     _ = erlang:send_after(?SWEEP_MS, self(), sweep),
     {noreply, sweep(State)};
@@ -206,6 +217,9 @@ save(#{saving := Saving, marks := Marks, last_left := Left} = State) ->
 places() -> application:get_env(uptimerl, mark_places, ?PLACES).
 
 lifetime_s() -> application:get_env(uptimerl, mark_hours, ?HOURS) * 3600.
+
+%% How long a mark is safe from newer ones.
+keep_s() -> application:get_env(uptimerl, mark_keep_s, ?KEEP_S).
 
 wait_ms() -> application:get_env(uptimerl, mark_wait_ms, ?WAIT_MS).
 

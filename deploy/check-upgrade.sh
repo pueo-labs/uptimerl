@@ -18,6 +18,8 @@ export REBAR_BASE_DIR="$TMP/build"
 (cd "$OLD" && rebar3 release) > "$TMP/build-old.log" 2>&1 || fail "cannot build $FROM"
 OUT="$TMP/build/default/rel/uptimerl"
 cp -r "$OUT" "$TMP/world"
+# rebar3 goes by file times and would keep the old code of an older checkout.
+rm -r "$TMP/build/default/lib"
 (cd "$NEW" && rebar3 release && rebar3 relup -n uptimerl -v "$TO" -u "$FROM" && rebar3 tar -n uptimerl -v "$TO") \
     > "$TMP/build-new.log" 2>&1 || fail "cannot build $TO with upgrade instructions from $FROM"
 unset REBAR_BASE_DIR
@@ -61,8 +63,29 @@ echo "$BEFORE" | cut -c1-300
 
 echo "== $FROM to $TO with both players connected"
 [[ $(ask "uptimerl:upgrade_release(\"$TO\")") == *no_package* ]] || fail "upgraded without a package"
+
+# What the console changed must outlive a move and a refusal, and the world must
+# go on being saved. OTP reads all settings from the config again in both cases.
+REMEMBERS=$(ask 'code:which(uptimerl_memory) =/= non_existing')
+[ "$REMEMBERS" = false ] || ask 'uptimerl:votes(false)' > /dev/null
+still_kept() { # NOTE
+    [ "$REMEMBERS" = true ] || return 0
+    [ "$(ask 'uptimerl_vote:enabled()')" = false ] || fail "votes were switched on again: $1"
+    ask "uptimerl_chronicle:record_event(<<\"kept $1\">>)" > /dev/null
+    wait_for "$TMP/world/data/uptimerl_world.dat" "kept $1"
+}
+still_kept "before the move"
 mkdir "$TMP/world/releases/$TO"
 cp "$OUT/uptimerl-$TO.tar.gz" "$TMP/world/releases/$TO/uptimerl.tar.gz"
+
+# A process stopped in the middle of code that would be removed.
+ask 'begin L = fun L(N) when N > 0 -> P = spawn(fun() -> (fun S() -> uptimerl_world_data:rooms_in_region(foundry), S() end)() end), timer:sleep(5), erlang:suspend_process(P), case process_info(P, current_function) of {_, {uptimerl_world_data, _, _}} -> P; _ -> exit(P, kill), L(N - 1) end end, LINGER = L(500), code:load_file(uptimerl_world_data), is_pid(LINGER) end' > /dev/null
+RESULT=$(ask "uptimerl:upgrade_release(\"$TO\")"); echo "$RESULT"
+[[ $RESULT == *lingering_processes* ]] || fail "moved although a process was in old code"
+[ "$(ask "$STATE")" = "$BEFORE" ] || fail "a refused upgrade changed something"
+still_kept "after a refusal"
+ask 'exit(LINGER, kill)' > /dev/null
+
 RESULT=$(ask "uptimerl:upgrade_release(\"$TO\")"); echo "$RESULT"
 [[ $RESULT == "{ok,"* ]] || fail "the upgrade was refused"
 same_world() {
@@ -76,6 +99,12 @@ same_world() {
     # A changed module missing from the instructions would still run old code.
     STALE=$(ask '[M || M <- element(2, application:get_key(uptimerl, modules)), M =/= law_gravity, code:is_loaded(M) =/= false, {ok, {M, code:module_md5(element(2, file:read_file(code:which(M))))}} =/= {ok, {M, M:module_info(md5)}}]')
     [ "$STALE" = "[]" ] || fail "still running old code in $STALE"
+    # A process this release adds must be running, and one it lacks must not.
+    MISSING=$(ask '[N || N <- element(2, application:get_key(uptimerl, registered)), whereis(N) =:= undefined]')
+    [ "$MISSING" = "[]" ] || fail "not running after the move: $MISSING"
+    EXTRA=$(ask '[I || {I, _, _, [M]} <- supervisor:which_children(uptimerl_sup), not lists:member(M, element(2, application:get_key(uptimerl, modules)))]')
+    [ "$EXTRA" = "[]" ] || fail "left behind by the other release: $EXTRA"
+    still_kept "at $1"
 }
 same_world "$TO"
 

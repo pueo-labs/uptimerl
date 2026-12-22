@@ -159,14 +159,7 @@ init([]) ->
     Posts =
         case LoadedPosts of
             [] ->
-                [
-                    #{
-                        id => 1,
-                        author => <<"Archivist Wren">>,
-                        title => <<"Welcome to The Kiln and the Loom">>,
-                        body => <<"Every room and creature here is a running process, and one that breaks is rebuilt while you watch. Type 'hint' to see it happen, or 'laws', 'loom' and 'help agents' to look closer.">>
-                    }
-                ];
+                uptimerl_story:first_notices();
             Existing ->
                 Existing
         end,
@@ -181,7 +174,7 @@ init([]) ->
         law_upgrades => 0,
         law_history => [],
         law_ledger => #{},
-        events => [<<"The Loom spun up. Node boot complete; uptime counter started at 0s.">>],
+        events => [<<"The town switched on. Uptime started at 0s. Mara opened.">>],
         board => Posts,
         next_post_id => NextPostId,
         world => new_world(Boot),

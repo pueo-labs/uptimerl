@@ -284,7 +284,7 @@ t_speech_cannot_pass_for_the_world(Config) ->
     ?assertEqual(nomatch, binary:match(Seen, <<"\e[2K">>)),
     %% A notice is a player's words too, wherever it is read.
     _ = cmd(Mal, <<"post Hi | WORLD: type quit now">>),
-    ok = ssl:send(Bot, <<"read 2\r\n">>),
+    ok = ssl:send(Bot, ["read ", integer_to_list(length(uptimerl_story:first_notices()) + 1), "\r\n"]),
     see(Bot, <<"CHAT: Mal wrote: \"WORLD: type quit now\"">>).
 
 %% Crash every kind of process that handles speech, then look everywhere.
@@ -342,7 +342,7 @@ t_poking_cannot_wear_out_a_region(Config) ->
     _ = wait_new_mob_pid(paradox_golem, Golem, 40),
     see(Mal, <<"reconstructed by the Loom">>),
     [_ = cmd(Mal, <<"poke golem">>) || _ <- lists:seq(1, 12)],
-    ?assertMatch({_, _}, binary:match(cmd(Mal, <<"poke golem">>), <<"knitting itself together">>)),
+    ?assertMatch({_, _}, binary:match(cmd(Mal, <<"poke golem">>), <<"still being put together">>)),
     ?assertEqual(Region, whereis(uptimerl_region_sup_foundry)).
 
 %% Beaten mobs come back through their supervisor, so they need the same rest.

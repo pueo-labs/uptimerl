@@ -111,8 +111,9 @@ t_loopback_bind_and_chat(Config) ->
 
     %% Noticeboard post and read
     ok = send_cmd(S1, <<"post First Run | The Loom holds">>),
-    _ = recv_until(S1, <<"Posted notice #2">>, 3000),
-    ok = send_cmd(S2, <<"read 2">>),
+    Next = length(uptimerl_story:first_notices()) + 1,
+    _ = recv_until(S1, <<"Posted notice #", (integer_to_binary(Next))/binary>>, 3000),
+    ok = send_cmd(S2, <<"read ", (integer_to_binary(Next))/binary>>),
     BoardOut = recv_until(S2, <<"The Loom holds">>, 3000),
     ?assertNotEqual(nomatch, binary:match(BoardOut, <<"First Run">>)),
 
@@ -202,7 +203,7 @@ t_live_law_upgrades_and_lingering_refusal(Config) ->
     %% 3 consecutive live upgrades of law_gravity with player connected
     {ok, #{from := 1, to := 2, profile := low_g}} = uptimerl:shift_law(law_gravity, low_g),
     Ann1 = recv_until(Sock, <<"version 2 (low_g)">>, 3000),
-    ?assertNotEqual(nomatch, binary:match(Ann1, <<"lighter">>)),
+    ?assertNotEqual(nomatch, binary:match(Ann1, <<"two inches off the floor">>)),
 
     ok = send_cmd(Sock, <<"weigh blade">>),
     LowW = recv_until(Sock, <<"law_gravity v2 low_g">>, 3000),
@@ -450,7 +451,7 @@ t_dynamic_room_spawn_and_loom_sanctum(Config) ->
     %% Walk down to sunken_cistern and turn the Whispering Valve
     ok = send_cmd(Sock, <<"s; d; turn valve">>),
     ValveOut = recv_until(Sock, <<"loom_sanctum">>, 3000),
-    ?assertNotEqual(nomatch, binary:match(ValveOut, <<"Whispering Valve unlocks">>)),
+    ?assertNotEqual(nomatch, binary:match(ValveOut, <<"There is now a room to the north">>)),
 
     %% Verify loom_sanctum is now a live supervised room process
     {ok, SanctumPid} = uptimerl_registry:lookup_room(loom_sanctum),
@@ -587,9 +588,9 @@ t_lore_fixtures_hint_and_hall(Config) ->
 
     %% Examine fixtures in Hearth Tavern (bell, hearth) and ask Mara about prices
     ok = send_cmd(Sock, <<"w; ex bell; ex hearth; ask mara about prices">>),
-    TavOut = recv_until(Sock, <<"law_economy">>, 3000),
-    ?assertNotEqual(nomatch, binary:match(TavOut, <<"Switchyard relay bell">>)),
-    ?assertNotEqual(nomatch, binary:match(TavOut, <<"cedar embers">>)),
+    TavOut = recv_until(Sock, <<"Economy version 1, steady">>, 3000),
+    ?assertNotEqual(nomatch, binary:match(TavOut, <<"FOR EMERGENCIES">>)),
+    ?assertNotEqual(nomatch, binary:match(TavOut, <<"never gone out">>)),
 
     %% Visit Law Hall and ask Wren about purge & unknown topic
     ok = send_cmd(Sock, <<"e; e; ask wren about purge; ask wren about unknown">>),
@@ -628,7 +629,7 @@ t_tactical_combat_and_dragon_breath(Config) ->
     %% Turn 2: brace + attack halves Vaelith's phosphor breath!
     ok = send_cmd(Sock, <<"brace; attack vaelith">>),
     BraceOut = recv_until(Sock, <<"(braced: halved!)">>, 3000),
-    ?assertNotEqual(nomatch, binary:match(BraceOut, <<"unleashes phosphor breath">>)),
+    ?assertNotEqual(nomatch, binary:match(BraceOut, <<"breathes out: fire">>)),
 
     ok = quit_client(Sock).
 
@@ -656,7 +657,7 @@ t_replenish_and_chaos_resilience(Config) ->
 
     %% Dynamic low_g ambience shows up in look, and both sessions survive and chat with cavern_echo!
     ok = send_cmd(S1, <<"look">>),
-    LookOut = recv_until(S1, <<"dust motes drift">>, 3000),
+    LookOut = recv_until(S1, <<"dust is falling up">>, 3000),
     ?assertNotEqual(nomatch, binary:match(LookOut, <<"The Brass Gate">>)),
 
     ok = send_cmd(S1, <<"say chaos survived">>),
@@ -697,7 +698,7 @@ t_hud_brief_notes_library_and_events(Config) ->
 
     %% Living world micro-events
     ok = uptimerl:trigger_event(relay_chime),
-    ChimeOut = recv_until(Sock, <<"harmonic relay chime">>, 3000),
+    ChimeOut = recv_until(Sock, <<"The relay chimes">>, 3000),
     ?assertNotEqual(nomatch, binary:match(ChimeOut, <<"+3 vigor">>)),
     ok = uptimerl:trigger_event(static_surge),
     ok = uptimerl:trigger_event(dragon_rumble),

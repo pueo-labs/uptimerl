@@ -16,8 +16,6 @@
     best_item/2,
     recipes/0,
     find_recipe/1,
-    npc_topics/1,
-    ask_npc/2,
     fixture_desc/1,
     dynamic_ambience/2,
     volumes/0,
@@ -40,7 +38,7 @@ rooms() ->
             id => switchyard_gate,
             region => switchyard,
             title => <<"The Brass Gate">>,
-            desc => <<"Wide basalt flagstones frame the main entry plaza of the Switchyard. Overhead, copper busbars hum with a low phosphor thrum. A tall Uptime Monolith stands beside the wooden Switchyard Noticeboard, recording every second this node has lived without a reboot.">>,
+            desc => <<"Everyone arrives here, and nobody remembers how. The Uptime Monolith counts every second this town has gone without a reboot, in numbers big enough to feel like a threat. Beside it stands the Switchyard Noticeboard, for people with something to say and no plans to say it in person.">>,
             exits => #{west => hearth_tavern, east => archive_hall, south => clockwork_alley, up => relay_tower},
             outdoor => true,
             dark => false,
@@ -53,7 +51,7 @@ rooms() ->
             id => hearth_tavern,
             region => switchyard,
             title => <<"The Hearth and Relay Tavern">>,
-            desc => <<"Warm amber lanterns hang from smoked cedar beams. A brass-hooded hearth crackles softly in the corner, and a polished Tavern Bell hangs above the counter. Travelers, tinkers, and fast-typing agents gather here between runs into the vaults.">>,
+            desc => <<"Warm, amber, and open. It's always open. The door has no lock, and behind the bar there's a sign nobody has ever unwrapped. Somewhere under the floor, something hums one note. A Tavern Bell hangs above the counter.">>,
             exits => #{east => switchyard_gate},
             outdoor => false,
             dark => false,
@@ -66,7 +64,7 @@ rooms() ->
             id => archive_hall,
             region => switchyard,
             title => <<"The Law Hall">>,
-            desc => <<"Quiet limestone arches shelter six brass Codex Pedestals arranged in a semicircle. Each tablet pulses faintly whenever a sysop hot-loads a new version of a world law, updating its engraved version stamp without a blink. A slate by the door reads: two who agree can change a law, see 'help laws'.">>,
+            desc => <<"Six brass pedestals hold the six laws of the world. When a law changes, the engraving changes, usually while the archivist is looking at a different one. A slate by the door reads: two who agree can change a law, see 'help laws'.">>,
             exits => #{west => switchyard_gate},
             outdoor => false,
             dark => false,
@@ -79,7 +77,7 @@ rooms() ->
             id => relay_tower,
             region => switchyard,
             title => <<"The Relay Tower">>,
-            desc => <<"An open-air copper watchtower rising directly above the Brass Gate. Wind sings through the guy-wires and the sky stretches wide overhead. A low stone parapet overlooks the Switchyard plaza far below; anything dropped over the parapet falls straight to the gate.">>,
+            desc => <<"The top of the town: wind, wires and a low stone parapet. Anything dropped over it lands on the Brass Gate as hard as gravity feels like today. There used to be a sign asking people not to. It was dropped over the parapet.">>,
             exits => #{down => switchyard_gate},
             outdoor => true,
             dark => false,
@@ -92,7 +90,7 @@ rooms() ->
             id => clockwork_alley,
             region => foundry,
             title => <<"Clockwork Alley">>,
-            desc => <<"Narrow cobblestones wind between iron-shuttered workshops. Steam pipes hiss along the eaves, and an iron grate in the pavement leads down into the flooded cistern below.">>,
+            desc => <<"Steam, cobbles and shuttered workshops. An iron grate in the road leads down to the Sunken Cistern, and a hum comes up through it. A groove worn in the stones shows where the Brass Automaton turns round.">>,
             exits => #{north => switchyard_gate, west => tinker_workshop, east => market_arcade, down => sunken_cistern},
             outdoor => true,
             dark => false,
@@ -105,7 +103,7 @@ rooms() ->
             id => tinker_workshop,
             region => foundry,
             title => <<"The Tinker's Workshop">>,
-            desc => <<"Shelves sag under brass gears, glass vacuum tubes, and coiled wire. A workbench glows under a green-shaded lamp. In the corner ticks an unsteady Paradox Golem bolted to a rubber mat; a warning sign reads: DO NOT POKE UNLESS STUDYING SUPERVISION.">>,
+            desc => <<"Jars of gears, shelves of gears, and one jar marked NOT GEARS, full of gears. In the corner, bolted to a rubber mat, stands the Paradox Golem, looking forward to something. A sign beside it says DO NOT POKE. Someone has crossed out DO NOT.">>,
             exits => #{east => clockwork_alley},
             outdoor => false,
             dark => false,
@@ -118,7 +116,7 @@ rooms() ->
             id => market_arcade,
             region => foundry,
             title => <<"The Amber Arcade">>,
-            desc => <<"A vaulted bazaar of brass stalls and hanging chalkboards whose numbers tick automatically whenever law_economy shifts. A set of calibrated Gravity Scales sits in the center aisle, and a heavy basalt stairwell descends south toward the Cinder Vaults.">>,
+            desc => <<"A covered market with no stallholders. They went to lunch before the node came up. The prices on the chalkboards still change whenever law_economy does, out of habit. A set of Gravity Scales stands in the aisle, and stairs lead south to the Cinder Vaults, where it's warmer and worse.">>,
             exits => #{west => clockwork_alley, south => ash_stair},
             outdoor => false,
             dark => false,
@@ -131,7 +129,7 @@ rooms() ->
             id => sunken_cistern,
             region => foundry,
             title => <<"The Sunken Cistern">>,
-            desc => <<"An echoing vaulted reservoir beneath Clockwork Alley. Knee-deep dark water laps against mossy pillars, and every spoken word bounces back from the wet masonry. On a dry copper ledge gleams a Resonant Coil.">>,
+            desc => <<"Black water up to the knee, dripping arches, and an echo that always gets the last word. A dry copper ledge is where the Resonant Coil hums its one note, very pleased with itself. There's a wheel in the north wall.">>,
             exits => #{up => clockwork_alley},
             outdoor => false,
             dark => true,
@@ -144,7 +142,7 @@ rooms() ->
             id => ash_stair,
             region => cinder_vaults,
             title => <<"The Ash Stair">>,
-            desc => <<"Steep basalt steps dusted with warm grey ash spiral downward from the Amber Arcade into the subterranean heat of the Cinder Vaults. Under heavy gravity, every step feels twice as steep.">>,
+            desc => <<"Steep basalt steps, going down into the heat. Somebody has scratched a word on every tenth one. Together they read: SHE IS NICE ACTUALLY. BRING A VEST.">>,
             exits => #{north => market_arcade, down => obsidian_bridge},
             outdoor => false,
             dark => false,
@@ -157,7 +155,7 @@ rooms() ->
             id => obsidian_bridge,
             region => cinder_vaults,
             title => <<"The Obsidian Span">>,
-            desc => <<"A narrow bridge of black volcanic glass arches over the Chasm of Old Code, where purged memories drift like faint green sparks far below. Hot drafts tug at cloaks and lanterns alike.">>,
+            desc => <<"A narrow bridge of black glass over the Chasm of Old Code, where everything that was ever replaced gets thrown. Most of it is quiet. Some of it is still arguing, and now and then a piece floats up on fire.">>,
             exits => #{up => ash_stair, south => ember_antechamber},
             outdoor => true,
             dark => false,
@@ -170,7 +168,7 @@ rooms() ->
             id => ember_antechamber,
             region => cinder_vaults,
             title => <<"The Ember Antechamber">>,
-            desc => <<"Fluted iron pillars glow dull amber around floor vents that breathe furnace air. Mounted beside the southern archway is a scorched Brass Plaque bolted straight into the stone.">>,
+            desc => <<"It looks like a waiting room because it is one. There's a bench, a vent that breathes furnace air, and a Brass Plaque by the southern arch. Somebody waited here with a sword and then, by the look of it, went home without one.">>,
             exits => #{north => obsidian_bridge, south => dragon_lair},
             outdoor => false,
             dark => false,
@@ -183,12 +181,12 @@ rooms() ->
             id => dragon_lair,
             region => cinder_vaults,
             title => <<"The Furnace Crown">>,
-            desc => <<"A vast domed kiln ringed with cooling coils and heaps of brass relay casings. At the center rests Vaelith, the Old Dragon, her scales ticking softly like cooling iron as she watches the Loom hold the world together.">>,
+            desc => <<"A great domed kiln, ringed with cooling coils. On a heap of brass in the middle lies Vaelith, the Old Dragon, in a dent exactly her shape. Behind her tail is a small lock with one word stamped above it.">>,
             exits => #{north => ember_antechamber},
             outdoor => false,
             dark => false,
             tags => [vaults, lair],
-            fixtures => [<<"kiln">>],
+            fixtures => [<<"kiln">>, <<"lock">>],
             items => [],
             coords => {1, 4, -1}
         }
@@ -211,7 +209,7 @@ loom_sanctum_spec() ->
         id => loom_sanctum,
         region => foundry,
         title => <<"The Loom Sanctum">>,
-        desc => <<"A secret octagonal vault revealed behind the Whispering Valve. Copper waveguides converge on a suspended crystal bench humming with live BEAM telemetry. An etched Observatory Console displays scheduler heartbeat and memory lines without a single flicker.">>,
+        desc => <<"This room did not exist until somebody turned the valve, and it's trying not to make a thing of it. An Observatory Console in the middle shows the machine underneath the whole town. It's much calmer than you'd expect.">>,
         exits => #{south => sunken_cistern},
         outdoor => false,
         dark => false,
@@ -237,8 +235,8 @@ mobs() ->
             attack => 4,
             armor => 2,
             shop => [brass_lantern, lamp_oil, phosphor_ale, copper_rations, relay_blade],
-            greeting => <<"Mara polishes a green glass mug. 'Welcome to the Hearth. Type list to browse supplies, or grab a lantern if you are heading down into the Sunken Cistern for a resonant coil.'">>,
-            desc => <<"Barkeep Mara keeps the Hearth running smoothly regardless of what the sysop does to gravity or prices.">>
+            greeting => <<"Mara doesn't look up. 'We're open. We're always open. I've got a CLOSED sign I've never taken out of the wrapper.' Something hums under the floor, and her eye twitches. 'That's a coil, down in the Sunken Cistern. It was humming when I got here. Buy lantern, light lantern, get coil, and give it to Vex. Vex likes noise.'">>,
+            desc => <<"She has worked every shift since the node came up, because there has only been one. She'd like to close. Just the once.">>
         },
         #{
             id => wren,
@@ -253,8 +251,8 @@ mobs() ->
             attack => 3,
             armor => 2,
             shop => [],
-            greeting => <<"Archivist Wren adjusts her brass spectacles. 'Every law here is a live module. Type laws or read codex to inspect them, or witness a live crash or law shift and report back to me for an Uptime Scroll.'">>,
-            desc => <<"Archivist Wren records every hot-loaded law and supervised reconstruction in the Law Hall.">>
+            greeting => <<"Wren is writing. 'I've recorded every crash this town has ever had,' she says, 'and I've never seen one. I'm always writing down the one before.' She looks up at last. Nothing happens. 'If you see one, come and tell me everything. There's a golem in the Tinker's Workshop. You could poke golem. You didn't hear that from me.'">>,
+            desc => <<"She has written down every crash and every change of law, and missed all of them by about a second.">>
         },
         #{
             id => vex,
@@ -269,8 +267,8 @@ mobs() ->
             attack => 5,
             armor => 3,
             shop => [],
-            greeting => <<"Tinkerer Vex peers over a soldering iron. 'Bring me a Resonant Coil from the Sunken Cistern and I will forge you a Harmonic Key for the vaults. And watch out for the Paradox Golem if you poke it.'">>,
-            desc => <<"Tinkerer Vex builds harmonic relays and studies supervised recovery using the workshop golem.">>
+            greeting => <<"Vex is standing so that you can't see the golem. 'It isn't broken,' he says, and puts out a small fire with his soldering iron. 'Bring me the coil from the Sunken Cistern and I'll make you something. No idea what. That's up to the coil.'">>,
+            desc => <<"He builds things that nearly work and is very loyal to them.">>
         },
         #{
             id => brass_automaton,
@@ -285,8 +283,8 @@ mobs() ->
             attack => 4,
             armor => 4,
             shop => [],
-            greeting => <<"The Brass Automaton clicks softly: 'Switchyard conduits nominal. Foundry patrol active.'">>,
-            desc => <<"A gleaming clockwork sentinel pacing steadily between Clockwork Alley and the Amber Arcade.">>
+            greeting => <<"The Brass Automaton salutes. 'Nothing to report,' it says. 'I've reported it.'">>,
+            desc => <<"The whole of the law in the Foundry, walking from one end of a short street to the other. It is looking for a crime. It would settle for litter.">>
         },
         #{
             id => paradox_golem,
@@ -301,8 +299,8 @@ mobs() ->
             attack => 2,
             armor => 5,
             shop => [],
-            greeting => <<"The Paradox Golem vibrates at an alarming pitch. 'DIVIDE BY ZERO? POKE ME TO TEST THE LOOM.'">>,
-            desc => <<"A jittery brass-and-slate construct wired to divide by zero when poked, demonstrating supervised recovery. To see it, type: poke golem">>
+            greeting => <<"'HELLO,' says the Paradox Golem. 'I HAVE BEEN ASKED TO DIVIDE ONE BY ZERO AND I HAVE A REALLY GOOD FEELING ABOUT IT.' (It would like you to: poke golem)">>,
+            desc => <<"It was built to count Mara's change. It got to zero and became curious. It has been rebuilt more often than anyone here, remembers none of it, and is the only one in town in a good mood. To see why, type: poke golem">>
         },
         #{
             id => cinder_wisp,
@@ -318,8 +316,8 @@ mobs() ->
             armor => 1,
             loot => ember_shard,
             shop => [],
-            greeting => <<"The Cinder Wisp crackles with amber sparks and darts closer!">>,
-            desc => <<"A volatile ribbon of hot ash and amber static patrolling the upper Cinder Vaults.">>
+            greeting => <<"'well ACTUALLY,' says the Cinder Wisp, and comes round for another pass.">>,
+            desc => <<"What's left of an argument after the code it was about got deleted. It's still going. It's on fire now, and thinks that's a point in its favor.">>
         },
         #{
             id => vaelith,
@@ -335,8 +333,8 @@ mobs() ->
             armor => 3,
             loot => signet_of_uptime,
             shop => [],
-            greeting => <<"Vaelith opens one amber eye. 'Another traveler under the Loom. Bring me a Harmonic Key if you seek peace, or draw steel if you wish to test law_combat.'">>,
-            desc => <<"An ancient brass-scaled dragon who has endured every upgrade and reconstruction since the Kiln first lit.">>
+            greeting => <<"Vaelith doesn't open her eyes. 'Sword or key? If it's a sword, attack vaelith, and brace when I breathe in. If it's a key, give key vaelith. Vex makes them.' One eye opens. 'Or you could ask me how I am. That'd be new.'">>,
+            desc => <<"The oldest thing in town. People come down here to beat her, and some of them do, and she's back before they've finished the pose. She looks like someone who would rather have been asked.">>
         }
     ].
 
@@ -362,7 +360,7 @@ items() ->
             slot => weapon,
             power => 6,
             value => 10,
-            desc => <<"A short copper-hilted blade etched with relay marks (+6 attack).">>
+            desc => <<"A short blade that somebody left at the front gate, which tells you about the welcome (+6 attack).">>
         },
         iron_wrench => #{
             id => iron_wrench,
@@ -372,7 +370,7 @@ items() ->
             slot => weapon,
             power => 8,
             value => 16,
-            desc => <<"A heavy Foundry spanner equally handy on bolts and wisps (+8 attack).">>
+            desc => <<"Fixes anything that can be fixed by hitting it (+8 attack).">>
         },
         relay_blade => #{
             id => relay_blade,
@@ -382,7 +380,7 @@ items() ->
             slot => weapon,
             power => 12,
             value => 35,
-            desc => <<"A finely balanced phosphor-steel saber tuned for the Cinder Vaults (+12 attack).">>
+            desc => <<"A proper sword. One was left on the bench outside the dragon's door by somebody who thought it over (+12 attack).">>
         },
         leather_apron => #{
             id => leather_apron,
@@ -392,7 +390,7 @@ items() ->
             slot => armor,
             power => 2,
             value => 12,
-            desc => <<"Sturdy workshop leather that shrugs off sparks (+2 armor).">>
+            desc => <<"Scorched, sturdy, and signed on the inside by everybody it nearly saved (+2 armor).">>
         },
         brass_vest => #{
             id => brass_vest,
@@ -402,7 +400,7 @@ items() ->
             slot => armor,
             power => 5,
             value => 30,
-            desc => <<"Riveted brass plates built to absorb dragon heat (+5 armor).">>
+            desc => <<"Riveted brass. It comes in one size, and that size isn't yours (+5 armor).">>
         },
         brass_lantern => #{
             id => brass_lantern,
@@ -413,7 +411,7 @@ items() ->
             power => 1,
             fuel => 20,
             value => 15,
-            desc => <<"A sturdy oil lantern. Use 'light lantern' to illuminate dark chambers like the Sunken Cistern.">>
+            desc => <<"For dark places like the Sunken Cistern. Type 'light lantern'. It's the most useful thing in town and has never once mentioned it.">>
         },
         lamp_oil => #{
             id => lamp_oil,
@@ -423,7 +421,7 @@ items() ->
             slot => consumable,
             effect => {refill_lantern, 15},
             value => 8,
-            desc => <<"A tin flask of refined lamp oil. Use 'use oil' to top up your brass lantern (+15 fuel).">>
+            desc => <<"Type 'use oil' to top up a lantern (+15 fuel). The label says NOT ALE. There was a week.">>
         },
         phosphor_ale => #{
             id => phosphor_ale,
@@ -433,7 +431,7 @@ items() ->
             slot => consumable,
             effect => {heal, 15},
             value => 6,
-            desc => <<"Warm amber-tinted tavern ale that restores 15 vigor when drunk ('use ale').">>
+            desc => <<"It glows. Mara says that's normal. Type 'use ale' to drink it (+15 vigor).">>
         },
         copper_rations => #{
             id => copper_rations,
@@ -443,7 +441,7 @@ items() ->
             slot => consumable,
             effect => {heal, 10},
             value => 5,
-            desc => <<"Crisp oatcakes wrapped in foil; restores 10 vigor ('use rations').">>
+            desc => <<"Oatcakes in foil. The foil has more flavor. Type 'use rations' (+10 vigor).">>
         },
         resonant_coil => #{
             id => resonant_coil,
@@ -452,7 +450,7 @@ items() ->
             weight => 3,
             slot => quest,
             value => 25,
-            desc => <<"A humming copper winding recovered from the Sunken Cistern. Tinkerer Vex can forge it into a Harmonic Key.">>
+            desc => <<"It hums one note. After a minute you can't remember any others. Tinkerer Vex can make something of it: 'give coil vex'.">>
         },
         harmonic_key => #{
             id => harmonic_key,
@@ -461,7 +459,7 @@ items() ->
             weight => 1,
             slot => quest,
             value => 50,
-            desc => <<"A tuning-fork brass key forged by Tinkerer Vex. Vaelith respects its resonance.">>
+            desc => <<"A brass key shaped like a tuning fork. It's stamped OFF. Vex says that's the maker. Vaelith, down in the Furnace Crown, knows what it opens.">>
         },
         uptime_scroll => #{
             id => uptime_scroll,
@@ -471,7 +469,7 @@ items() ->
             slot => trinket,
             power => 2,
             value => 40,
-            desc => <<"A signed scroll from Archivist Wren certifying that you witnessed the Loom in action (+2 armor when equipped).">>
+            desc => <<"It certifies that you saw something break and come back. Signed by Archivist Wren, who is happy for you. She has underlined happy (+2 armor when equipped).">>
         },
         ember_shard => #{
             id => ember_shard,
@@ -481,7 +479,7 @@ items() ->
             slot => trinket,
             power => 3,
             value => 20,
-            desc => <<"A glowing fragment dropped by a Cinder Wisp.">>
+            desc => <<"A hot take that has gone slightly cold. Good for crafting (+3 armor when equipped).">>
         },
         signet_of_uptime => #{
             id => signet_of_uptime,
@@ -491,7 +489,7 @@ items() ->
             slot => trinket,
             power => 4,
             value => 100,
-            desc => <<"Vaelith's brass ring marking its bearer as a Keeper of the Loom (+4 armor). Unlocks 'attune <law> <preset>' in the Law Hall.">>
+            desc => <<"Vaelith's brass ring, for people who had the off switch and gave it back. She'll also give one to anybody who beats her. She isn't strict (+4 armor). It lets you 'attune <law> <preset>' in the Law Hall.">>
         },
         prism_of_two_versions => #{
             id => prism_of_two_versions,
@@ -501,7 +499,7 @@ items() ->
             slot => trinket,
             power => 5,
             value => 90,
-            desc => <<"A split quartz lens showing current and old bytecode side by side (+5 armor when equipped).">>
+            desc => <<"Look through one side and you see the current version of a thing. Look through the other and you see the old one, waving (+5 armor when equipped).">>
         },
         phosphor_tonic => #{
             id => phosphor_tonic,
@@ -511,7 +509,7 @@ items() ->
             slot => consumable,
             effect => {tonic, 30, 3},
             value => 28,
-            desc => <<"Alchemical brew crafted at Tinker's Workbench: restores full vigor and grants +3 attack boost.">>
+            desc => <<"Ale with an argument dissolved in it. Restores 30 vigor, adds +3 attack, and gives you opinions.">>
         },
         resonance_spanner => #{
             id => resonance_spanner,
@@ -521,7 +519,7 @@ items() ->
             slot => weapon,
             power => 11,
             value => 42,
-            desc => <<"An ember-tuned Foundry spanner forged at the workbench (+11 attack).">>
+            desc => <<"A wrench that has been told it's special (+11 attack).">>
         }
     }.
 
@@ -569,129 +567,35 @@ find_recipe(Query0) ->
         [] -> error
     end.
 
--spec npc_topics(atom()) -> [binary()].
-npc_topics(mara) -> [<<"lantern">>, <<"coil">>, <<"tavern">>, <<"prices">>, <<"bell">>];
-npc_topics(wren) -> [<<"loom">>, <<"laws">>, <<"versions">>, <<"purge">>, <<"dragon">>];
-npc_topics(vex) -> [<<"golem">>, <<"key">>, <<"craft">>, <<"foundry">>, <<"valve">>];
-npc_topics(brass_automaton) -> [<<"weather">>, <<"patrol">>, <<"foundry">>];
-npc_topics(paradox_golem) -> [<<"zero">>, <<"loom">>, <<"poke">>];
-npc_topics(vaelith) -> [<<"kiln">>, <<"uptime">>, <<"old code">>, <<"key">>, <<"combat">>];
-npc_topics(_) -> [].
-
--spec ask_npc(atom(), binary()) -> {ok, binary()} | {unknown_topic, [binary()]}.
-ask_npc(MobId, Topic0) ->
-    Topic = clean_topic(Topic0),
-    Words = string:lexemes(Topic, " ?!.,'"),
-    %% "harmonic key" is a question about the key.
-    Named = [T || T <- npc_topics(MobId), lists:member(T, Words)],
-    case first_reply(MobId, [Topic | Named]) of
-        {ok, Reply} -> {ok, Reply};
-        error -> {unknown_topic, npc_topics(MobId)}
-    end.
-
-first_reply(_MobId, []) ->
-    error;
-first_reply(MobId, [Topic | Rest]) ->
-    case lookup_topic(MobId, Topic) of
-        {ok, Reply} -> {ok, Reply};
-        error -> first_reply(MobId, Rest)
-    end.
-
-clean_topic(Bin0) ->
-    Bin1 = string:lowercase(string:trim(Bin0)),
-    case Bin1 of
-        <<"about ", Rest/binary>> -> string:trim(Rest);
-        _ -> Bin1
-    end.
-
-lookup_topic(mara, <<"lantern">>) ->
-    {ok, <<"Mara taps a brass lamp: 'The Sunken Cistern below Clockwork Alley is pitch black. Buy a brass lantern, light it, and keep a flask of lamp oil handy when law_time speeds up.'">>};
-lookup_topic(mara, <<"coil">>) ->
-    {ok, <<"Mara lowers her voice: 'A Resonant Coil washed into the Sunken Cistern last cycle. Tinkerer Vex can turn it into a Harmonic Key that even Vaelith respects.'">>};
-lookup_topic(mara, <<"tavern">>) ->
-    {ok, <<"Mara grins: 'The Hearth and Relay has not closed its doors since the first relay clicked shut. Rest by the hearth any time to recover full vigor.'">>};
-lookup_topic(mara, <<"prices">>) ->
-    {ok, iolist_to_binary(io_lib:format(
-        "Mara points at the chalkboard: 'Prices follow law_economy v~p (~p). If a sysop shifts us to boom, buy up oil while it is cheap!'",
-        [law_economy:vsn(), law_economy:profile()]))};
-lookup_topic(mara, <<"bell">>) ->
-    {ok, <<"Mara winks: 'Ring the Tavern Bell whenever a friend arrives or a law upgrades cleanly. Everyone across the Switchyard hears it chime.'">>};
-lookup_topic(wren, <<"loom">>) ->
-    {ok, <<"Archivist Wren traces a diagram in the dust: 'The Loom is the supervision tree holding every region, room, and creature. When something breaks, its region supervisor rebuilds it visibly and logs the seam.'">>};
-lookup_topic(wren, <<"laws">>) ->
-    {ok, <<"Archivist Wren gestures to the six pedestals: 'Gravity, weather, combat, economy, speech, and time are stateless Erlang modules. We hot-load new versions without dropping a single telnet connection.'">>};
-lookup_topic(wren, <<"versions">>) ->
-    {ok, <<"Archivist Wren raises two fingers: 'Current and old. The BEAM keeps at most two versions of any module. That is why every law module stays pure and stateless, and why we never store law funs.'">>};
-lookup_topic(wren, <<"purge">>) ->
-    {ok, <<"Archivist Wren shudders: 'Never call code:purge, traveler. A brutal purge terminates lingering processes. Here we call only code:soft_purge and refuse safely if anything still lingers in old code.'">>};
-lookup_topic(wren, <<"dragon">>) ->
-    {ok, <<"Archivist Wren adjusts her spectacles: 'Vaelith has slept in the Furnace Crown since the first node boot. She respects both a well-forged Harmonic Key and a fearless warrior who knows when to brace.'">>};
-lookup_topic(vex, <<"golem">>) ->
-    {ok, <<"Tinkerer Vex chuckles: 'Wired the Paradox Golem to raise badarith whenever poked! Watching the Foundry supervisor stitch it back together is the best proof that fault isolation works.'">>};
-lookup_topic(vex, <<"key">>) ->
-    {ok, <<"Tinkerer Vex holds up a brass tuning fork: 'Bring me a Resonant Coil from the Sunken Cistern and I will lathe a Harmonic Key on the spot.'">>};
-lookup_topic(vex, <<"craft">>) ->
-    {ok, <<"Tinkerer Vex pats the workbench: 'Type recipes to see what we can forge here: phosphor tonics, resonance spanners, and overcharged 40-oil lanterns.'">>};
-lookup_topic(vex, <<"foundry">>) ->
-    {ok, <<"Tinkerer Vex nods: 'The Foundry runs under its own region supervisor with a restart budget of 8 in 30 seconds. Even if my workshop sparks, the Switchyard never feels a tremor.'">>};
-lookup_topic(vex, <<"valve">>) ->
-    {ok, <<"Tinkerer Vex lowers his voice: 'There is an old Whispering Valve bolted into the northern masonry of the Sunken Cistern. Rumor says turning it spins up a hidden room live under the Foundry supervisor.'">>};
-lookup_topic(brass_automaton, <<"weather">>) ->
-    {ok, iolist_to_binary(io_lib:format(
-        "Brass Automaton clicks: 'Atmospheric module law_weather v~p reports ~p. Visibility penalty: ~p.'",
-        [law_weather:vsn(), law_weather:condition(), uptimerl_law:call(law_weather, visibility_penalty, [])]))};
-lookup_topic(brass_automaton, <<"patrol">>) ->
-    {ok, <<"Brass Automaton replies: 'Patrol loop: clockwork_alley <-> market_arcade on world clock ticks. Status: nominal.'">>};
-lookup_topic(brass_automaton, <<"foundry">>) ->
-    {ok, <<"Brass Automaton hums: 'Foundry conduits pressurized. All four surface and subterranean rooms accounted for.'">>};
-lookup_topic(paradox_golem, <<"zero">>) ->
-    {ok, <<"Paradox Golem rattles: 'NUMERATOR 1. DENOMINATOR 0. AWAITING POKE TO TRIGGER BADARITH.'">>};
-lookup_topic(paradox_golem, <<"loom">>) ->
-    {ok, <<"Paradox Golem clicks: 'EVERY SHATTER INCREMENTS MY INCARNATION NUMBER. NOTHING RETURNS SILENTLY.'">>};
-lookup_topic(paradox_golem, <<"poke">>) ->
-    {ok, <<"Paradox Golem vibrates eagerly: 'TYPE POKE GOLEM. WITNESS THE SEAM.'">>};
-lookup_topic(vaelith, <<"kiln">>) ->
-    {ok, <<"Vaelith rumbles softly: 'The Furnace Crown was built on the chassis of an ancient telephone switch, never meant to power down. I keep the embers steady.'">>};
-lookup_topic(vaelith, <<"uptime">>) ->
-    {ok, <<"Vaelith blinks one amber eye: 'Uptime is the only honest high score. Any fool can reboot a dungeon; enduring every patch live is the real art.'">>};
-lookup_topic(vaelith, <<"old code">>) ->
-    {ok, <<"Vaelith exhales a thin ribbon of green sparks: 'Beyond the Obsidian Span lies the Chasm of Old Code, where superseded module versions drift until soft-purged away.'">>};
-lookup_topic(vaelith, <<"key">>) ->
-    {ok, <<"Vaelith inclines her horned brow: 'Present a Harmonic Key forged from the Cistern coil and I will yield the Signet of Uptime in peace, granting you power to attune laws in the Law Hall.'">>};
-lookup_topic(vaelith, <<"combat">>) ->
-    {ok, iolist_to_binary(io_lib:format(
-        "Vaelith bares brass fangs: 'Combat runs on law_combat v~p (~p). Watch my breath when I inhale, traveler: brace or flee, and use feint to find gaps in my scales.'",
-        [law_combat:vsn(), law_combat:profile()]))};
-lookup_topic(_, _) ->
-    error.
-
 -spec fixture_desc(binary()) -> {ok, binary()} | error.
 fixture_desc(<<"bell">>) ->
-    {ok, <<"A cast-brass Switchyard relay bell hanging above Mara's counter. Type 'ring bell' to chime it across the entire Switchyard.">>};
+    {ok, <<"A brass bell with a card under it: FOR EMERGENCIES. Someone has added: THIS IS NOT ONE. Type 'ring bell' and all of the Switchyard hears it.">>};
 fixture_desc(<<"hearth">>) ->
-    {ok, <<"A hooded brick hearth burning cedar embers with a steady amber glow. Type 'rest' here to restore your vigor to full.">>};
+    {ok, <<"A brick hearth that has never gone out. Nobody is sure it's allowed to. Type 'rest' here to get all your vigor back.">>};
 fixture_desc(<<"parapet">>) ->
     {ok, iolist_to_binary(io_lib:format(
-        "A weathered stone parapet 12 spans above the Brass Gate. Under law_gravity v~p (~p, ~.2fx), anything you 'drop <item> parapet' tumbles straight down to the plaza below.",
+        "A low stone wall, 12 spans above the Brass Gate. Gravity is on version ~p (~p, ~.2fx). Anything you 'drop <item> parapet' lands on the plaza, near enough to people that they'll mention it.",
         [law_gravity:vsn(), law_gravity:profile(), uptimerl_law:call(law_gravity, multiplier, [])]))};
 fixture_desc(<<"grate">>) ->
-    {ok, <<"A heavy slotted iron grate set into the cobblestones of Clockwork Alley. Cool damp air and faint echoes rise from the Sunken Cistern down below.">>};
+    {ok, <<"A heavy iron grate in the road. Cold air comes up through it, along with one long note. The Sunken Cistern is down there.">>};
 fixture_desc(<<"scales">>) ->
     {ok, iolist_to_binary(io_lib:format(
-        "Twin brass pans calibrated directly against law_gravity v~p (~p, carry limit ~p stones). Type 'weigh <item>' to measure any item's apparent weight.",
+        "Two brass pans that weigh things the way gravity is today: version ~p (~p, and you can carry ~p stones). Type 'weigh <item>'. The scales don't judge. They used to.",
         [law_gravity:vsn(), law_gravity:profile(), uptimerl_law:call(law_gravity, max_carry, [])]))};
 fixture_desc(<<"kiln">>) ->
     {ok, iolist_to_binary(io_lib:format(
-        "Concentric copper cooling coils ringing the Furnace Crown. The vents glow in sync with law_combat v~p (~p) and the steady pulse of the BEAM.",
+        "It's a telephone exchange under the paint. It glows in time with law_combat, now version ~p (~p), and clicks now and then, as if somebody might still call.",
         [law_combat:vsn(), law_combat:profile()]))};
+fixture_desc(<<"lock">>) ->
+    {ok, <<"One word is stamped above it: OFF. It takes a Harmonic Key. If you have one you can 'turn key', or you can 'give key vaelith' and not. She watches you work that out.">>};
 fixture_desc(<<"plaque">>) ->
-    {ok, <<"Brass Plaque: 'Ahead rests Vaelith, Old Dragon of the Kiln. Bring a Harmonic Key for peace, or draw steel and remember to brace when she inhales.'">>};
+    {ok, <<"Brass Plaque: 'VAELITH, OLD DRAGON. For peace, bring a Harmonic Key. For the other thing, bring a sword, and brace when she breathes in. NO REFUNDS.' Scratched underneath, small: ask her how she is.">>};
 fixture_desc(<<"valve">>) ->
     case uptimerl_registry:lookup_room(loom_sanctum) of
         {ok, _} ->
-            {ok, <<"The Whispering Valve stands cranked open, its bronze gears locked. A clear passage leads north into the newly spawned Loom Sanctum.">>};
+            {ok, <<"The Whispering Valve is open, and there's a passage north to the Loom Sanctum. The passage has cobwebs. It's new. Nobody can explain the cobwebs.">>};
         error ->
-            {ok, <<"Whispering Valve: a corroded brass handwheel bolted into the northern cistern wall, humming with an unstarted child spec behind the stone. Try 'turn valve'.">>}
+            {ok, <<"The Whispering Valve, a stiff bronze wheel in the north wall. You can knock on the stone behind it: solid. There's no room there. Try 'turn valve' and there will be.">>}
     end;
 fixture_desc(_) ->
     error.
@@ -713,20 +617,20 @@ dynamic_ambience(Outdoor, Tags) ->
         phase_flavor(Outdoor, Phase),
         gravity_flavor(Grav),
         case lists:member(echo, Tags) andalso Speech =:= cavern_echo of
-            true -> <<"Every footstep rings twice off the resonant stone.">>;
+            true -> <<"Every footstep comes back with a second opinion.">>;
             false -> <<>>
         end
     ]),
     iolist_to_binary(lists:join(<<" ">>, Parts)).
 
-phase_flavor(true, dawn) -> <<"Pale green dawn creeps over the copper rooftops.">>;
+phase_flavor(true, dawn) -> <<"It's dawn. The town was already up.">>;
 phase_flavor(true, day) -> <<>>;
-phase_flavor(true, dusk) -> <<"Warm amber twilight stretches long shadows across the stone.">>;
-phase_flavor(true, night) -> <<"Night settles over the Switchyard; phosphor lamps halo the dark.">>;
+phase_flavor(true, dusk) -> <<"It's dusk, and everyone's shadow is leaving without them.">>;
+phase_flavor(true, night) -> <<"It's night. Nothing closes.">>;
 phase_flavor(false, _) -> <<>>.
 
-gravity_flavor(low_g) -> <<"Loose dust motes drift lazily upward in the buoyant air.">>;
-gravity_flavor(heavy_g) -> <<"Heavy gravity presses down with a palpable, iron hush.">>;
+gravity_flavor(low_g) -> <<"The dust is falling up.">>;
+gravity_flavor(heavy_g) -> <<"Gravity is heavy today. Even the dust looks tired.">>;
 gravity_flavor(_) -> <<>>.
 
 -spec volumes() -> [#{id := pos_integer(), title := binary(), body := binary()}].
@@ -735,17 +639,17 @@ volumes() ->
         #{
             id => 1,
             title => <<"On the Switch That Refused to Sleep">>,
-            body => <<"Long before the Hearth was lit, the builders forged a telephone switch meant to route voices without ever powering down. When a line broke, only that line was stitched back; the rest of the exchange never blinked. The Switchyard stands on that same vow: let faults fail loudly, isolate every region, and keep the uptime clock climbing.">>
+            body => <<"They built a telephone exchange and told it never to stop. It broke all the time. Lines dropped, relays stuck, a squirrel got in. But each time only the broken part was thrown out and a fresh one put in, and nobody else's call so much as crackled. Then the phones went away, and nobody remembered to tell the exchange. It's still here, and still on. Over the years the quiet filled up with a tavern.">>
         },
         #{
             id => 2,
             title => <<"The Law of Two Versions">>,
-            body => <<"The BEAM holds at most two instances of any module: current and old. Fully qualified calls always step into current code; local calls stay where they began. If a third version loads while any soul lingers in old code, the old code is brutally purged and the lingerer perishes. That is why every law in the Law Hall is stateless, why no process stores a law fun, and why every upgrade checks soft_purge first and refuses rather than kills.">>
+            body => <<"Of any module there may be two versions: current and old. Call it by its full name and you get the current one. Stay in the middle of the old one and you may finish what you were doing. But if a third version arrives while you're still in there, the oldest is swept out with you in it. So laws here remember nothing, nobody keeps one in a pocket, and every upgrade knocks first and goes away if someone answers. (Margin note, different ink: it's still the politest way anyone has ever tried to kill me.)">>
         },
         #{
             id => 3,
             title => <<"Field Notes on the Furnace Dragon">>,
-            body => <<"First entry, Archivist Wren: Today a bold traveler struck Vaelith down in the Furnace Crown. Before the smoke cleared, the Cinder Vaults supervisor knitted her scales back from green static at incarnation #2. She remembered the blade, folded her wings, and asked what version law_combat had reached. Remember: when she inhales phosphor fire, brace or flee - or bring a Harmonic Key from Tinkerer Vex to earn the Signet of Uptime in peace.">>
+            body => <<"By Archivist Wren. Entry 1: A traveler went down to beat Vaelith, and did. I missed it. I was writing the date. Entry 2: She's back. Same dragon, new number, no memory of the fight, already lying down. Entry 3: The traveler is telling the whole tavern about it. Entry 4, advice: when she breathes in, brace. Or get a Harmonic Key from Tinkerer Vex and take her that. Entry 5: Someone should ask what the key opens. Entry 6: Someone should ask her how she is. Entry 7: I've been very busy.">>
         }
     ].
 
@@ -889,14 +793,14 @@ help_text(<<"quests">>) ->
     <<
       "QUESTS\r\n"
       "------\r\n"
-      "1. The Barkeep's Delivery (Tavern Quest): Talk to Mara in Hearth Tavern,\r\n"
-      "   light a brass lantern, fetch the Resonant Coil from the Sunken Cistern,\r\n"
-      "   and give it to Tinkerer Vex to forge the Harmonic Key.\r\n"
-      "2. Witness the Seam: Talk to Archivist Wren in the Law Hall, then witness\r\n"
-      "   a live supervisor reconstruction (try 'poke golem' in Tinker's Workshop)\r\n"
-      "   or a live law upgrade, and report back to Wren.\r\n"
-      "3. The Furnace Crown: Descend into the Cinder Vaults and face Vaelith the\r\n"
-      "   Old Dragon by combat or by presenting the Harmonic Key.\r\n"
+      "1. The Barkeep's Delivery (Tavern Quest): something under Mara's tavern\r\n"
+      "   hums. Talk to her, light a lantern, get the Resonant Coil from the\r\n"
+      "   Sunken Cistern, and give it to Tinkerer Vex. He makes a key out of it.\r\n"
+      "2. Witness the Seam: Archivist Wren has recorded every crash and seen none.\r\n"
+      "   Talk to her in the Law Hall, see one yourself ('poke golem' in the\r\n"
+      "   Tinker's Workshop) or see a law change, and go back and tell her.\r\n"
+      "3. The Furnace Crown: take the key down to Vaelith, the Old Dragon, and\r\n"
+      "   give it to her. Or fight her. Or ask her what it opens.\r\n"
       "Type 'quests' to check your current progress.\r\n"
     >>;
 help_text(<<>>) ->

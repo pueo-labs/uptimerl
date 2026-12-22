@@ -13,6 +13,7 @@
     attack/5,
     poke/2,
     poke_crash/1,
+    switch_off/2,
     tick/1,
     info/1,
     find_in_room/2,
@@ -37,6 +38,9 @@
 %% At most three mobs share a region, and the tightest budget is six restarts in thirty
 %% seconds, so each may restart at most twice in that time.
 -define(REST_MS, 20000).
+-define(REMEMBERED, 200).
+%% Ticks between one resident's small doings.
+-define(BUSINESS_TICKS, 12).
 
 -spec start_link(map()) -> {ok, pid()} | {error, term()}.
 start_link(Spec) ->
@@ -69,7 +73,7 @@ called(RoomId, Name) ->
 %% The first one here with something to say about any of these words.
 -spec who_knows(atom(), [binary()]) -> {ok, atom(), binary()} | error.
 who_knows(RoomId, Words) ->
-    Known = [{MobId, T} || {MobId, _} <- uptimerl_room:mobs_here(RoomId), T <- uptimerl_world_data:npc_topics(MobId), lists:member(T, Words)],
+    Known = [{MobId, T} || {MobId, _} <- uptimerl_room:mobs_here(RoomId), T <- uptimerl_story:topics(MobId), lists:member(T, Words)],
     case Known of
         [{MobId, Topic} | _] -> {ok, MobId, Topic};
         [] -> error
@@ -119,6 +123,11 @@ attack(MobId, PlayerName, AttackPower, Armor, Opts) ->
 poke(MobId, PlayerName) ->
     call_mob(MobId, {poke, PlayerName}).
 
+%% Turns the off switch that is wired through the dragon. Her process really stops.
+-spec switch_off(atom(), binary()) -> ok | {error, term()}.
+switch_off(MobId, PlayerName) ->
+    call_mob(MobId, {switch_off, PlayerName}).
+
 -spec poke_crash(atom()) -> ok | {error, term()}.
 poke_crash(MobId) ->
     case uptimerl_registry:lookup_mob(MobId) of
@@ -163,6 +172,7 @@ init(Spec) ->
         true -> ok = uptimerl_room:mob_enter_silent(Home, Id, Name);
         false -> ok = uptimerl_room:mob_enter(Home, Id, Name)
     end,
+    ok = overheard(Home, case Restarted of true -> uptimerl_story:returned(Id, Incarnation); false -> none end),
     InitState =
         case maps:get(role, Spec) of
             dragon -> slumbering;
@@ -208,8 +218,7 @@ patrolling(cast, tick, #{patrol := [_, _ | _] = Route, room := CurRoom, id := Id
     ok = uptimerl_registry:update_mob_room(Id, NextRoom),
     ok = uptimerl_room:mob_leave(CurRoom, Id),
     ok = uptimerl_room:mob_enter(NextRoom, Id, Name),
-    maybe_patrol_bark(Data#{room := NextRoom}),
-    {keep_state, Data#{room := NextRoom}};
+    {keep_state, small_business(Data#{room := NextRoom})};
 patrolling(EventType, EventContent, Data) ->
     handle_common(patrolling, EventType, EventContent, Data).
 
@@ -236,19 +245,13 @@ roused(EventType, EventContent, Data) ->
 
 breathing(enter, _OldState, #{room := Room} = _Data) ->
     ok = uptimerl_room:broadcast(Room,
-        <<"Vaelith inhales a blinding lungful of green-amber phosphor fire! ('brace' or 'flee'!)">>),
+        <<"Vaelith breathes in, and the whole room leans toward her. You have a moment. ('brace' or 'flee'!)">>),
     keep_state_and_data;
 breathing(EventType, EventContent, Data) ->
     handle_common(breathing, EventType, EventContent, Data).
 
 yielding(enter, _OldState, _Data) ->
     keep_state_and_data;
-yielding({call, From}, {talk, _PlayerName, _QuestCtx}, #{incarnation := Inc} = Data) ->
-    Msg = iolist_to_binary(io_lib:format(
-        "Vaelith inclines her brass-horned head. 'Peace endures between us, Keeper. I have stood through ~p incarnation(s) and watched the Loom hold firm.'",
-        [Inc]
-    )),
-    {keep_state, Data, [{reply, From, {ok, Msg, #{}}}]};
 yielding(EventType, EventContent, Data) ->
     handle_common(yielding, EventType, EventContent, Data).
 
@@ -261,7 +264,7 @@ handle_common(StateName, {call, From}, info, Data) ->
         hp => maps:get(hp, Data),
         max_hp => maps:get(max_hp, Data),
         incarnation => maps:get(incarnation, Data),
-        desc => maps:get(desc, Data),
+        desc => described(Data),
         schema_vsn => maps:get(schema_vsn, Data)
     },
     {keep_state, Data, [{reply, From, {ok, Info}}]};
@@ -271,15 +274,16 @@ handle_common(_StateName, {call, From}, {talk, PlayerName, QuestCtx}, Data) ->
     {keep_state, NextData, [{reply, From, Reply}]};
 
 handle_common(_StateName, {call, From}, {ask, Topic}, #{id := Id} = Data) ->
-    Reply = uptimerl_world_data:ask_npc(Id, Topic),
+    Reply = uptimerl_story:ask(Id, Topic),
     {keep_state, Data, [{reply, From, Reply}]};
 
 handle_common(_StateName, {call, From}, {give, PlayerName, ItemId}, #{role := tinker, room := Room} = Data) ->
     case ItemId of
         resonant_coil ->
             ok = uptimerl_room:broadcast(Room,
-                <<"Tinkerer Vex sparks his brass lathe and tunes the Resonant Coil into a gleaming Harmonic Key!">>),
-            Msg = <<"Vex beams: 'Fine salvage, ", PlayerName/binary, "! Take this Harmonic Key. Vaelith in the Furnace Crown will hear its chime.'">>,
+                <<"Vex drops the Resonant Coil into a mold and hits it twice. The humming stops. Somewhere above you, a barkeep sits down.">>),
+            Msg = <<"'One Harmonic Key, ", PlayerName/binary, ",' says Vex. It's stamped OFF. 'That's the maker,' he says. You ask who the maker is. 'Me.' "
+                    "He turns it over, and back. 'Take it to Vaelith in the Furnace Crown. She collects them.'">>,
             {keep_state, Data, [{reply, From, {ok, Msg, #{grant_item => harmonic_key, quest_complete => tavern}}}]};
         _ ->
             {keep_state, Data, [{reply, From, {error, not_interested}}]}
@@ -289,15 +293,17 @@ handle_common(_StateName, {call, From}, {give, PlayerName, ItemId}, #{role := dr
     case ItemId of
         harmonic_key ->
             ok = uptimerl_room:broadcast(Room, iolist_to_binary(io_lib:format(
-                "The Harmonic Key rings clear across the Furnace Crown. Vaelith (incarnation #~p) folds her wings in respect.",
-                [Inc]
+                "Vaelith (incarnation #~p) takes the Harmonic Key from ~s and drops it in a drawer. It lands on a great many other keys.",
+                [Inc, PlayerName]
             ))),
-            ok = uptimerl_chronicle:record_event(<<PlayerName/binary, " appeased Vaelith with the Harmonic Key and earned the Signet of Uptime.">>),
-            Msg = <<"Vaelith lowers her head: 'Well struck, ", PlayerName/binary, ". You brought harmony instead of steel. Wear the Signet of Uptime as Keeper of the Loom.'">>,
+            ok = uptimerl_chronicle:record_event(<<PlayerName/binary, " had the off switch and gave it to Vaelith.">>),
+            Msg = <<"'That was the off switch, ", PlayerName/binary, ",' says Vaelith. 'For everything. Vex never asked, and Mara would have used it.' She shuts the drawer. "
+                    "'You carried it all the way down here and gave it up. That's the whole job. The town is still on because people keep doing that.' "
+                    "She hands you the Signet of Uptime. 'Keeper of the Loom. There's no pay.'">>,
             {next_state, yielding, Data, [{reply, From, {ok, Msg, #{
                 grant_item => signet_of_uptime,
                 quest_complete => crown,
-                grant_title => <<"Keeper of the Loom">>
+                grant_title => uptimerl_story:title(keeper)
             }}}]};
         _ ->
             {keep_state, Data, [{reply, From, {error, not_interested}}]}
@@ -344,23 +350,31 @@ handle_common(StateName, {call, From}, {attack, PlayerName, AttackPower, PlayerA
 handle_common(_StateName, {call, From}, {poke, PlayerName}, #{role := golem, room := Room} = Data) ->
     case resting(Data) of
         true ->
-            {keep_state, Data, [{reply, From, {ok, <<"The Paradox Golem is still knitting itself together. Give it a moment.">>}}]};
+            {keep_state, Data, [{reply, From, {ok, <<"The Paradox Golem is still being put together. It waves with the arm it has. Give it a moment.">>}}]};
         false ->
             poke_golem(From, PlayerName, Room)
     end;
 
 handle_common(_StateName, {call, From}, {poke, _PlayerName}, #{name := Name} = Data) ->
-    {keep_state, Data, [{reply, From, {ok, <<Name/binary, " gives you a puzzled look.">>}}]};
+    {keep_state, Data, [{reply, From, {ok, <<Name/binary, " looks at your finger, and then at you.">>}}]};
+
+handle_common(_StateName, {call, From}, {switch_off, PlayerName}, #{role := dragon} = Data) ->
+    case resting(Data) of
+        true -> {keep_state, Data, [{reply, From, {error, resting}}]};
+        false -> {stop_and_reply, {switched_off_by, PlayerName}, [{reply, From, ok}], Data}
+    end;
+handle_common(_StateName, {call, From}, {switch_off, _PlayerName}, Data) ->
+    {keep_state, Data, [{reply, From, {error, no_switch}}]};
 
 handle_common(_StateName, cast, deliberate_crash, #{name := Name, room := Room}) ->
     ok = uptimerl_room:broadcast(Room, <<Name/binary, " shudders with an injected fault!">>),
     trigger_paradox();
 
 handle_common(_StateName, cast, tick, Data) ->
-    {keep_state, Data};
+    {keep_state, small_business(Data)};
 
 handle_common(_StateName, info, {law_upgraded, Mod, NewVsn, Profile}, Data) ->
-    maybe_react_to_law(Mod, NewVsn, Profile, Data),
+    ok = overheard(maps:get(room, Data), uptimerl_story:law_changed(maps:get(id, Data), Mod, NewVsn, Profile)),
     {keep_state, Data};
 
 handle_common(_StateName, _EventType, _EventContent, Data) ->
@@ -383,36 +397,29 @@ code_change(_OldVsn, StateName, #{schema_vsn := 1} = Data, v2) ->
 code_change(_OldVsn, StateName, Data, _Extra) ->
     {ok, StateName, Data}.
 
-handle_talk(PlayerName, QuestCtx, #{role := archivist} = Data) ->
-    SeamDone = maps:get(seam, QuestCtx, not_started),
-    Witnessed = maps:get(witnessed_seam, QuestCtx, false),
-    case {SeamDone, Witnessed} of
-        {completed, _} ->
-            {{ok, <<"Archivist Wren smiles: 'Your observation is sealed in the Law Hall forever.'">>, #{}}, Data};
-        {_, true} ->
-            Msg = <<"Archivist Wren gasps with delight: 'You saw the Loom stitch reality live, ", PlayerName/binary, "! Accept this Uptime Scroll for the record.'">>,
-            {{ok, Msg, #{grant_item => uptime_scroll, quest_complete => seam}}, Data};
-        {_, false} ->
-            Msg = maps:get(greeting, Data),
-            {{ok, Msg, #{quest_start => seam}}, Data}
-    end;
-handle_talk(_PlayerName, QuestCtx, #{role := merchant} = Data) ->
-    case maps:get(tavern, QuestCtx, not_started) of
-        not_started ->
-            {{ok, maps:get(greeting, Data), #{quest_start => tavern}}, Data};
-        active ->
-            {{ok, <<"Mara leans on the bar: 'Buy and light a brass lantern, head down from Clockwork Alley into the Sunken Cistern, get the Resonant Coil, and give it to Tinkerer Vex.'">>, #{}}, Data};
-        completed ->
-            {{ok, <<"Mara raises a mug: 'Heard Vex forged your Harmonic Key! Good luck in the Cinder Vaults.'">>, #{}}, Data}
-    end;
-handle_talk(_PlayerName, _QuestCtx, #{role := dragon, incarnation := Inc} = Data) ->
-    Msg = iolist_to_binary(io_lib:format(
-        "Vaelith opens one amber eye (incarnation #~p). 'The Kiln endures. Present a Harmonic Key if you seek peace, or strike if you wish to test law_combat v~p.'",
-        [Inc, law_combat:vsn()]
-    )),
-    {{ok, Msg, #{quest_start => crown}}, Data};
-handle_talk(_PlayerName, _QuestCtx, Data) ->
-    {{ok, maps:get(greeting, Data), #{}}, Data}.
+%% What talking does is decided here. What is said is in uptimerl_story.
+handle_talk(PlayerName, QuestCtx, #{id := Id, incarnation := Inc} = Data0) ->
+    {Visits, Data} = met(PlayerName, Data0),
+    Defaults = #{tavern => not_started, seam => not_started, crown => not_started, witnessed_seam => false,
+                 deeds => [], title => <<>>, has_key => false, has_coil => false},
+    Facts = maps:merge(Defaults, QuestCtx),
+    Said = uptimerl_story:talk(Id, Facts#{player => PlayerName, visits => Visits, incarnation => Inc}),
+    {{ok, Said, talk_rewards(maps:get(role, Data), Facts)}, Data}.
+
+talk_rewards(archivist, #{seam := completed}) -> #{};
+talk_rewards(archivist, #{witnessed_seam := true}) -> #{grant_item => uptime_scroll, quest_complete => seam};
+talk_rewards(archivist, _) -> #{quest_start => seam};
+talk_rewards(merchant, #{tavern := not_started}) -> #{quest_start => tavern};
+talk_rewards(dragon, #{crown := not_started}) -> #{quest_start => crown};
+talk_rewards(_, _) -> #{}.
+
+%% How often this player has talked to this process. A world that never stops
+%% meets a great many names, so it starts afresh when the list is long.
+met(PlayerName, Data) ->
+    Met0 = maps:get(met, Data, #{}),
+    Met = case map_size(Met0) >= ?REMEMBERED andalso not is_map_key(PlayerName, Met0) of true -> #{}; false -> Met0 end,
+    Visits = maps:get(PlayerName, Met, 0) + 1,
+    {Visits, Data#{met => Met#{PlayerName => Visits}}}.
 
 handle_attack(StateName, From, PlayerName, AttackPower, PlayerArmor, Opts, Data) ->
     #{
@@ -447,15 +454,15 @@ handle_attack(StateName, From, PlayerName, AttackPower, PlayerArmor, Opts, Data)
                         <<" Drops: ", LName/binary, ".">>
                 end,
             Msg = iolist_to_binary(io_lib:format(
-                "You land a decisive ~p (~p dmg) on ~s! It shatters into sparks.~s [law_combat v~p]",
-                [Outcome, Dmg, Name, LootMsg, law_combat:vsn()]
+                "You land a decisive ~p (~p dmg) on ~s!~s~s [law_combat v~p]",
+                [Outcome, Dmg, Name, spaced(uptimerl_story:last_words(maps:get(id, Data))), LootMsg, law_combat:vsn()]
             )),
             ok = uptimerl_room:broadcast(Room, <<PlayerName/binary, " defeats ", Name/binary, "!">>),
             Extra =
                 case Role of
                     dragon ->
-                        ok = uptimerl_chronicle:record_event(<<PlayerName/binary, " defeated Vaelith (incarnation #", (integer_to_binary(Inc))/binary, ") in combat!">>),
-                        #{quest_complete => crown, grant_title => <<"Keeper of the Loom">>, grant_item => signet_of_uptime};
+                        ok = uptimerl_chronicle:record_event(<<PlayerName/binary, " beat Vaelith (incarnation #", (integer_to_binary(Inc))/binary, "). She was back almost at once.">>),
+                        #{quest_complete => crown, grant_title => uptimerl_story:title(keeper), grant_item => signet_of_uptime};
                     _ ->
                         #{}
                 end,
@@ -472,7 +479,7 @@ handle_attack(StateName, From, PlayerName, AttackPower, PlayerArmor, Opts, Data)
             {RawRetDmg, RetKind} =
                 case {Role, StateName} of
                     {dragon, breathing} ->
-                        {uptimerl_law:call(law_combat, dragon_breath_damage, [PlayerArmor]), <<"unleashes phosphor breath">>};
+                        {uptimerl_law:call(law_combat, dragon_breath_damage, [PlayerArmor]), <<"breathes out: fire,">>};
                     _ ->
                         RetRoll = (erlang:unique_integer([positive]) rem 20) + 1,
                         {_ROut, RDmg} = uptimerl_law:call(law_combat, resolve_strike, [MobAtk, PlayerArmor, RetRoll, Turn]),
@@ -494,11 +501,11 @@ handle_attack(StateName, From, PlayerName, AttackPower, PlayerArmor, Opts, Data)
                     false -> <<>>
                 end,
             Msg = iolist_to_binary(io_lib:format(
-                "You ~s ~s (~p, ~p dmg; ~p/~p HP left).~s ~s ~s for ~p dmg!~s [law_combat v~p]",
+                "You ~s ~s (~p, ~p dmg; ~p/~p HP left).~s ~s ~s for ~p dmg!~s~s [law_combat v~p]",
                 [
                     case IsFeint of true -> "feint against"; false -> "strike" end,
                     Name, Outcome, Dmg, NewHp, maps:get(max_hp, Data),
-                    FeintNote, Name, RetKind, RetaliationDmg, BraceNote, law_combat:vsn()
+                    FeintNote, Name, RetKind, RetaliationDmg, BraceNote, spaced(heckle(Role, Turn)), law_combat:vsn()
                 ]
             )),
             Reply = {ok, #{
@@ -524,41 +531,30 @@ next_patrol_room(Cur, Route) ->
         _ -> hd(Route)
     end.
 
-maybe_patrol_bark(#{id := brass_automaton, room := Room}) ->
-    Msg = iolist_to_binary(io_lib:format(
-        "Brass Automaton chimes: 'Weather ~p (law_weather v~p). Gravity ~p (law_gravity v~p).'",
-        [law_weather:condition(), law_weather:vsn(), law_gravity:profile(), law_gravity:vsn()]
-    )),
-    ok = uptimerl_room:broadcast(Room, Msg);
-maybe_patrol_bark(_) ->
-    ok.
+%% Every other exchange, or it stops being funny.
+heckle(hostile, Turn) when Turn rem 2 =:= 1 -> uptimerl_story:heckle(Turn div 2);
+heckle(_, _) -> none.
 
-maybe_react_to_law(law_economy, NewVsn, Profile, #{role := merchant, room := Room}) ->
-    Msg = iolist_to_binary(io_lib:format(
-        "Mara flips the chalkboard behind the bar: 'Economy shifted to v~p (~p) - new tab prices live!'",
-        [NewVsn, Profile]
-    )),
-    ok = uptimerl_room:broadcast(Room, Msg);
-maybe_react_to_law(Mod, NewVsn, Profile, #{role := archivist, room := Room}) ->
-    Msg = iolist_to_binary(io_lib:format(
-        "Archivist Wren taps the brass pedestal: '~p v~p (~p) etched cleanly without dropping a soul.'",
-        [Mod, NewVsn, Profile]
-    )),
-    ok = uptimerl_room:broadcast(Room, Msg);
-maybe_react_to_law(law_gravity, NewVsn, Profile, #{role := tinker, room := Room}) ->
-    Msg = iolist_to_binary(io_lib:format(
-        "Tinkerer Vex grabs a floating wrench: 'Whoa! Gravity v~p (~p) just kicked in!'",
-        [NewVsn, Profile]
-    )),
-    ok = uptimerl_room:broadcast(Room, Msg);
-maybe_react_to_law(law_combat, NewVsn, Profile, #{role := dragon, room := Room}) ->
-    Msg = iolist_to_binary(io_lib:format(
-        "Vaelith exhales a curl of green embers: 'Combat law v~p (~p)... interesting.'",
-        [NewVsn, Profile]
-    )),
-    ok = uptimerl_room:broadcast(Room, Msg);
-maybe_react_to_law(_, _, _, _) ->
-    ok.
+spaced(none) -> <<>>;
+spaced(Line) -> <<" ", Line/binary>>.
+
+overheard(_Room, none) -> ok;
+overheard(Room, Line) -> uptimerl_room:broadcast(Room, Line).
+
+small_business(#{id := Id, room := Room} = Data) ->
+    Ticks = maps:get(ticks, Data, 0) + 1,
+    case Ticks rem ?BUSINESS_TICKS of
+        0 -> ok = overheard(Room, uptimerl_story:idle(Id, Ticks div ?BUSINESS_TICKS));
+        _ -> ok
+    end,
+    Data#{ticks => Ticks}.
+
+%% Read from the world data each time, so a live upgrade reaches everyone at once.
+described(#{id := Id, desc := Desc}) ->
+    case uptimerl_world_data:mob_spec(Id) of
+        {ok, #{desc := Current}} -> Current;
+        error -> Desc
+    end.
 
 %% Players restart a mob by defeating or poking it. Without a rest in between,
 %% one player could use up the region's restart budget, then the world's, and
@@ -569,8 +565,8 @@ resting(Data) ->
 -spec poke_golem(gen_statem:from(), binary(), atom()) -> no_return().
 poke_golem(From, PlayerName, Room) ->
     ok = uptimerl_room:broadcast(Room,
-        <<PlayerName/binary, " pokes the Paradox Golem! Its brass dial spins toward 1 div 0...">>),
-    gen_statem:reply(From, {ok, <<"The Paradox Golem sparks violently: 'COMPUTING 1 DIV 0...' ">>}),
+        <<PlayerName/binary, " pokes the Paradox Golem. It starts on 1 div 0 with enormous confidence.">>),
+    gen_statem:reply(From, {ok, <<"'FINALLY,' says the Paradox Golem. 'ONE DIVIDED BY ZERO. EASY. IT IS'">>}),
     %% Deliberate genuine BEAM arithmetic exception so the Foundry supervisor reconstructs it!
     trigger_paradox().
 

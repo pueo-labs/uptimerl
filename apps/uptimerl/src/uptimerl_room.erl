@@ -458,7 +458,7 @@ build_view(State, HasLight) ->
         id => maps:get(id, State),
         region => maps:get(region, State),
         title => maps:get(title, State),
-        desc => maps:get(desc, State),
+        desc => described(State),
         exits => maps:get(exits, State),
         fixtures => maps:get(fixtures, State),
         items => Items,
@@ -468,6 +468,13 @@ build_view(State, HasLight) ->
         dark => IsDark,
         incarnation => maps:get(incarnation, State)
     }.
+
+%% Read from the world data each time, so a live upgrade reaches every room at once.
+described(#{id := Id, desc := Desc}) ->
+    case uptimerl_world_data:room_spec(Id) of
+        {ok, #{desc := Current}} -> Current;
+        error -> Desc
+    end.
 
 format_mob_presence(MobId, MobName) ->
     Inc = uptimerl_chronicle:incarnation(mob, MobId),

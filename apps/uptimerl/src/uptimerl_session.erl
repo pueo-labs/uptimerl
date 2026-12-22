@@ -13,6 +13,7 @@
 -define(LOGIN_MS, 60000).
 -define(NAME_PROMPT, "Enter your name (1-20 letters, digits, _ or -): ").
 -define(INVITE_PROMPT, "This world is invite-only.\r\nInvitation code: ").
+-define(EXPLAIN_MS, 400).
 -define(JOURNAL_KEYS, [title, quests, deeds, notes, aliases, coins, theme, mode, hud, brief]).
 
 -export([start_link/2, activate/1]).
@@ -292,13 +293,17 @@ on_info({leader_moved, LeaderName, Dir, DestRoom}, #{phase := playing, following
 
 on_info({seam_witnessed, mob, paradox_golem, Num}, #{phase := playing, room := tinker_workshop, walk := Walk} = State)
         when Walk =:= going; Walk =:= shown ->
+    %% The new golem speaks first, and then somebody explains.
+    _ = erlang:send_after(?EXPLAIN_MS, self(), {explain_restart, Num}),
+    {noreply, grant_deed(seam_witness, State#{witnessed_seam := true, walk := done})};
+on_info({explain_restart, Num}, #{phase := playing} = State) ->
     Told = <<"Hint: That was real. The golem's process crashed, and the supervisor watching it started a new one, its number ",
         (integer_to_binary(Num))/binary, ". You, your connection and everything else kept running. "
         "Type 'loom' to see every process here, or 'hint' for a quest.">>,
     send_raw(State, "\r\n"),
     send_line(State, accent, Told),
     send_raw(State, prompt(State)),
-    {noreply, grant_deed(seam_witness, State#{witnessed_seam := true, walk := done})};
+    {noreply, State};
 on_info({seam_witnessed, _Kind, _Id, _Num}, #{phase := playing} = State) ->
     {noreply, grant_deed(seam_witness, State#{witnessed_seam := true})};
 
@@ -612,7 +617,7 @@ exec_cmd(empty, State) ->
     {continue, State};
 
 exec_cmd(quit, #{name := Name} = State) ->
-    send_line(State, accent, <<"Goodbye, ", Name/binary, ". Your session exits normally and will not be restarted.">>),
+    send_line(State, accent, <<"Goodbye, ", Name/binary, ". Your session exits normally and will not be restarted. Mara watches you leave a place, just like that.">>),
     {stop, normal, State};
 
 exec_cmd({look, <<>>}, State) ->
@@ -1413,6 +1418,11 @@ exec_cmd({use, Query}, #{inventory := Inv, hp := Hp, max_hp := MaxHp, lantern_fu
                     send_line(State, accent, iolist_to_binary(io_lib:format(
                         "You pour ~s into your brass lantern (fuel now ~p).", [IName, NewFuel]))),
                     {continue, State#{inventory := RestInv, lantern_fuel := NewFuel}};
+                {ok, #{id := harmonic_key}} when map_get(room, State) =:= dragon_lair ->
+                    exec_cmd({turn, <<"key">>}, State);
+                {ok, #{id := harmonic_key}} ->
+                    send_line(State, dim, <<"It doesn't fit anything here. Vaelith, down in the Furnace Crown, knows what it opens.">>),
+                    {continue, State};
                 _ ->
                     send_line(State, dim, <<"You cannot use that directly.">>),
                     {continue, State}
@@ -1519,7 +1529,7 @@ exec_cmd({turn, Target}, #{room := sunken_cistern, name := Name} = State) ->
                     case uptimerl:open_loom_sanctum() of
                         ok ->
                             ok = uptimerl_chronicle:record_event(<<Name/binary, " turned the Whispering Valve, spawning loom_sanctum live under foundry.">>),
-                            send_line(State, title, <<"With a groan of ancient brass, the Whispering Valve unlocks! A brand-new supervised room (loom_sanctum) spins up to the north!">>),
+                            send_line(State, title, <<"The wheel turns. There is now a room to the north (loom_sanctum, newly started and supervised). There wasn't one before. The wall would like it known that it's as surprised as you are.">>),
                             {continue, grant_deed(valve_opener, State)};
                         {error, _} ->
                             send_line(State, alert, <<"The valve shudders and sticks. Try 'turn valve' again in a moment.">>),
@@ -1530,18 +1540,29 @@ exec_cmd({turn, Target}, #{room := sunken_cistern, name := Name} = State) ->
             send_line(State, dim, <<"Turn what? Try 'turn valve'.">>),
             {continue, State}
     end;
+exec_cmd({turn, Target}, #{room := dragon_lair} = State) ->
+    case string:find(string:lowercase(Target), <<"key">>) of
+        nomatch ->
+            send_line(State, dim, <<"Turn what? There's a lock here that takes a Harmonic Key. Type 'turn key' if you mean it.">>),
+            {continue, State};
+        _ ->
+            turn_the_key(State)
+    end;
 exec_cmd({turn, _Target}, State) ->
-    send_line(State, dim, <<"There is no valve to turn here. Explore the Sunken Cistern.">>),
+    send_line(State, dim, <<"There is nothing to turn here. There's a valve in the Sunken Cistern, and a lock in the Furnace Crown.">>),
     {continue, State};
 
 exec_cmd({talk, Target}, #{room := Room, name := Name, quests := Q, witnessed_seam := Witnessed} = State) ->
     case uptimerl_mob:find_in_room(Room, Target) of
         {ok, MobId} ->
-            Ctx = Q#{witnessed_seam => Witnessed},
+            Ctx = Q#{
+                witnessed_seam => Witnessed, deeds => maps:get(deeds, State), title => maps:get(title, State),
+                has_key => has_item(harmonic_key, State), has_coil => has_item(resonant_coil, State)
+            },
             case uptimerl_mob:talk(MobId, Name, Ctx) of
                 {ok, Reply, Rewards} ->
                     send_line(State, normal, Reply),
-                    case uptimerl_world_data:npc_topics(MobId) of
+                    case uptimerl_story:topics(MobId) of
                         [] -> ok;
                         Topics ->
                             TopicList = iolist_to_binary(lists:join(<<", ">>, Topics)),
@@ -1549,7 +1570,7 @@ exec_cmd({talk, Target}, #{room := Room, name := Name, quests := Q, witnessed_se
                     end,
                     {continue, apply_rewards(Rewards, State)};
                 {error, Reason} ->
-                    send_line(State, dim, iolist_to_binary(io_lib:format("Unable to speak right now (~p).", [Reason]))),
+                    send_line(State, dim, not_themselves(Reason)),
                     {continue, State}
             end;
         error ->
@@ -1568,7 +1589,7 @@ exec_cmd({ask, Target, Topic}, #{room := Room} = State) ->
                     TopicList = iolist_to_binary(lists:join(<<", ">>, Topics)),
                     send_line(State, dim, <<"They shake their head. Try asking about: ", TopicList/binary>>);
                 {error, Reason} ->
-                    send_line(State, dim, iolist_to_binary(io_lib:format("Unable to ask right now (~p).", [Reason])))
+                    send_line(State, dim, not_themselves(Reason))
             end,
             {continue, State};
         error ->
@@ -1605,10 +1626,10 @@ exec_cmd({give, ItemQuery, TargetQuery}, #{room := Room, name := Name, inventory
                                 end,
                             {continue, State2};
                         {error, not_interested} ->
-                            send_line(State, dim, <<"They politely decline that item.">>),
+                            send_line(State, dim, <<"They look at it, and at you, and give it back.">>),
                             {continue, State};
                         {error, Reason} ->
-                            send_line(State, dim, iolist_to_binary(io_lib:format("Cannot give item right now (~p).", [Reason]))),
+                            send_line(State, dim, not_themselves(Reason)),
                             {continue, State}
                     end
             end
@@ -1735,7 +1756,7 @@ exec_cmd({ring, Target}, #{room := hearth_tavern, name := Name} = State) ->
     case Target =:= <<>> orelse string:find(string:lowercase(Target), <<"bell">>) =/= nomatch of
         true ->
             ok = uptimerl_registry:broadcast_region(switchyard,
-                <<"CLANG! ", Name/binary, " rings the brass Tavern Bell. Its warm chime rolls across the Switchyard.">>),
+                <<"CLANG! ", Name/binary, " rings the Tavern Bell. Everyone looks up. It's not an emergency. It's never an emergency.">>),
             {continue, State};
         false ->
             send_line(State, dim, <<"Ring what?">>),
@@ -1746,7 +1767,7 @@ exec_cmd({ring, _}, State) ->
     {continue, State};
 
 exec_cmd(rest, #{room := hearth_tavern, max_hp := MaxHp} = State) ->
-    send_line(State, accent, <<"You warm your hands by the Hearth. Your vigor is fully restored.">>),
+    send_line(State, accent, <<"You sit down by the hearth, and nobody asks you for anything. Your vigor is fully restored.">>),
     {continue, State#{hp := MaxHp}};
 exec_cmd(rest, #{hp := Hp, max_hp := MaxHp} = State) ->
     NewHp = min(MaxHp, Hp + 5),
@@ -2507,6 +2528,59 @@ notify_followers(FromRoom, LeaderName, Dir, DestRoom) ->
         uptimerl_registry:who()
     ).
 
+not_themselves(mob_reconstructing) -> <<"They are being put back together. Try again in a moment.">>;
+not_themselves(no_such_mob) -> <<"They are being put back together. Try again in a moment.">>;
+not_themselves(Reason) -> iolist_to_binary(io_lib:format("They can't do that right now (~p).", [Reason])).
+
+%% The off switch is real. The dragon's process stops, and the time until her
+%% supervisor has started another is measured, not made up.
+turn_the_key(#{inventory := Inv, name := Name} = State) ->
+    Dragon = uptimerl_registry:lookup_mob(vaelith),
+    case {lists:member(harmonic_key, Inv), Dragon} of
+        {false, _} ->
+            send_line(State, dim, <<"The lock takes a Harmonic Key, and you haven't got one. Tinkerer Vex makes them.">>),
+            {continue, State};
+        {true, error} ->
+            send_line(State, dim, not_themselves(no_such_mob)),
+            {continue, State};
+        {true, {ok, Pid}} ->
+            Ref = erlang:monitor(process, Pid),
+            Start = erlang:monotonic_time(microsecond),
+            case uptimerl_mob:switch_off(vaelith, Name) of
+                ok ->
+                    send_line(State, title, <<"You turn the key marked OFF. The Kiln stops. You hadn't noticed it was humming until now.">>),
+                    receive {'DOWN', Ref, process, Pid, _} -> ok after 1000 -> ok end,
+                    ok = switched_off(back_on(Pid, Start, 1000), Name, State),
+                    {continue, wear_title(uptimerl_story:title(switched_off), State#{inventory := lists:delete(harmonic_key, Inv)})};
+                {error, resting} ->
+                    true = erlang:demonitor(Ref, [flush]),
+                    send_line(State, dim, <<"The lock is still warm. Give it a moment.">>),
+                    {continue, State};
+                {error, Reason} ->
+                    true = erlang:demonitor(Ref, [flush]),
+                    send_line(State, dim, not_themselves(Reason)),
+                    {continue, State}
+            end
+    end.
+
+%% Milliseconds until another process has taken over, rounded up.
+back_on(_Old, _Start, 0) ->
+    still_off;
+back_on(Old, Start, Tries) ->
+    case uptimerl_registry:lookup_mob(vaelith) of
+        {ok, New} when New =/= Old -> {ok, (erlang:monotonic_time(microsecond) - Start) div 1000 + 1};
+        _ -> receive after 1 -> back_on(Old, Start, Tries - 1) end
+    end.
+
+switched_off({ok, Ms}, Name, State) ->
+    Time = integer_to_binary(Ms),
+    send_line(State, normal, <<"It starts again. It was off for less than ", Time/binary, " ms. The key is gone, because it was one of the things you turned off. "
+        "That was a real process, really stopped, and its supervisor really started another.">>),
+    ok = uptimerl_chronicle:record_event(<<Name/binary, " switched the Kiln off. It was back in less than ", Time/binary, " ms.">>),
+    uptimerl_registry:broadcast_all(<<"The Kiln was off for less than ", Time/binary, " ms. ", Name/binary, " is standing next to it, looking at the ceiling.">>);
+switched_off(still_off, _Name, State) ->
+    send_line(State, normal, <<"It hasn't started again yet. This is taking longer than anyone is comfortable with.">>).
+
 consume_ingredients([], Inv) ->
     {ok, Inv};
 consume_ingredients([Ing | Rest], Inv) ->
@@ -2580,7 +2654,7 @@ do_combat_action(Target, IsFeint, #{room := Room, name := Name, hp := Hp, max_hp
                             case relocate(hearth_tavern, State1) of
                                 {ok, _Meta, Moved} ->
                                     State2 = Moved#{hp := MaxHp},
-                                    send_line(State2, alert, <<"You collapse from the blow and wake up beside the warm hearth in Hearth Tavern!">>),
+                                    send_line(State2, alert, <<"You fall over, and wake up beside the hearth in the Hearth Tavern. Mara has put a coaster on you.">>),
                                     ok = show_room(State2),
                                     {continue, State2};
                                 {error, _} ->
@@ -2591,7 +2665,7 @@ do_combat_action(Target, IsFeint, #{room := Room, name := Name, hp := Hp, max_hp
                             {continue, State1}
                     end;
                 {error, resting} ->
-                    send_line(State, dim, <<"The Loom has only just remade them. Give it a moment.">>),
+                    send_line(State, dim, <<"They have only just been put back together. Give it a moment.">>),
                     {continue, State#{braced := false}};
                 {error, Reason} ->
                     send_line(State, dim, iolist_to_binary(io_lib:format("Strike missed (~p).", [Reason]))),
@@ -2723,16 +2797,14 @@ apply_rewards(Rewards, State0) ->
                 State2
         end,
     case maps:find(grant_title, Rewards) of
-        {ok, NewTitle} ->
-            send_line(State3, title, <<"Title earned: ", NewTitle/binary, "!">>),
-            case maps:get(name, State3) of
-                N when is_binary(N) -> ok = uptimerl_registry:update_session_meta(N, #{title => NewTitle});
-                _ -> ok
-            end,
-            State3#{title := NewTitle};
-        error ->
-            State3
+        {ok, NewTitle} -> wear_title(NewTitle, State3);
+        error -> State3
     end.
+
+wear_title(Title, #{name := Name} = State) ->
+    send_line(State, title, <<"Title earned: ", Title/binary, "!">>),
+    ok = uptimerl_registry:update_session_meta(Name, #{title => Title}),
+    State#{title := Title}.
 
 apply_journal(not_found, State) ->
     State;

@@ -20,7 +20,7 @@ Name a time. An always-open world with nobody in it is a poor first visit.
 | `kick <player>` | Removes a player and withdraws their code. A code for several people stays open until you `revoke` it |
 | `revoke <number>` | Withdraws a code and removes everyone who used it |
 
-Any player can `mute <player>` to stop seeing what someone says, and `report <player> <why>` to tell the host. Only hosts may change laws alone. In the Law Hall, any two guests who agree can [vote for a change](law-upgrades.md#players-can-change-a-law-together). To stop that, type `uptimerl:votes(false).` in the server's console. A `kick` also removes the marks that player left, and `erase <number>` removes any single mark.
+Any player can `mute <player>` to stop seeing what someone says, and `report <player> <why>` to tell the host. Only hosts may change laws alone. In the Law Hall, any two guests who agree can [vote for a change](law-upgrades.md#players-can-change-a-law-together). To stop that, type `uptimerl:votes(false).` in the server's console. A `kick` also removes the [marks](operations.md#saving-off-by-default) that player left on this visit, and `erase <number>` removes any single mark.
 
 ## After
 

@@ -43,11 +43,11 @@ Limits: this catches crashes and broken promises, not poor taste. A law that is 
 
 ## Players can change a law together
 
-In the Law Hall, `propose gravity low_g` names a preset that ships. Players never supply code or numbers. The room sees what would differ, worked out by running the law in force and the candidate on the same examples, and then has 60 seconds for `vote yes` or `vote no`. Players elsewhere are told once that a vote is open.
+In the Law Hall, `propose gravity low_g` names a preset that ships. Players never supply code or numbers. The room sees what would differ, worked out by running the law in force and the candidate on the same examples, and then has 60 seconds for `vote yes` or `vote no`. Players elsewhere are told that a vote is open, at most once a minute.
 
 - The proposer counts as agreeing. It passes if at least two people agree and they outnumber those against. It closes early once everyone present has voted.
 - Only people still in the hall count. Walking out or disconnecting takes a vote away.
-- A change that passes is the ordinary upgrade above, probation included, and anyone can propose the way back at once. After a proposal that led nowhere, its proposer waits a minute before the next.
+- A change that passes is the ordinary upgrade above, probation included. It stands for a minute (`law_vote_settle_ms`), and then anyone can propose the way back. After a proposal that led nowhere, its proposer waits a minute before the next.
 - Totals are announced; who voted for what is not. The vote lives in memory, is forgotten when it ends, and leaves nothing in the chronicle but the law change itself.
 - In an invite-only world guests may vote, although `attune` is kept for hosts. A host can `withdraw` any proposal. The operator can switch votes off with `uptimerl:votes(false)`, or from the start with `{law_votes, false}`.
 

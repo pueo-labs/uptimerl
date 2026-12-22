@@ -18,6 +18,8 @@ export REBAR_BASE_DIR="$TMP/build"
 (cd "$OLD" && rebar3 release) > "$TMP/build-old.log" 2>&1 || fail "cannot build $FROM"
 OUT="$TMP/build/default/rel/uptimerl"
 cp -r "$OUT" "$TMP/world"
+# rebar3 goes by file times and would keep the old code of an older checkout.
+rm -r "$TMP/build/default/lib"
 (cd "$NEW" && rebar3 release && rebar3 relup -n uptimerl -v "$TO" -u "$FROM" && rebar3 tar -n uptimerl -v "$TO") \
     > "$TMP/build-new.log" 2>&1 || fail "cannot build $TO with upgrade instructions from $FROM"
 unset REBAR_BASE_DIR

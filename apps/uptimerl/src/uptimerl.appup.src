@@ -1,3 +1,3 @@
-%% No upgrade path is claimed until a test upgrades the previous release with
-%% players connected (https://github.com/pueo-labs/uptimerl/issues/12).
+%% 0.4.0 to 0.5.0 needs a restart (docs/releases/0.5.0.md). The next release puts
+%% its instructions here, and CI checks them with players connected.
 {"0.5.0", [], []}.

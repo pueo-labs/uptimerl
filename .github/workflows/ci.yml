@@ -18,6 +18,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - name: Cache Erlang/OTP, rebar3, and Dialyzer PLT
         uses: actions/cache@v6
@@ -90,6 +92,14 @@ jobs:
 
       - name: Run the sample service on this machine
         run: bash deploy/check.sh service _build/default/rel/uptimerl
+
+      - name: Upgrade this release to a made-up next one and back, with players connected
+        run: |
+          bash deploy/next-release.sh "$RUNNER_TEMP/next"
+          bash deploy/check-upgrade.sh . "$RUNNER_TEMP/next"
+
+      - name: Upgrade the last published release, or name the restart
+        run: bash deploy/check-previous.sh
 
   container:
     runs-on: ubuntu-26.04

@@ -7,6 +7,7 @@
     transport_mode/0,
     reload_identity/0,
     invite/3,
+    upgrade_release/1,
     laws/0,
     upgrade_law/1,
     shift_law/2,
@@ -68,6 +69,11 @@ reload_identity() ->
 -spec invite(guest | host, Seats :: pos_integer(), Hours :: pos_integer()) -> {ok, map()} | {error, term()}.
 invite(Role, Seats, Hours) ->
     uptimerl_gate:invite(Role, Seats, Hours).
+
+%% Moves this running installation to another release, or refuses unchanged.
+-spec upgrade_release(string()) -> {ok, map()} | {error, uptimerl_upgrade:refusal()}.
+upgrade_release(Vsn) ->
+    uptimerl_upgrade:install(Vsn).
 
 -spec laws() -> [map()].
 laws() ->

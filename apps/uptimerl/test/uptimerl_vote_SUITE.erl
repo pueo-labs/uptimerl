@@ -23,6 +23,7 @@
     t_refusals_say_what_works/1,
     t_nothing_is_written_down/1,
     t_the_world_is_told_once/1,
+    t_switching_off_outlives_the_config/1,
     t_every_preset_can_be_previewed/1
 ]).
 
@@ -212,6 +213,15 @@ t_the_world_is_told_once(Config) ->
     _ = recv_until(A, <<"Bo proposes">>, 3000),
     say(Elsewhere, <<"zzmarker">>),
     ?assertEqual(nomatch, binary:match(recv_until(Elsewhere, <<"zzmarker">>, 3000), <<"are voting on">>)).
+
+%% A live upgrade reads the settings from the config again.
+t_switching_off_outlives_the_config(_Config) ->
+    ok = uptimerl:votes(false),
+    application:unset_env(uptimerl, law_votes),
+    ?assertNot(uptimerl_vote:enabled()),
+    %% The next start asks the config again.
+    _ = start_world([]),
+    ?assert(uptimerl_vote:enabled()).
 
 t_every_preset_can_be_previewed(_Config) ->
     [begin

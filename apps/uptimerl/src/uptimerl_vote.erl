@@ -27,7 +27,7 @@ start_link() ->
 %% Read for every proposal, so an operator can switch votes off while running.
 -spec enabled() -> boolean().
 enabled() ->
-    application:get_env(uptimerl, law_votes, true).
+    persistent_term:get({uptimerl, law_votes}, application:get_env(uptimerl, law_votes, true)).
 
 %% The caller is the proposer and is counted as agreeing.
 -spec propose(binary(), atom(), atom()) ->

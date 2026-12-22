@@ -17,7 +17,6 @@
     {update, uptimerl_chronicle, {advanced, []}, soft_purge, soft_purge, []},
     {update, uptimerl_law_mgr, {advanced, []}, soft_purge, soft_purge, []},
     {update, uptimerl_sup, static, default, {advanced, []}, soft_purge, soft_purge, []},
-    {apply, {supervisor, restart_child, [uptimerl_sup, uptimerl_memory]}},
     {apply, {supervisor, restart_child, [uptimerl_sup, uptimerl_vote]}},
     {apply, {supervisor, restart_child, [uptimerl_sup, uptimerl_traces]}},
     {load_module, uptimerl_region_sup, soft_purge, soft_purge, []},
@@ -27,6 +26,7 @@
     {load_module, uptimerl_gate, soft_purge, soft_purge, []},
     {load_module, uptimerl_app, soft_purge, soft_purge, []},
     {load_module, uptimerl, soft_purge, soft_purge, []},
+    {apply, {supervisor, restart_child, [uptimerl_sup, uptimerl_memory]}},
     {load_module, uptimerl_cmd, soft_purge, soft_purge, []},
     {update, uptimerl_session, {advanced, []}, soft_purge, soft_purge, []}
  ]}],

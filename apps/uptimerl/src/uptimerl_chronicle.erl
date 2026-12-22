@@ -98,16 +98,19 @@ record_event(Text) ->
     gen_server:call(?MODULE, {event, Text}).
 
 %% Names this run of the world. A restarted chronicle belongs to the same run.
+%% Facts about a run are not application settings: a live upgrade reads those
+%% again from the config, even an upgrade that is refused.
 -spec mark_boot() -> ok.
 mark_boot() ->
-    ok = application:set_env(uptimerl, opened, false),
-    application:set_env(uptimerl, boot, {crypto:strong_rand_bytes(12), erlang:monotonic_time(millisecond)}).
+    _ = persistent_term:erase({uptimerl, opened}),
+    _ = persistent_term:erase({uptimerl, law_votes}),
+    persistent_term:put({uptimerl, boot}, {crypto:strong_rand_bytes(12), erlang:monotonic_time(millisecond)}).
 
 %% Players can join. A start that failed before this never counted as a run, so
 %% nothing about it is written.
 -spec opened() -> ok.
 opened() ->
-    ok = application:set_env(uptimerl, opened, true),
+    ok = persistent_term:put({uptimerl, opened}, true),
     gen_server:cast(?MODULE, opened).
 
 -spec passage_opened(atom()) -> ok.
@@ -189,9 +192,9 @@ init([]) ->
     {ok, remember(Loaded, State)}.
 
 this_run() ->
-    case application:get_env(uptimerl, boot) of
-        {ok, Run} -> Run;
-        undefined -> ok = mark_boot(), this_run()
+    case persistent_term:get({uptimerl, boot}, undefined) of
+        undefined -> ok = mark_boot(), this_run();
+        Run -> Run
     end.
 
 %% Facts about the world as a whole. The rest of its memory is in the state.
@@ -239,7 +242,7 @@ snapshot(#{world := World, law_ledger := Ledger} = State, Clean) ->
 
 %% A failed write is reported once and tried again at the next change.
 save(#{saving := Saving} = State, Clean) when Saving =/= off ->
-    case application:get_env(uptimerl, opened, false) andalso uptimerl_store:save_world(snapshot(State, Clean)) of
+    case persistent_term:get({uptimerl, opened}, false) andalso uptimerl_store:save_world(snapshot(State, Clean)) of
         false ->
             State;
         ok ->
@@ -456,8 +459,8 @@ code_change(_OldVsn, #{boot_ms := BootMs} = State, _Extra) ->
     %% From a release without a memory: this run is where the world begins.
     process_flag(trap_exit, true),
     Boot = crypto:strong_rand_bytes(12),
-    ok = application:set_env(uptimerl, boot, {Boot, BootMs}),
-    ok = application:set_env(uptimerl, opened, true),
+    ok = persistent_term:put({uptimerl, boot}, {Boot, BootMs}),
+    ok = persistent_term:put({uptimerl, opened}, true),
     Age = (erlang:monotonic_time(millisecond) - BootMs) div 1000,
     #{began := Now} = New = new_world(Boot),
     Open = [Id || {Id, _, _} <- uptimerl_registry:all_rooms(), Id =:= loom_sanctum],

@@ -89,6 +89,7 @@ new_fields() ->
         screen_reader => false,
         walk => new,
         saved => undefined,
+        seen => undefined,
         pending => [],
         tokens => float(?COMMAND_BURST),
         refilled_at => Now,
@@ -321,7 +322,8 @@ terminate(Reason, #{transport := Transport, socket := Socket} = State) ->
     end.
 
 leave_world(#{phase := playing, name := Name, room := Room} = State) ->
-    _ = save_player_journal(State),
+    %% On the way out the time counts too.
+    _ = save_player_journal(State, fun erlang:'=:='/2),
     %% When the whole server is failing these may already be gone.
     _ = catch_exit(fun() -> uptimerl_room:leave(Room, Name) end),
     _ = catch_exit(fun() -> uptimerl_registry:unregister_session(Name) end),
@@ -521,9 +523,11 @@ enter_world(Name, Badge, State) ->
     }),
     %% Registration already committed the start room, so a restarting
     %% gate picks this session up from the registry.
+    ok = uptimerl_traces:arrived(),
     _ = uptimerl_room:enter(?START_ROOM, Name, self()),
     State2 = State1#{room := ?START_ROOM, region := switchyard, visited := [?START_ROOM]},
     send_line(State2, accent, <<"Welcome, ", Name/binary, ". New here? Type 'hint' to see something break and be rebuilt. Otherwise 'help', or 'help agents'.">>),
+    ok = while_away(State2),
     ok = show_room(State2, false),
     send_raw(State2, prompt(State2)),
     State2.
@@ -914,6 +918,12 @@ exec_cmd(who, State) ->
     ],
     send_line(State, title, iolist_to_binary(io_lib:format("Connected players (~p):", [length(Players)]))),
     send_raw(State, uptimerl_render:style(normal, Lines, maps:get(theme, State))),
+    case {Players, uptimerl_traces:last_left()} of
+        {[_], Ago} when is_integer(Ago) ->
+            send_line(State, dim, iolist_to_binary(["You are alone here. The last person to leave went ", uptimerl_memory:elapsed(Ago), " ago."]));
+        _ ->
+            ok
+    end,
     {continue, State};
 
 exec_cmd(uptime, State) ->
@@ -1032,6 +1042,46 @@ exec_cmd({attune, LawBin, PresetBin}, #{role := MyRole} = State) ->
             send_line(State, dim, <<"In an invite-only world, only a host may change its laws.">>),
             {continue, State}
     end;
+
+exec_cmd({leave, <<>>}, State) ->
+    send_line(State, dim, <<"To leave the world, type 'quit'. To leave a mark here for whoever comes next: leave <a few words>">>),
+    {continue, State};
+exec_cmd({leave, Text}, #{room := Room, subject := Subject, name := Name} = State) ->
+    case uptimerl_traces:leave(Room, Subject, Text) of
+        {ok, What} ->
+            Hours = application:get_env(uptimerl, mark_hours, 168),
+            Kept = case uptimerl_store:enabled() of true -> " It is saved to disk."; false -> "" end,
+            Old = case What of replaced -> "It takes the place of your earlier one. "; new -> "" end,
+            send_line(State, accent, iolist_to_binary([
+                "You leave a mark. ", Old, "Unlike talk, it stays when you go: up to ", uptimerl_memory:elapsed(Hours * 3600),
+                ", or until newer ones need the place. It carries no name.", Kept, " Type 'erase' to take it back."])),
+            _ = uptimerl_room:broadcast_except(Room, Name, <<Name/binary, " leaves a mark here.">>);
+        {error, Why} ->
+            send_line(State, dim, iolist_to_binary(no_mark(Why)))
+    end,
+    {continue, State};
+
+exec_cmd({erase, Arg}, #{room := Room, subject := Subject, role := Role} = State) ->
+    Here = [Id || #{id := Id} <- uptimerl_traces:here(Room)],
+    Erased =
+        case parse_pos_int(Arg) of
+            {ok, Id} -> uptimerl_traces:erase(Id, Subject, Role);
+            %% Without a number: your own in this room, whoever you are.
+            error when Arg =:= <<>> -> lists:foldl(
+                fun(_, ok) -> ok; (Id, _) -> uptimerl_traces:erase(Id, Subject, guest) end, {error, unknown}, Here);
+            error -> {error, usage}
+        end,
+    Text =
+        case Erased of
+            ok -> <<"The mark is gone.">>;
+            {error, usage} -> <<"Usage: erase, for your mark in this room, or erase <number>.">>;
+            {error, not_yours} when Arg =/= <<>> -> <<"Only whoever left that mark, or a host, can erase it.">>;
+            {error, unavailable} -> <<"That mark could not be erased. Try again in a moment.">>;
+            {error, _} when Arg =:= <<>> -> <<"You have no mark in this room.">>;
+            {error, _} -> <<"There is no mark with that number.">>
+        end,
+    send_line(State, dim, Text),
+    {continue, State};
 
 exec_cmd({propose, Law, Preset}, #{room := archive_hall, name := Name} = State) ->
     Mod = resolve_law_atom(Law),
@@ -1957,6 +2007,79 @@ exec_cmd({unknown, Verb, Suggestions}, State) ->
 
 %% Helpers
 
+no_mark(off) -> "Marks cannot be left in this world.";
+no_mark(too_long) -> "A mark holds 80 characters at most. Say it shorter.";
+no_mark({wait, S}) -> io_lib:format("You can leave another mark in ~p seconds.", [S]);
+no_mark(unavailable) -> "The mark did not hold. Try again in a moment.".
+
+%% Quoted and tagged like speech, because anyone may have written them.
+show_marks([], _State) ->
+    ok;
+show_marks(Marks, #{mode := compact} = State) ->
+    lists:foreach(
+        fun(#{id := Id, text := Text, age_s := Age}) ->
+            send_line(State, dim, iolist_to_binary([io_lib:format("MARK: #~p ~ps ago: ", [Id, Age]), Text]))
+        end,
+        Marks
+    );
+show_marks(Marks, State) ->
+    send_line(State, dim, <<"Left here by visitors:">>),
+    lists:foreach(
+        fun(#{id := Id, text := Text, age_s := Age}) ->
+            send_line(State, normal, iolist_to_binary(["  \"", Text, "\" (mark ", integer_to_binary(Id), ", ", uptimerl_memory:elapsed(Age), " ago)"]))
+        end,
+        Marks
+    ).
+
+%% For the owner of a journal: what changed in the world since they left it.
+%% Compared, not remembered, so it can only say what is still true.
+while_away(#{seen := #{began := Began} = Then, name := Name} = State) ->
+    case place() of
+        #{began := Began} = Now ->
+            case news(Then, Now, Name) of
+                [] ->
+                    ok;
+                News ->
+                    Away = uptimerl_memory:elapsed(max(0, erlang:system_time(second) - maps:get(left, Then))),
+                    send_line(State, title, iolist_to_binary([tag(<<"WORLD: ">>, State), "While you were away, for ", Away, ":"])),
+                    lists:foreach(fun(L) -> send_line(State, normal, iolist_to_binary([tag(<<"WORLD: ">>, State), "  ", L])) end, News)
+            end;
+        _ ->
+            ok
+    end;
+while_away(_) ->
+    ok.
+
+news(Then, Now, Name) ->
+    More = fun(Key) -> maps:get(Key, Now) - maps:get(Key, Then) end,
+    #{laws := OldLaws} = Then,
+    Laws = lists:sort([
+        [string:slice(atom_to_binary(M), 4), " is ", case Old =:= P of true -> "again "; false -> "now " end, atom_to_binary(P)]
+        || M := {V, P} <- maps:get(laws, Now), {ok, {Was, Old}} <- [maps:find(M, OldLaws)], Was =/= V
+    ]),
+    lists:append([
+        [["Laws changed: ", lists:join(", ", Laws), "."] || Laws =/= []],
+        [[times(More(restarts), "room or creature", "rooms or creatures"), " broke and came back."] || More(restarts) > 0],
+        [["The world itself stopped ", times(More(interruptions), "time", "times"), " and went on."] || More(interruptions) > 0],
+        case More(notice) of
+            N when N > 0 ->
+                New = lists:sublist(lists:reverse(uptimerl_chronicle:list_board()), N),
+                About = [ok || #{title := T, body := B} <- New, names([T, " ", B], Name)],
+                [[times(N, "new notice", "new notices"), " on the board", case About of [] -> ""; _ -> ", naming you" end, ". Type 'board'."]];
+            _ ->
+                []
+        end
+    ]).
+
+times(1, One, _) -> ["1 ", One];
+times(N, _, Many) -> [integer_to_binary(N), " ", Many].
+
+names(Text, Name) ->
+    re:run(Text, ["(?<![A-Za-z0-9_-])", Name, "(?![A-Za-z0-9_-])"], [caseless, {capture, none}]) =:= match.
+
+place() ->
+    try uptimerl_chronicle:place() catch exit:_ -> unknown end.
+
 not_proposed(unknown) ->
     <<"Propose which change? Example: propose gravity low_g. 'laws' lists the laws, and 'inspect gravity' the presets of one.">>;
 not_proposed(off) ->
@@ -2089,6 +2212,7 @@ show_room(#{room := Room} = State, UseBrief) ->
                     false -> uptimerl_render:room(View, render_opts(State))
                 end,
             send_raw(State, Rendered),
+            _ = [show_marks(uptimerl_traces:here(Room), State) || not UseBrief],
             ok;
         {error, _} ->
             send_line(State, alert, <<"The room shimmers as the Loom stitches it back together. Try 'look' again.">>),
@@ -2525,19 +2649,28 @@ apply_rewards(Rewards, State0) ->
 apply_journal(not_found, State) ->
     State;
 apply_journal({ok, Journal}, State) ->
-    (maps:merge(State, maps:with(?JOURNAL_KEYS, Journal)))#{saved := Journal}.
+    (maps:merge(State, maps:with([seen | ?JOURNAL_KEYS], Journal)))#{saved := Journal}.
 
 journal(#{name := Name} = State) ->
-    (maps:with(?JOURNAL_KEYS, State))#{name => Name}.
+    Kept = (maps:with(?JOURNAL_KEYS, State))#{name => Name},
+    case {place(), State} of
+        {#{} = Place, _} -> Kept#{seen => Place#{left => erlang:system_time(second)}};
+        {unknown, #{seen := #{} = Seen}} -> Kept#{seen => Seen};
+        {unknown, _} -> Kept
+    end.
 
 %% Writes only when something changed. A failed write is tried again later.
-save_player_journal(#{subject := guest} = State) ->
+save_player_journal(State) ->
+    save_player_journal(State, fun(Journal, Saved) -> untimed(Journal) =:= untimed(Saved) end).
+
+save_player_journal(#{subject := guest} = State, _Same) ->
     State;
-save_player_journal(#{subject := Subject, saved := Saved} = State) ->
-    case journal(State) of
-        Saved ->
+save_player_journal(#{subject := Subject, saved := Saved} = State, Same) ->
+    Journal = journal(State),
+    case Same(Journal, Saved) of
+        true ->
             State;
-        Journal ->
+        false ->
             case uptimerl_store:save_journal(Subject, Journal) of
                 ok ->
                     State#{saved := Journal};
@@ -2546,3 +2679,7 @@ save_player_journal(#{subject := Subject, saved := Saved} = State) ->
                     State
             end
     end.
+
+%% The time alone is no reason to write.
+untimed(#{seen := #{} = Seen} = Journal) -> Journal#{seen := maps:remove(left, Seen)};
+untimed(Journal) -> Journal.

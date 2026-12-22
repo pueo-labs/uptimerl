@@ -20,6 +20,7 @@
     mark_boot/0,
     passage_opened/1,
     to_restore/0,
+    place/0,
     recent_events/1,
     list_board/0,
     read_board/1,
@@ -107,6 +108,12 @@ passage_opened(RoomId) ->
 -spec to_restore() -> #{laws := map(), passages := [atom()]}.
 to_restore() ->
     gen_server:call(?MODULE, to_restore).
+
+%% Where the world is now, for telling someone later what they missed.
+-spec place() -> #{began := integer(), interruptions := non_neg_integer(), restarts := non_neg_integer(),
+    notice := non_neg_integer(), laws := #{atom() => {pos_integer(), atom()}}}.
+place() ->
+    gen_server:call(?MODULE, place).
 
 -spec recent_events(pos_integer()) -> [binary()].
 recent_events(N) ->
@@ -361,6 +368,10 @@ on_call({passage_opened, RoomId}, _From, #{world := #{passages := Open} = World}
 on_call(to_restore, _From, #{world := #{passages := Open} = World} = State) ->
     Laws = case World of #{run := returned, to_restore := L} -> L; _ -> #{} end,
     {reply, #{laws => Laws, passages => Open}, State};
+
+on_call(place, _From, #{world := World, restarts := Restarts, next_post_id := Next, law_ledger := Ledger} = State) ->
+    Laws = #{M => {V, P} || M := #{vsn := V, profile := P} <- Ledger},
+    {reply, (maps:with([began, interruptions], World))#{restarts => Restarts, notice => Next - 1, laws => Laws}, State};
 
 on_call({event, Text}, _From, State) ->
     {reply, ok, append_event(Text, State)};

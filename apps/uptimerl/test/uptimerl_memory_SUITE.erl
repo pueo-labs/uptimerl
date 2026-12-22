@@ -21,6 +21,7 @@
     t_names_from_another_release/1,
     t_chronicle_crash_is_not_an_interruption/1,
     t_a_failed_save_keeps_the_old_file/1,
+    t_moving_between_releases/1,
     t_elapsed_words/1
 ]).
 
@@ -204,6 +205,39 @@ t_a_failed_save_keeps_the_old_file(Config) ->
     _ = start_world([Persist]),
     ?assertEqual(heavy_g, law_gravity:profile()).
 
+%% What a live move from a release without a memory finds, first and later.
+t_moving_between_releases(Config) ->
+    {_, Dir} = Persist = persist(Config, "memory_moving"),
+    File = filename:join(Dir, "uptimerl_world.dat"),
+    _ = start_world([Persist]),
+    settled(),
+    ok = uptimerl:open_loom_sanctum(),
+    {ok, _} = uptimerl:shift_law(law_gravity, low_g),
+    move(down),
+    ?assertNot(is_map_key(world, sys:get_state(uptimerl_chronicle))),
+    ok = file:delete(File),
+    move(up),
+    ?assertMatch(#{world := #{interruptions := 0, remembered := true}}, uptimerl_chronicle:stats()),
+    stop_world(),
+    %% The law and the room that were there before the move are remembered.
+    _ = start_world([Persist]),
+    ?assertEqual(low_g, law_gravity:profile()),
+    ?assertMatch(#{north := loom_sanctum}, uptimerl_room:exits(sunken_cistern)),
+    #{began := Began} = uptimerl_chronicle:place(),
+    timer:sleep(1100),
+    %% Down and up again is the same world, not a new one.
+    move(down),
+    move(up),
+    ?assertMatch(#{began := Began, interruptions := 1}, uptimerl_chronicle:place()),
+    %% A file this release cannot read is still never written over.
+    move(down),
+    Newer = <<"UPTIMERL WORLD 2\nsomething we cannot know">>,
+    ok = file:write_file(File, Newer),
+    move(up),
+    ?assertMatch(#{world := #{remembered := false}}, uptimerl_chronicle:stats()),
+    stop_world(),
+    ?assertEqual({ok, Newer}, file:read_file(File)).
+
 t_elapsed_words(_Config) ->
     Words = fun(S) -> iolist_to_binary(uptimerl_memory:elapsed(S)) end,
     ?assertEqual(
@@ -238,6 +272,13 @@ made({persist_dir, Dir} = Persist) ->
     File = filename:join(Dir, "uptimerl_world.dat"),
     true = filelib:is_regular(File),
     File.
+
+%% As the release handler does it, going to 0.5.0 and coming from it.
+move(Way) ->
+    Vsn = case Way of up -> "0.5.0"; down -> {down, "0.6.0"} end,
+    ok = sys:suspend(uptimerl_chronicle),
+    ok = sys:change_code(uptimerl_chronicle, uptimerl_chronicle, Vsn, []),
+    ok = sys:resume(uptimerl_chronicle).
 
 settled() ->
     _ = sys:get_state(uptimerl_law_mgr),

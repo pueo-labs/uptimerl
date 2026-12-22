@@ -76,6 +76,11 @@ same_world() {
     # A changed module missing from the instructions would still run old code.
     STALE=$(ask '[M || M <- element(2, application:get_key(uptimerl, modules)), M =/= law_gravity, code:is_loaded(M) =/= false, {ok, {M, code:module_md5(element(2, file:read_file(code:which(M))))}} =/= {ok, {M, M:module_info(md5)}}]')
     [ "$STALE" = "[]" ] || fail "still running old code in $STALE"
+    # A process this release adds must be running, and one it lacks must not.
+    MISSING=$(ask '[N || N <- element(2, application:get_key(uptimerl, registered)), whereis(N) =:= undefined]')
+    [ "$MISSING" = "[]" ] || fail "not running after the move: $MISSING"
+    EXTRA=$(ask '[I || {I, _, _, [M]} <- supervisor:which_children(uptimerl_sup), not lists:member(M, element(2, application:get_key(uptimerl, modules)))]')
+    [ "$EXTRA" = "[]" ] || fail "left behind by the other release: $EXTRA"
 }
 same_world "$TO"
 

@@ -437,11 +437,17 @@ code_change(_OldVsn, #{boot_ms := BootMs} = State, _Extra) ->
     Boot = crypto:strong_rand_bytes(12),
     ok = application:set_env(uptimerl, boot, {Boot, BootMs}),
     Age = (erlang:monotonic_time(millisecond) - BootMs) div 1000,
-    #{began := Now} = World = new_world(Boot),
-    New = maps:merge(#{law_ledger => #{}}, State#{world => World#{began := Now - Age}, saving => off, save_timer => none}),
-    case uptimerl_store:enabled() of
-        true -> {ok, start_saving(New)};
-        false -> {ok, New}
+    #{began := Now} = New = new_world(Boot),
+    Open = [Id || {Id, _, _} <- uptimerl_registry:all_rooms(), Id =:= loom_sanctum],
+    World = New#{began := Now - Age, passages := Open},
+    Next = maps:merge(#{law_ledger => #{}}, State#{world => World, saving => off, save_timer => none}),
+    case uptimerl_store:load_world() of
+        {ok, #{passages := Before} = Saved} ->
+            %% This world went back to the older release for a while.
+            Known = maps:with([began, interruptions, dark_s], Saved),
+            {ok, start_saving(Next#{world := maps:merge(World, Known#{passages => lists:usort(Before ++ Open)})})};
+        Other ->
+            {ok, remember(Other, Next)}
     end.
 
 %% How old this world is, and whether it would survive a restart.

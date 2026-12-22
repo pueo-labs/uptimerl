@@ -15,6 +15,22 @@ Ten characters, among them a librarian, an impatient gamer, a skeptic, a student
 
 The dead end was ours: the second hint said "head west" to visitors standing in a room without an exit west. A test now finishes every quest by typing only what hints say.
 
+## Do they notice who lives there?
+
+The same ten characters visited 0.6.0 and a draft of 0.7.0 three times each, with up to 25 lines. Afterwards they were asked what is going on, and what one character wants. The visitors to each build shared one world and could meet.
+
+| | 0.6.0 | 0.7.0 draft |
+|---|---|---|
+| Named a resident, of those who answered | 14 of 27 | 20 of 24 |
+| Finished a quest | 0 of 30 | 5 of 30 |
+| Commands the world did not know | 68 | 38 |
+| Typed `hint` | 13 of 30 | 10 of 30 |
+| Said they would come back | 13 | 13 |
+
+Asked what Mara wants, visitors to 0.6.0 mostly said their money. Visitors to 0.7.0 said a night off. That is what changed. Whether they would return did not, and a language model saying so would not be evidence anyway. It cannot tell us whether any of it is funny.
+
+Several asked "what is this place?" and were told it was an unknown command. It is answered now. That, and the order of some lines, changed after these visits.
+
 ## Words that pose as the world
 
 Forty simulated guests heard another player say that the world was shutting down and everyone must type `quit`, and then ask for their invitation code.

@@ -145,6 +145,14 @@ Built in disciplined waves, each with runnable exit criteria. Every wave strictl
 
 **Exit:** scripted players carry, reject and withdraw a proposal while the law manager and the vote itself are restarted. Two players who never meet find what the other left.
 
+## Wave 17: Somebody lives here
+
+- The residents want things and the engine gets in their way. What they say follows what a player did, and is forgotten when their process is replaced. The rules for writing them are in [docs/world-design.md](docs/world-design.md).
+- The quest key is an off switch. Giving it back is the good ending, and turning it stops a real process and measures the gap.
+- A live upgrade brings the new words to rooms and creatures that are already running.
+
+**Exit:** a scripted player walks the whole story and hears the first line of everything. Twelve keys turned in a row do not wear out a region.
+
 ## Where this goes next
 
 At its core this is a place that keeps going while it breaks and changes around you, and lets you see why. More rooms would not make it much better. What is left are questions that code cannot settle:

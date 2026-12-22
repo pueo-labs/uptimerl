@@ -10,6 +10,7 @@
     t_hints_lead_to_a_real_restart/1,
     t_hints_start_from_any_room/1,
     t_plain_phrases_work/1,
+    t_basic_help_is_short_and_plain/1,
     t_a_refused_name_gets_an_idea/1,
     t_hints_do_not_nag/1,
     t_reader_mode_draws_nothing/1,
@@ -87,9 +88,26 @@ t_plain_phrases_work(Config) ->
         {<<"workbench">>, <<"RECIPES">>},
         {<<"talk to mara">>, <<"Here with you: ">>},
         {<<"can i buy bread">>, <<"To speak aloud, start with 'say'">>},
-        {<<"hlep">>, <<"help?">>}
+        {<<"hlep">>, <<"help?">>},
+        {<<"read #1">>, <<"Notice #1">>},
+        {<<"read board #1">>, <<"Notice #1">>},
+        {<<"talk to vex about golem">>, <<"olem">>},
+        {<<"talk vex: harmonic key?">>, <<"Harmonic Key">>},
+        {<<"talk wren">>, <<"Archivist Wren is usually in The Law Hall.">>},
+        {<<"help">>, <<"New here? Type: hint">>},
+        {<<"help all">>, <<"extinguish <item>">>},
+        {<<"help swordplay">>, <<"There is no help on that.">>}
     ],
-    [?assertMatch({T, _, {_, _}}, {T, Out, binary:match(Out, W)}) || {T, W} <- Tries, Out <- [cmd(Sock, T)]].
+    [?assertMatch({T, _, {_, _}}, {T, Out, binary:match(Out, W)}) || {T, W} <- Tries, Out <- [cmd(Sock, T)]],
+    %% A greeting is spoken, and speech comes back through the room.
+    ok = gen_tcp:send(Sock, <<"hello\r\n">>),
+    _ = recv_until(Sock, <<"\"hello\"">>, 3000).
+
+%% A first page that fits a screen and holds no words from the workshop.
+t_basic_help_is_short_and_plain(_Config) ->
+    Text = uptimerl_world_data:help_text(<<>>),
+    ?assert(length(binary:split(Text, <<"\r\n">>, [global, trim])) =< 18),
+    ?assertEqual(nomatch, re:run(Text, "OTP|BEAM|Erlang|process|module|loom|preset|ANSI", [caseless])).
 
 t_a_refused_name_gets_an_idea(Config) ->
     {ok, Sock} = gen_tcp:connect({127, 0, 0, 1}, ?config(port, Config), [binary, {active, false}]),
@@ -116,7 +134,8 @@ t_reader_mode_draws_nothing(Config) ->
         "hint", "board", "read 1", "library", "read volume 1", "read monolith", "read observatory", "note remember this",
         "notes", "journal", "alias z look", "alias", "history", "recipes", "mute", "brief on", "e", "w", "brief off",
         "w", "talk mara", "list", "ask mara loom", "buy lantern", "compare lantern dagger", "e", "read codex", "read plaque",
-        "help", "help agents", "help laws", "help quests", "help journal", "help welcome", "help host", "mode", "nonsense",
+        "leave mind the gap", "look", "erase", "propose gravity low_g", "vote", "withdraw",
+        "help", "help all", "help agents", "help laws", "help quests", "help journal", "help welcome", "help host", "mode", "nonsense",
         "say hello", "shout hello", "get copper dagger", "equip dagger", "status", "s", "w", "attack golem", "poke golem"
     ],
     Bad = lists:flatmap(

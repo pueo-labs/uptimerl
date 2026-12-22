@@ -188,6 +188,8 @@ dispatch(<<"weather">>, _) -> weather;
 dispatch(<<"time">>, _) -> weather;
 dispatch(<<"commands">>, Arg) -> {help, string:lowercase(Arg)};
 dispatch(<<"say">>, Arg) -> {say, Arg};
+dispatch(Hello, Arg) when Hello =:= <<"hello">>; Hello =:= <<"hi">> ->
+    {say, string:trim(<<Hello/binary, " ", Arg/binary>>)};
 dispatch(<<"emote">>, Arg) -> {emote, Arg};
 dispatch(<<"me">>, Arg) -> {emote, Arg};
 dispatch(<<"shout">>, Arg) -> {shout, Arg};
@@ -272,8 +274,12 @@ dispatch(<<"recipes">>, _) -> recipes;
 dispatch(<<"craft">>, Arg) -> {craft, Arg};
 dispatch(<<"forge">>, Arg) -> {craft, Arg};
 dispatch(<<"turn">>, Arg) -> {turn, thing(Arg)};
-dispatch(<<"talk">>, Arg) -> {talk, thing(Arg)};
-dispatch(<<"speak">>, Arg) -> {talk, thing(Arg)};
+dispatch(Talk, Arg) when Talk =:= <<"talk">>; Talk =:= <<"speak">> ->
+    %% "talk to wren about loom" and "talk wren: what is purge" are questions.
+    case re:split(Arg, "\\s+about\\s+|:\\s*", [{return, binary}, {parts, 2}]) of
+        [Who, What] when Who =/= <<>>, What =/= <<>> -> {ask, thing(Who), What};
+        _ -> {talk, thing(Arg)}
+    end;
 dispatch(<<"ask">>, Arg) -> parse_ask(Arg);
 dispatch(<<"give">>, Arg) -> parse_give(Arg);
 dispatch(<<"list">>, _) -> list_shop;

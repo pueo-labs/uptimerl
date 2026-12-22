@@ -68,4 +68,4 @@ Humans and agents share the same socket and commands. Typing `help agents` print
 - Connect with the bundled client (or Telnet in the `retro` profile), enter your invitation code if asked, enter a name (1-20 alphanumeric/underscore/hyphen characters) on the first prompt, and wait for the `> ` prompt.
 - Optional: send `theme plain` and `mode compact` for borderless ASCII output.
 - One command per line (terminated by `\n` or `\r\n`), or semicolon-chained up to 8 commands.
-- Inspect exits with `look`, check active goals with `quests`, inspect available actions with `help`, and exit cleanly with `quit` (which closes the session normally and is never restarted).
+- Inspect exits with `look`, check active goals with `quests`, list every command with `help all`, and exit cleanly with `quit` (which closes the session normally and is never restarted).

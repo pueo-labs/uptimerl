@@ -802,6 +802,7 @@ help_text(<<"agents">>) ->
       "Humans and agents share the same connection and commands.\r\n"
       "1. Protocol: send one ASCII command per line terminated by \\n or \\r\\n.\r\n"
       "   You may chain up to 8 commands with ';' (example: w; buy lantern; light lantern).\r\n"
+      "   'help all' lists every command.\r\n"
       "2. Output format: send 'theme plain' and 'mode compact' for zero ANSI codes\r\n"
       "   and crisp single-line tags: ROOM:, DESC:, EXITS:, FIXTURES:, ITEMS:, MOBS:, PLAYERS:.\r\n"
       "3. Navigation: n, s, e, w, u, d (or north..down), look, map, where.\r\n"
@@ -897,10 +898,30 @@ help_text(<<"quests">>) ->
       "   Old Dragon by combat or by presenting the Harmonic Key.\r\n"
       "Type 'quests' to check your current progress.\r\n"
     >>;
+help_text(<<>>) ->
+    <<
+      "THE BASICS\r\n"
+      "----------\r\n"
+      "New here? Type: hint\r\n"
+      "It leads you to something that breaks and is rebuilt while you watch.\r\n"
+      "\r\n"
+      "Walk:   n, s, e, w, u, d\r\n"
+      "Look:   look, examine <thing>, map\r\n"
+      "Take:   get <thing>, drop <thing>, inventory\r\n"
+      "Talk:   talk <name>, ask <name> <topic>, say <words>, who\r\n"
+      "Play:   quests, leave <a few words> for the next visitor\r\n"
+      "Stop:   quit\r\n"
+      "\r\n"
+      "More:   help all, help quests, help laws, help journal, help welcome,\r\n"
+      "        help host, help agents\r\n"
+      "Using a screen reader? Type: mode reader\r\n"
+    >>;
+help_text(Topic) when Topic =/= <<"all">> ->
+    <<"There is no help on that.\r\n", (help_text(<<>>))/binary>>;
 help_text(_) ->
     <<
-      "UPTIMERL COMMANDS\r\n"
-      "-----------------\r\n"
+      "ALL COMMANDS\r\n"
+      "------------\r\n"
       "New here?  hint\r\n"
       "Move:      n, s, e, w, u, d, look (l), exits, map [world], where\r\n"
       "Social:    say <msg> ('), emote <act> (:), shout <msg>, tell <player> <msg>,\r\n"

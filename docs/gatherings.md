@@ -20,7 +20,7 @@ Name a time. An always-open world with nobody in it is a poor first visit.
 | `kick <player>` | Removes a player and withdraws their code. A code for several people stays open until you `revoke` it |
 | `revoke <number>` | Withdraws a code and removes everyone who used it |
 
-Any player can `mute <player>` to stop seeing what someone says, and `report <player> <why>` to tell the host. Only hosts may change laws.
+Any player can `mute <player>` to stop seeing what someone says, and `report <player> <why>` to tell the host. Only hosts may change laws alone. In the Law Hall, any two guests who agree can [vote for a change](law-upgrades.md#players-can-change-a-law-together). To stop that, type `uptimerl:votes(false).` in the server's console. A `kick` also removes the marks that player left, and `erase <number>` removes any single mark.
 
 ## After
 
@@ -35,7 +35,7 @@ This is what the software does. It cannot stop a guest copying what they read, o
 ## Limits
 
 - A code proves someone was invited, not who they are. Someone who gets a code from a guest can use it.
-- Mute hides live talk, not notices on the board.
+- Mute hides live talk, not notices on the board or marks in rooms.
 - Mute follows a name, so a player who leaves and returns under another name must be muted again. The host can remove them.
 - If the invitation process itself fails, open codes stop working and the host needs a new one from the file. Players inside stay.
 - Labels such as `CHAT:` help an agent tell players from the world. They do not make an agent safe from being talked into something.

@@ -55,7 +55,7 @@ Display modes:
 | Items and gear | `inventory` (`i`), `get <item>` (`g`), `drop <item> [parapet]`, `examine <target>` (`ex`), `equip <item>` (`eq`), `unequip <slot>`, `use <item>`, `light <item>`, `extinguish <item>`, `weigh <item>` |
 | NPCs and quests | `talk <mob>`, `give <item> <mob>`, `list`, `buy <item>`, `sell <item>`, `quests`, `poke <target>`, `ring bell`, `rest` |
 | Combat | `attack <mob>`, `flee`, `status` |
-| World and OTP | `uptime`, `chronicle`, `laws`, `inspect <law>`, `loom` |
+| World and OTP | `uptime`, `chronicle`, `laws`, `inspect <law>`, `propose <law> <preset>`, `vote <yes or no>`, `withdraw`, `loom` |
 | Journal | `journal`, `journal keep`, `journal forget`, and `resume <key> [new name]` at the name prompt |
 | Hosts only | `invite [people] [hours]`, `invites`, `revoke <number>`, `kick <player>`, `reports` |
 | Ergonomics | `theme <plain\|green\|amber>`, `mode <standard\|compact\|reader>`, `alias`, `unalias`, `history`, `!!`, `help [topic]`, `quit` |

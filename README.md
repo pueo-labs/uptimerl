@@ -42,6 +42,7 @@ A MUD is the oldest shared online world, and it is exactly the system Erlang was
 - **Playable by ear:** `mode reader` replaces every drawing with short sentences for screen readers, and turns on by itself when a client asks.
 - **Leaving is respected:** sessions are `transient` and exit `normal` on `quit`. Supervisors restart only abnormal exits.
 - **One protocol for humans and agents:** no agent API, no side channel. Type `help agents` inside the game for the complete plain-text grammar.
+- **Laws by agreement:** in the Law Hall, `propose gravity low_g` shows what would differ, and the people in the room decide with `vote yes` or `vote no`. No record is kept of who voted for what.
 - **The uptime badge:** `uptime` and `chronicle` report exact BEAM node uptime, law upgrades absorbed, crashes shrugged off, and recent world events.
 - **The same world after a restart:** machines do stop. With saving on, laws, opened passages, notices, history and totals come back, uptime honestly starts at zero, and the world counts the interruption: "The Loom was dark for 4 minutes. Interruption 3 since this world began."
 

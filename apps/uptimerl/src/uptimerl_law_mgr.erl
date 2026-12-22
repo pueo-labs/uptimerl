@@ -9,6 +9,7 @@
     inspect_law/1,
     upgrade_law/1,
     shift_law/2,
+    preview/2,
     law_failed/3
 ]).
 
@@ -56,6 +57,11 @@ upgrade_law(Mod) ->
 shift_law(Mod, Preset) ->
     call({shift_law, Mod, Preset}).
 
+%% What a preset would change, in sentences. Nothing is loaded into the world.
+-spec preview(atom(), atom()) -> {ok, [binary()]} | {error, term()}.
+preview(Mod, Preset) ->
+    call({preview, Mod, Preset}).
+
 %% Called by uptimerl_law when a law in force crashes or breaks a promise.
 %% `returned' means a different version is loaded now, so trying again makes sense.
 -spec law_failed(atom(), binary(), binary()) -> returned | kept.
@@ -102,6 +108,13 @@ handle_call({upgrade_law, Mod}, _From, State) ->
     upgraded(Mod, do_upgrade_from_disk(Mod, State), State);
 handle_call({shift_law, Mod, Preset}, _From, State) ->
     upgraded(Mod, do_shift_law(Mod, Preset, State), State);
+handle_call({preview, Mod, Preset}, _From, State) ->
+    Reply =
+        case uptimerl_law_compiler:compile_preset(Mod, safe_vsn(Mod) + 1, Preset) of
+            {ok, Bin} -> uptimerl_law:preview(Mod, Bin);
+            {error, _} = Err -> Err
+        end,
+    {reply, Reply, State};
 handle_call({law_failed, Mod, Md5, What}, _From, State) ->
     case go_back(Mod, Md5, What) of
         {returned, Id} -> {reply, returned, remember(Mod, Id, State)};

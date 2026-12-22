@@ -41,6 +41,7 @@ init([]) ->
         %% After the sessions, so losing it withdraws invitations but removes nobody.
         worker(uptimerl_gate),
         worker(uptimerl_listener),
+        worker(uptimerl_vote),
         %% Last, so an interrupted law upgrade restarts only the law manager and
         %% never the sessions, rooms or listener started before it.
         worker(uptimerl_law_mgr)

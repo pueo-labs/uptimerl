@@ -1033,6 +1033,52 @@ exec_cmd({attune, LawBin, PresetBin}, #{role := MyRole} = State) ->
             {continue, State}
     end;
 
+exec_cmd({propose, Law, Preset}, #{room := archive_hall, name := Name} = State) ->
+    Mod = resolve_law_atom(Law),
+    Said =
+        case resolve_preset_atom(Mod, Preset) of
+            {ok, P} -> uptimerl_vote:propose(Name, Mod, P);
+            error -> {error, unknown}
+        end,
+    case Said of
+        ok -> ok;
+        {error, Why} -> send_line(State, dim, not_proposed(Why))
+    end,
+    {continue, State};
+exec_cmd({propose, _, _}, State) ->
+    send_line(State, dim, <<"Laws are proposed and voted on in the Law Hall, east of the Brass Gate.">>),
+    {continue, State};
+
+exec_cmd({vote, Choice}, #{room := archive_hall} = State) when Choice =:= <<"yes">>; Choice =:= <<"no">> ->
+    Text =
+        case uptimerl_vote:vote(binary_to_existing_atom(Choice)) of
+            ok -> <<"You vote ", Choice/binary, ". It counts while you stay, and you can change it.">>;
+            {error, none} -> <<"Nothing is being voted on. Try: propose gravity low_g">>;
+            {error, unavailable} -> <<"Votes cannot be counted right now. Try again in a moment.">>
+        end,
+    send_line(State, accent, Text),
+    {continue, State};
+exec_cmd({vote, _}, State) ->
+    Text =
+        case uptimerl_vote:standing() of
+            {open, What, Left} ->
+                [<<"The Law Hall is voting on ">>, What, <<" for another ">>, integer_to_binary(Left), <<" seconds. There, type 'vote yes' or 'vote no'.">>];
+            _ ->
+                <<"Nothing is being voted on. In the Law Hall, try: propose gravity low_g">>
+        end,
+    send_line(State, dim, iolist_to_binary(Text)),
+    {continue, State};
+
+exec_cmd(withdraw, #{role := Role} = State) ->
+    Text =
+        case uptimerl_vote:withdraw(Role) of
+            ok -> <<"The proposal is withdrawn.">>;
+            {error, not_yours} -> <<"Only the person who made the proposal, or a host, can withdraw it.">>;
+            {error, _} -> <<"Nothing is being voted on.">>
+        end,
+    send_line(State, dim, Text),
+    {continue, State};
+
 exec_cmd(loom, #{region := Region} = State) ->
     Data = #{
         region => Region,
@@ -1910,6 +1956,21 @@ exec_cmd({unknown, Verb, Suggestions}, State) ->
     {continue, State}.
 
 %% Helpers
+
+not_proposed(unknown) ->
+    <<"Propose which change? Example: propose gravity low_g. 'laws' lists the laws, and 'inspect gravity' the presets of one.">>;
+not_proposed(off) ->
+    <<"Votes are switched off in this world.">>;
+not_proposed(open) ->
+    <<"One proposal at a time. Type 'vote' to see what is open.">>;
+not_proposed(alone) ->
+    <<"A law is changed by at least two people who agree. Bring someone to the Law Hall.">>;
+not_proposed(same) ->
+    <<"That is the law already.">>;
+not_proposed({resting, Seconds}) ->
+    <<"Your last proposal led nowhere. Let others go first, or try again in ", (integer_to_binary(Seconds))/binary, " seconds.">>;
+not_proposed(_) ->
+    <<"That cannot be proposed right now. Try again in a moment.">>.
 
 %% "ask prices" is a question for whoever here knows about prices.
 nobody_called(Words, #{room := Room} = State) ->

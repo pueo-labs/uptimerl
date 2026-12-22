@@ -11,6 +11,7 @@
     laws/0,
     upgrade_law/1,
     shift_law/2,
+    votes/1,
     poke_crash/1,
     add_room/1,
     link_rooms/3,
@@ -87,6 +88,12 @@ upgrade_law(Mod) ->
 -spec shift_law(atom(), atom()) -> {ok, map()} | {error, term()}.
 shift_law(Mod, Preset) ->
     uptimerl_law_mgr:shift_law(Mod, Preset).
+
+%% Lets players vote on laws in the Law Hall, or stops that at once, including a
+%% vote that is open. The setting `law_votes` decides it when the world starts.
+-spec votes(boolean()) -> ok.
+votes(Allowed) when is_boolean(Allowed) ->
+    application:set_env(uptimerl, law_votes, Allowed).
 
 -spec poke_crash(atom()) -> ok | {error, term()}.
 poke_crash(MobId) ->

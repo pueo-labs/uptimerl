@@ -7,7 +7,7 @@
 %% or the new one. It holds facts and no code. Laws are named, and only presets
 %% that ship can be put back.
 
--export([load/1, save/2, begin_again/2, elapsed/1, start_link/0]).
+-export([load/1, save/2, read_file/4, write_file/4, begin_again/2, elapsed/1, start_link/0]).
 
 -export_type([world/0]).
 
@@ -31,41 +31,49 @@
 -define(FILE_NAME, "uptimerl_world.dat").
 -define(MAGIC, "UPTIMERL WORLD 1\n").
 
-%% A file that cannot be understood is set aside under another name and never
-%% changed again. One that cannot be read at all, or that a newer version
-%% wrote, is left where it is and must not be saved over.
 -spec load(file:filename()) -> {ok, world()} | none | {damaged, file:filename()} | {error, unavailable}.
 load(Dir) ->
-    File = filename:join(Dir, ?FILE_NAME),
+    read_file(Dir, ?FILE_NAME, <<?MAGIC>>, fun(Stored) -> true = valid(Stored), from_stored(Stored) end).
+
+%% A file that cannot be understood is set aside under another name and never
+%% changed again. One that cannot be read at all, or that a newer version
+%% wrote, is left where it is and must not be saved over. Understand crashes
+%% on contents it does not accept.
+-spec read_file(file:filename(), string(), binary(), fun((term()) -> T)) ->
+    {ok, T} | none | {damaged, file:filename()} | {error, unavailable}.
+read_file(Dir, Name, Magic, Understand) ->
+    File = filename:join(Dir, Name),
     case file:read_file(File) of
         {error, enoent} ->
             none;
         {error, _} ->
             {error, unavailable};
         {ok, Bin} ->
-            case decode(Bin) of
-                {ok, World} -> {ok, World};
+            case decode(Bin, Magic, Understand) of
+                {ok, Value} -> {ok, Value};
                 newer -> {error, unavailable};
                 error -> set_aside(File)
             end
     end.
 
-decode(<<?MAGIC, Sum:32/binary, Body/binary>>) ->
-    case crypto:hash(sha256, Body) of
-        Sum ->
-            %% Safe: a file cannot create new atoms or bring in a function.
-            try binary_to_term(Body, [safe]) of
-                Stored -> case valid(Stored) of true -> {ok, from_stored(Stored)}; false -> error end
+%% The magic line ends in one digit, the format, and a newline.
+decode(Bin, Magic, Understand) ->
+    Size = byte_size(Magic),
+    Family = binary:part(Magic, 0, Size - 2),
+    case Bin of
+        <<Magic:Size/binary, Sum:32/binary, Body/binary>> ->
+            try
+                Sum = crypto:hash(sha256, Body),
+                %% Safe: a file cannot create new atoms or bring in a function.
+                {ok, Understand(binary_to_term(Body, [safe]))}
             catch
-                error:badarg -> error
+                error:_ -> error
             end;
+        <<Family:(Size - 2)/binary, V, _/binary>> when V > $1, V =< $9 ->
+            newer;
         _ ->
             error
-    end;
-decode(<<"UPTIMERL WORLD ", V, _/binary>>) when V > $1, V =< $9 ->
-    newer;
-decode(_) ->
-    error.
+    end.
 
 valid(#{
     format := 1, began := Began, boot := Boot, seen := Seen, clean := Clean, interruptions := I, dark_s := D,
@@ -119,7 +127,7 @@ set_aside(File) ->
     Kept = lists:concat([File, ".damaged-", erlang:system_time(second), "-", erlang:unique_integer([positive])]),
     case file:rename(File, Kept) of
         ok ->
-            logger:error("~ts could not be understood. It was kept unchanged as ~ts and a new world begins.", [File, Kept]),
+            logger:error("~ts could not be understood. It was kept unchanged as ~ts.", [File, Kept]),
             {damaged, Kept};
         {error, _} ->
             {error, unavailable}
@@ -127,8 +135,13 @@ set_aside(File) ->
 
 -spec save(file:filename(), world()) -> ok | {error, term()}.
 save(Dir, World) ->
-    Body = term_to_binary(to_stored(World), [{minor_version, 2}, deterministic]),
-    File = filename:join(Dir, ?FILE_NAME),
+    write_file(Dir, ?FILE_NAME, <<?MAGIC>>, to_stored(World)).
+
+%% Replaces the whole file, so a stop at any moment leaves the old or the new.
+-spec write_file(file:filename(), string(), binary(), term()) -> ok | {error, term()}.
+write_file(Dir, Name, Magic, Value) ->
+    Body = term_to_binary(Value, [{minor_version, 2}, deterministic]),
+    File = filename:join(Dir, Name),
     New = File ++ ".new",
     maybe
         ok ?= filelib:ensure_path(Dir),
@@ -136,7 +149,7 @@ save(Dir, World) ->
         Written =
             maybe
                 ok ?= file:change_mode(New, 8#600),
-                ok ?= file:write(Fd, [?MAGIC, crypto:hash(sha256, Body), Body]),
+                ok ?= file:write(Fd, [Magic, crypto:hash(sha256, Body), Body]),
                 file:sync(Fd)
             end,
         Closed = file:close(Fd),

@@ -12,6 +12,7 @@
         uptimerl_session_sup,
         uptimerl_gate,
         uptimerl_vote,
+        uptimerl_traces,
         uptimerl_listener
     ]},
     {mod, {uptimerl_app, []}},

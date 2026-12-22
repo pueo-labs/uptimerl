@@ -44,6 +44,8 @@
     | {propose, binary(), binary()}
     | {vote, binary()}
     | withdraw
+    | {leave, binary()}
+    | {erase, binary()}
     | {inspect, binary()}
     | {attune, binary(), binary()}
     | loom
@@ -220,6 +222,8 @@ dispatch(<<"propose">>, Arg) ->
     {propose, Law, Preset};
 dispatch(<<"vote">>, Arg) -> {vote, string:lowercase(Arg)};
 dispatch(<<"withdraw">>, _) -> withdraw;
+dispatch(<<"leave">>, Arg) -> {leave, unquoted(Arg)};
+dispatch(<<"erase">>, Arg) -> {erase, Arg};
 dispatch(<<"loom">>, _) -> loom;
 dispatch(<<"sense">>, _) -> loom;
 dispatch(<<"beam">>, _) -> beam;
@@ -364,6 +368,10 @@ parse_tell(Arg) ->
     {Target, Msg} = split_first_word(Arg),
     {tell, Target, Msg}.
 
+%% People put quotes around words they mean to be read.
+unquoted(<<$", Rest/binary>>) -> string:trim(Rest, trailing, "\"");
+unquoted(Text) -> Text.
+
 parse_attune(Arg) ->
     {Law, Preset} = split_first_word(Arg),
     {attune, string:lowercase(Law), string:lowercase(Preset)}.
@@ -406,7 +414,7 @@ known_verbs() ->
         <<"map">>, <<"atlas">>, <<"where">>, <<"exits">>, <<"weather">>, <<"time">>,
         <<"say">>, <<"emote">>, <<"shout">>, <<"tell">>, <<"reply">>, <<"follow">>, <<"unfollow">>, <<"who">>,
         <<"mute">>, <<"unmute">>, <<"report">>, <<"invite">>, <<"invites">>, <<"revoke">>, <<"kick">>, <<"reports">>,
-        <<"uptime">>, <<"chronicle">>, <<"hall">>, <<"laws">>, <<"trian">>, <<"inspect">>, <<"attune">>, <<"propose">>, <<"vote">>, <<"withdraw">>, <<"loom">>, <<"beam">>,
+        <<"uptime">>, <<"chronicle">>, <<"hall">>, <<"laws">>, <<"trian">>, <<"inspect">>, <<"attune">>, <<"propose">>, <<"vote">>, <<"withdraw">>, <<"leave">>, <<"erase">>, <<"loom">>, <<"beam">>,
         <<"inventory">>, <<"status">>, <<"quests">>, <<"deeds">>, <<"hint">>, <<"get">>, <<"drop">>,
         <<"examine">>, <<"compare">>, <<"equip">>, <<"unequip">>, <<"use">>, <<"light">>,
         <<"extinguish">>, <<"weigh">>, <<"recipes">>, <<"craft">>, <<"turn">>, <<"talk">>, <<"ask">>, <<"give">>, <<"list">>,

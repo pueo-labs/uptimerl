@@ -42,6 +42,7 @@ init([]) ->
         worker(uptimerl_gate),
         worker(uptimerl_listener),
         worker(uptimerl_vote),
+        worker(uptimerl_traces),
         %% Last, so an interrupted law upgrade restarts only the law manager and
         %% never the sessions, rooms or listener started before it.
         worker(uptimerl_law_mgr)

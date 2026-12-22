@@ -231,6 +231,7 @@ hours_left(infinity) -> infinity;
 hours_left(At) -> max(0, (At - now_s() + 3599) div 3600).
 
 remove(Pid) ->
+    ok = uptimerl_traces:forget(Pid),
     Pid ! removed_by_host,
     ok.
 

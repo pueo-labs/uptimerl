@@ -17,6 +17,9 @@
     mark_law_announced/1,
     end_law_probation/1,
     record_event/1,
+    mark_boot/0,
+    passage_opened/1,
+    to_restore/0,
     recent_events/1,
     list_board/0,
     read_board/1,
@@ -35,6 +38,11 @@
 -define(MAX_EVENTS, 50).
 -define(MAX_TITLE_BYTES, 80).
 -define(MAX_BODY_BYTES, 400).
+
+%% Changes are written this soon, and the time is noted this often, so a stop
+%% without warning loses half a second and misjudges its length by half a minute.
+-define(SAVE_MS, 500).
+-define(SEEN_MS, 30000).
 
 -spec start_link() -> {ok, pid()} | {error, term()}.
 start_link() ->
@@ -86,6 +94,20 @@ end_law_probation(Mod) ->
 record_event(Text) ->
     gen_server:call(?MODULE, {event, Text}).
 
+%% Names this run of the world. A restarted chronicle belongs to the same run.
+-spec mark_boot() -> ok.
+mark_boot() ->
+    application:set_env(uptimerl, boot, {crypto:strong_rand_bytes(12), erlang:monotonic_time(millisecond)}).
+
+-spec passage_opened(atom()) -> ok.
+passage_opened(RoomId) ->
+    gen_server:call(?MODULE, {passage_opened, RoomId}).
+
+%% Laws only once, at the start of a run. After that the loaded code is the truth.
+-spec to_restore() -> #{laws := map(), passages := [atom()]}.
+to_restore() ->
+    gen_server:call(?MODULE, to_restore).
+
 -spec recent_events(pos_integer()) -> [binary()].
 recent_events(N) ->
     gen_server:call(?MODULE, {recent_events, N}).
@@ -103,7 +125,8 @@ post_board(Author, Title, Body) ->
     gen_server:call(?MODULE, {post_board, Author, Title, Body}).
 
 init([]) ->
-    BootMs = erlang:monotonic_time(millisecond),
+    process_flag(trap_exit, true),
+    {Boot, BootMs} = this_run(),
     LoadedPosts =
         case whereis(uptimerl_store) of
             undefined -> [];
@@ -125,7 +148,7 @@ init([]) ->
         end,
     NextPostId = lists:max([maps:get(id, P) || P <- Posts]) + 1,
     RegionRestarts = maps:from_list([{Id, 0} || #{id := Id} <- uptimerl_world_data:regions()]),
-    {ok, #{
+    State = #{
         boot_ms => BootMs,
         restarts => 0,
         region_restarts => RegionRestarts,
@@ -136,10 +159,88 @@ init([]) ->
         law_ledger => #{},
         events => [<<"The Loom spun up. Node boot complete; uptime counter started at 0s.">>],
         board => Posts,
-        next_post_id => NextPostId
-    }}.
+        next_post_id => NextPostId,
+        world => new_world(Boot),
+        saving => off,
+        save_timer => none
+    },
+    Loaded = case whereis(uptimerl_store) of undefined -> off; _ -> uptimerl_store:load_world() end,
+    {ok, remember(Loaded, State)}.
 
-handle_call(stats, _From, State) ->
+this_run() ->
+    case application:get_env(uptimerl, boot) of
+        {ok, Run} -> Run;
+        undefined -> ok = mark_boot(), this_run()
+    end.
+
+%% Facts about the world as a whole. The rest of its memory is in the state.
+new_world(Boot) ->
+    Now = erlang:system_time(second),
+    #{format => 1, boot => Boot, began => Now, seen => Now, clean => false, interruptions => 0, dark_s => 0,
+      passages => [], to_restore => #{}}.
+
+remember(off, State) ->
+    State;
+remember(none, State) ->
+    start_saving(State);
+remember({damaged, _}, State) ->
+    start_saving(append_event(<<"The memory of the world before this one could not be read. It was kept aside, and a new world begins.">>, State));
+remember({error, unavailable}, State) ->
+    logger:error("the world's memory cannot be read, so it is left alone and this run is not remembered", []),
+    append_event(<<"The memory of this world could not be opened, so nothing about this run will be remembered.">>, State);
+remember({ok, Saved}, #{world := #{boot := Boot}, events := Events, region_restarts := Regions} = State) ->
+    {Run, World, News} = uptimerl_memory:begin_again(Saved, Boot),
+    #{restarts := R, region_restarts := RR, law_upgrades := U, law_history := H, events := Before, laws := Laws} = World,
+    Greeting = case Run of returned -> News ++ Events; same_run -> [<<"The chronicle was reopened.">>] end,
+    Facts = maps:with([format, boot, began, seen, clean, interruptions, dark_s, passages], World),
+    start_saving(State#{
+        restarts := R,
+        region_restarts := maps:merge(Regions, maps:with(maps:keys(Regions), RR)),
+        law_upgrades := U,
+        law_history := H,
+        events := lists:sublist(Greeting ++ Before, ?MAX_EVENTS),
+        world := Facts#{to_restore => Laws, run => Run}
+    }).
+
+start_saving(State) ->
+    self() ! seen,
+    State#{saving := on}.
+
+snapshot(#{world := World, law_ledger := Ledger} = State, Clean) ->
+    #{to_restore := Waiting} = World,
+    Now = maps:map(
+        fun(_, #{profile := P, vsn := V} = E) -> #{profile => P, vsn => V, highest => max(V, maps:get(highest, E, V))} end,
+        Ledger
+    ),
+    Facts = maps:with([format, boot, began, interruptions, dark_s, passages], World),
+    maps:merge(Facts#{seen => erlang:system_time(second), clean => Clean, laws => maps:merge(Waiting, Now)},
+        maps:with([restarts, region_restarts, law_upgrades, law_history, events], State)).
+
+%% A failed write is reported once and tried again at the next change.
+save(#{saving := Saving} = State, Clean) when Saving =/= off ->
+    case uptimerl_store:save_world(snapshot(State, Clean)) of
+        ok ->
+            State#{saving := on};
+        {error, _} ->
+            _ = [logger:error("the world's memory could not be saved", []) || Saving =:= on],
+            State#{saving := failing}
+    end;
+save(State, _Clean) ->
+    State.
+
+%% Every change is written, a little later and together with its neighbours.
+handle_call(Req, From, State) ->
+    {reply, Reply, Next} = on_call(Req, From, State),
+    {reply, Reply, save_soon(State, Next)}.
+
+save_soon(Same, Same) ->
+    Same;
+save_soon(_Before, #{saving := Saving, save_timer := none} = State) when Saving =/= off ->
+    State#{save_timer := erlang:send_after(?SAVE_MS, self(), save)};
+save_soon(_Before, State) ->
+    State.
+
+on_call(stats, _From, State) ->
     NowMs = erlang:monotonic_time(millisecond),
     Sessions =
         case whereis(uptimerl_registry) of
@@ -148,6 +249,7 @@ handle_call(stats, _From, State) ->
         end,
     Reply = #{
         uptime_ms => max(0, NowMs - maps:get(boot_ms, State)),
+        world => world_age(State),
         restarts => maps:get(restarts, State),
         region_restarts => maps:get(region_restarts, State),
         law_upgrades => maps:get(law_upgrades, State),
@@ -157,7 +259,7 @@ handle_call(stats, _From, State) ->
     },
     {reply, Reply, State};
 
-handle_call(hall_summary, _From, State) ->
+on_call(hall_summary, _From, State) ->
     NowMs = erlang:monotonic_time(millisecond),
     Incs = maps:to_list(maps:get(incarnations, State)),
     Reconstructed = [
@@ -178,12 +280,12 @@ handle_call(hall_summary, _From, State) ->
     },
     {reply, Reply, State};
 
-handle_call({entity_crash, Kind, Id, Region}, _From, State) ->
+on_call({entity_crash, Kind, Id, Region}, _From, State) ->
     Key = {Kind, Id},
     Pending = maps:put(Key, Region, maps:get(pending_crashes, State)),
     {reply, ok, State#{pending_crashes := Pending}};
 
-handle_call({entity_start, Kind, Id, Region}, _From, State) ->
+on_call({entity_start, Kind, Id, Region}, _From, State) ->
     Key = {Kind, Id},
     Incs = maps:get(incarnations, State),
     Pending = maps:get(pending_crashes, State),
@@ -212,27 +314,30 @@ handle_call({entity_start, Kind, Id, Region}, _From, State) ->
             {reply, {ok, NextInc, true}, NewState}
     end;
 
-handle_call({incarnation, Kind, Id}, _From, State) ->
+on_call({incarnation, Kind, Id}, _From, State) ->
     Inc = maps:get({Kind, Id}, maps:get(incarnations, State), 1),
     {reply, Inc, State};
 
-handle_call(law_ledger, _From, State) ->
+on_call(law_ledger, _From, State) ->
     {reply, maps:get(law_ledger, State), State};
 
-handle_call({law_baseline, Mod, Id}, _From, #{law_ledger := Ledger} = State) ->
-    {reply, ok, State#{law_ledger := maps:merge(#{Mod => Id#{announced => true}}, Ledger)}};
+on_call({law_baseline, Mod, Id}, _From, #{law_ledger := Ledger} = State) ->
+    %% Numbers used before a restart are not used again.
+    Used = case State of #{world := #{to_restore := #{Mod := #{highest := H}}}} -> H; _ -> 0 end,
+    New = Id#{announced => true, highest => max(Used, maps:get(highest, Id, 0))},
+    {reply, ok, State#{law_ledger := maps:merge(#{Mod => New}, Ledger)}};
 
-handle_call({law_announced, Mod}, _From, #{law_ledger := Ledger} = State) ->
+on_call({law_announced, Mod}, _From, #{law_ledger := Ledger} = State) ->
     Entry = maps:get(Mod, Ledger),
     {reply, ok, State#{law_ledger := Ledger#{Mod := Entry#{announced := true}}}};
 
-handle_call({end_law_probation, Mod}, _From, #{law_ledger := Ledger} = State) ->
+on_call({end_law_probation, Mod}, _From, #{law_ledger := Ledger} = State) ->
     {reply, ok, State#{law_ledger := Ledger#{Mod := maps:remove(until, maps:get(Mod, Ledger))}}};
 
-handle_call({law_upgrade, Mod, _OldVsn, #{md5 := Md5}, _Origin}, _From, #{law_ledger := Ledger} = State)
+on_call({law_upgrade, Mod, _OldVsn, #{md5 := Md5}, _Origin}, _From, #{law_ledger := Ledger} = State)
   when map_get(md5, map_get(Mod, Ledger)) =:= Md5 ->
     {reply, already_recorded, State};
-handle_call({law_upgrade, Mod, OldVsn, #{vsn := NewVsn, profile := Profile} = Id, Origin}, _From, State) ->
+on_call({law_upgrade, Mod, OldVsn, #{vsn := NewVsn, profile := Profile} = Id, Origin}, _From, State) ->
     Ledger = maps:get(law_ledger, State),
     Note = case Origin of recovered -> " Recorded after an interrupted upgrade."; _ -> "" end,
     Count = maps:get(law_upgrades, State) + 1,
@@ -250,16 +355,23 @@ handle_call({law_upgrade, Mod, OldVsn, #{vsn := NewVsn, profile := Profile} = Id
     }),
     {reply, recorded, NewState};
 
-handle_call({event, Text}, _From, State) ->
+on_call({passage_opened, RoomId}, _From, #{world := #{passages := Open} = World} = State) ->
+    {reply, ok, State#{world := World#{passages := lists:usort([RoomId | Open])}}};
+
+on_call(to_restore, _From, #{world := #{passages := Open} = World} = State) ->
+    Laws = case World of #{run := returned, to_restore := L} -> L; _ -> #{} end,
+    {reply, #{laws => Laws, passages => Open}, State};
+
+on_call({event, Text}, _From, State) ->
     {reply, ok, append_event(Text, State)};
 
-handle_call({recent_events, N}, _From, State) ->
+on_call({recent_events, N}, _From, State) ->
     {reply, lists:sublist(maps:get(events, State), N), State};
 
-handle_call(list_board, _From, State) ->
+on_call(list_board, _From, State) ->
     {reply, maps:get(board, State), State};
 
-handle_call({read_board, Id}, _From, State) ->
+on_call({read_board, Id}, _From, State) ->
     Reply =
         case [P || P = #{id := PId} <- maps:get(board, State), PId =:= Id] of
             [Post] -> {ok, Post};
@@ -267,7 +379,7 @@ handle_call({read_board, Id}, _From, State) ->
         end,
     {reply, Reply, State};
 
-handle_call({post_board, Author, Title0, Body0}, _From, State) ->
+on_call({post_board, Author, Title0, Body0}, _From, State) ->
     Id = maps:get(next_post_id, State),
     Title = truncate_bin(Title0, ?MAX_TITLE_BYTES),
     Body = truncate_bin(Body0, ?MAX_BODY_BYTES),
@@ -289,18 +401,41 @@ handle_call({post_board, Author, Title0, Body0}, _From, State) ->
 handle_cast(_Msg, State) ->
     {noreply, State}.
 
+handle_info(save, State) ->
+    {noreply, save(State#{save_timer := none}, false)};
+handle_info(seen, State) ->
+    _ = erlang:send_after(?SEEN_MS, self(), seen),
+    {noreply, save(State, false)};
 handle_info(_Info, State) ->
     {noreply, State}.
 
-terminate(_Reason, _State) ->
+%% Only the whole world stopping is a clean stop. After a crash in here the
+%% same run goes on, and begin_again/2 knows it by its boot.
+terminate(Reason, State) ->
+    Clean = Reason =:= shutdown orelse Reason =:= normal,
+    _ = save(State, Clean),
     ok.
 
 code_change({down, _Vsn}, State, _Extra) ->
-    {ok, maps:remove(law_ledger, State)};
-code_change(_OldVsn, State, _Extra) when not is_map_key(law_ledger, State) ->
-    {ok, State#{law_ledger => #{}}};
-code_change(_OldVsn, State, _Extra) ->
-    {ok, State}.
+    {ok, maps:without([world, saving, save_timer], State)};
+code_change(_OldVsn, State, _Extra) when is_map_key(world, State) ->
+    {ok, State};
+code_change(_OldVsn, #{boot_ms := BootMs} = State, _Extra) ->
+    %% From a release without a memory: this run is where the world begins.
+    process_flag(trap_exit, true),
+    Boot = crypto:strong_rand_bytes(12),
+    ok = application:set_env(uptimerl, boot, {Boot, BootMs}),
+    Age = (erlang:monotonic_time(millisecond) - BootMs) div 1000,
+    #{began := Now} = World = new_world(Boot),
+    New = maps:merge(#{law_ledger => #{}}, State#{world => World#{began := Now - Age}, saving => off, save_timer => none}),
+    case uptimerl_store:enabled() of
+        true -> {ok, start_saving(New)};
+        false -> {ok, New}
+    end.
+
+%% How old this world is, and whether it would survive a restart.
+world_age(#{world := #{began := Began, interruptions := N, dark_s := Dark}, saving := Saving}) ->
+    #{age_s => max(0, erlang:system_time(second) - Began), interruptions => N, dark_s => Dark, remembered => Saving =:= on}.
 
 append_event(Text, State) ->
     Events = lists:sublist([Text | maps:get(events, State)], ?MAX_EVENTS),

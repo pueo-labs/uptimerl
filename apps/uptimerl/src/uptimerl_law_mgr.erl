@@ -79,7 +79,7 @@ init([]) ->
 handle_continue(reconcile, State) ->
     Ledger = uptimerl_chronicle:law_ledger(),
     Mods = [M || M <- lists:usort(?LAWS ++ maps:keys(Ledger)), loaded_id(M) =/= undefined],
-    {noreply, lists:foldl(
+    Next = lists:foldl(
         fun(Mod, Acc) ->
             Recorded = maps:get(Mod, Ledger, undefined),
             Id = in_force(Mod, Acc),
@@ -89,7 +89,14 @@ handle_continue(reconcile, State) ->
         end,
         State,
         Mods
-    )}.
+    ),
+    %% The chronicle also knows numbers used before the last restart.
+    Used = uptimerl_chronicle:law_ledger(),
+    Known = maps:map(
+        fun(Mod, #{highest := H} = Id) -> Id#{highest := max(H, highest(maps:get(Mod, Used, Id)))} end,
+        maps:get(known, Next)
+    ),
+    {noreply, Next#{known := Known}}.
 
 handle_call({upgrade_law, Mod}, _From, State) ->
     upgraded(Mod, do_upgrade_from_disk(Mod, State), State);

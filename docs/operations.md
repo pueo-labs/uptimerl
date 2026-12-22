@@ -84,11 +84,11 @@ There is no Compose file, because there is only one container and it would not s
 
 ### What survives
 
-| Event | Connections and uptime | Invitations | Identity | Notices and kept journals |
+| Event | Connections and uptime | Invitations | Identity | Notices, kept journals, laws, passages and history |
 |---|---|---|---|---|
 | A room or creature crashes | kept | kept | kept | kept |
 | A law is upgraded | kept | kept | kept | kept |
-| The process, service or container restarts | lost, uptime starts at zero | lost | kept in the data directory or volume | kept only with `persist_dir` |
+| The process, service or container restarts | lost, uptime starts at zero | lost | kept in the data directory or volume | kept only with `persist_dir`, and the interruption is counted |
 
 [`deploy/check.sh`](../deploy/check.sh) installs the service or container on a disposable machine, has two players meet, replaces it, removes it and checks that nothing is left. CI runs both on every change. A local container run on 2026-12-21 measured 139 MB of memory and 0.8% of one core with one quiet player, and sent 2 KB of text for a short visit. That is a starting point for sizing, not a capacity test.
 
@@ -135,7 +135,17 @@ uptimerl_chronicle:recent_events(10).
 
 ## Saving (off by default)
 
-With `{persist_dir, "data"}`, noticeboard posts and kept journals are stored in OTP `dets` files readable only by the user who runs the world. A restart still resets node uptime to `0s`.
+With `{persist_dir, "data"}`, the world remembers itself across restarts: noticeboard posts, kept journals, and what makes it the same world. The files are readable only by the user who runs it. A restart still resets node uptime to `0s`.
+
+**The world's memory** (`uptimerl_world.dat`) holds when the world began, how often and how long it was interrupted, the laws in force, whether the Whispering Valve was opened, the last 50 chronicle events and the restart totals. Chat, presence, invitations and unkept journals are never in it. Chronicle events do name players who did something the world remembers, such as posting a notice or defeating the dragon.
+
+- It is written half a second after a change and replaced as a whole. A stop without warning can lose that half second, and the world says so when it returns. The length of the gap is then accurate to about half a minute.
+- Laws are stored by name, and only presets that ship with the release are put back. The file never contains code. A law you loaded from your own file, or a room you added in the console, is not remembered.
+- A file that cannot be understood is renamed to `uptimerl_world.dat.damaged-...`, never changed again, and a new world begins. Look at it, restore a backup under the original name, or delete it.
+- A file that cannot be opened, or that a newer release wrote, is left alone. The world starts, says that nothing will be remembered, and does not write over it.
+- To begin a new world on purpose, stop the server and move the file away.
+
+Stop the server before copying the directory as a backup.
 
 **Journals.** Everyone starts as a guest, and a guest's progress is gone when they leave. A player who types `journal keep` gets a key, shown once. `resume <key>` at the name prompt brings the journal back, under any free name. Whoever has the key owns the journal. Only a hash of it is stored, so a lost key cannot be recovered. `journal forget` deletes the saved copy. Changes are written every ten seconds and when a player or the server stops, so a power cut can lose the last few seconds. A world keeps up to 1000 journals (`max_journals`).
 

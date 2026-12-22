@@ -1407,7 +1407,7 @@ exec_cmd({turn, Target}, #{room := sunken_cistern, name := Name} = State) ->
                     send_line(State, dim, <<"The Whispering Valve is already open; the northern passage leads into the Loom Sanctum.">>),
                     {continue, State};
                 error ->
-                    case open_loom_sanctum() of
+                    case uptimerl:open_loom_sanctum() of
                         ok ->
                             ok = uptimerl_chronicle:record_event(<<Name/binary, " turned the Whispering Valve, spawning loom_sanctum live under foundry.">>),
                             send_line(State, title, <<"With a groan of ancient brass, the Whispering Valve unlocks! A brand-new supervised room (loom_sanctum) spins up to the north!">>),
@@ -2053,12 +2053,6 @@ room_result({error, _}, State) -> room_unavailable(State).
 room_unavailable(State) ->
     send_line(State, alert, <<"This room is being rebuilt by the Loom. You are still here. Try again in a moment.">>),
     State.
-
-open_loom_sanctum() ->
-    case uptimerl:add_room(uptimerl_world_data:loom_sanctum_spec()) of
-        {ok, _Pid} -> uptimerl:link_rooms(sunken_cistern, north, loom_sanctum);
-        {error, _} = Err -> Err
-    end.
 
 find_merchant_in_room(Room) ->
     MobsHere = uptimerl_room:mobs_here(Room),

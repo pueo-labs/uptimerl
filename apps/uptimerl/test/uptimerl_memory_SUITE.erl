@@ -280,6 +280,8 @@ t_moving_between_releases(Config) ->
     {ok, _} = uptimerl:shift_law(law_gravity, low_g),
     move(down),
     ?assertNot(is_map_key(world, sys:get_state(uptimerl_chronicle))),
+    %% What had just changed was written on the way down, not a little later.
+    {ok, #{passages := [loom_sanctum], laws := #{law_gravity := #{profile := low_g}}}} = uptimerl_memory:load(Dir),
     ok = file:delete(File),
     move(up),
     ?assertMatch(#{world := #{interruptions := 0, remembered := true}}, uptimerl_chronicle:stats()),

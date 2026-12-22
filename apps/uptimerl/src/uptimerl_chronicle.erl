@@ -452,6 +452,8 @@ terminate(Reason, State) ->
     ok.
 
 code_change({down, _Vsn}, State, _Extra) ->
+    %% The older release never writes this, so nothing may be left waiting.
+    _ = save(State, false),
     {ok, maps:without([world, saving, save_timer], State)};
 code_change(_OldVsn, State, _Extra) when is_map_key(world, State) ->
     {ok, State};

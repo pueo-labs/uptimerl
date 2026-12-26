@@ -196,11 +196,20 @@ t_certificate_rotation_keeps_players(Config) ->
     {ok, #{ca := NewCa}} = uptimerl_identity:create(New),
     Port = start_world([{profile, secure}, {identity_dir, Live}]),
     With = fun(Ca) -> lists:keyreplace(cacertfile, 1, client_opts(Config), {cacertfile, Ca}) end,
+    %% Distribute both anchors before switching the live certificate.
+    Bundle = filename:join(?config(priv_dir, Config), "overlap.pem"),
+    {ok, First} = file:read_file(OldCa),
+    {ok, Second} = file:read_file(NewCa),
+    ok = file:write_file(Bundle, [First, "\n", Second]),
+    ?assertMatch({error, _}, ssl:connect("localhost", Port, With(NewCa), 5000)),
     Old = login_with(With(OldCa), Port, <<"Ada">>),
+    Before = login_with(With(Bundle), Port, <<"Cam">>),
     [{ok, _} = file:copy(filename:join(New, F), filename:join(Live, F)) || F <- ["server.pem", "server-key.pem"]],
     ok = uptimerl:reload_identity(),
     ?assertMatch({error, _}, ssl:connect("localhost", Port, With(OldCa), 5000)),
+    _ = login_with(With(Bundle), Port, <<"Dot">>),
     _ = login_with(With(NewCa), Port, <<"Bea">>),
+    ?assertMatch({_, _}, binary:match(cmd(Before, <<"who">>), <<"Dot">>)),
     ?assertMatch({_, _}, binary:match(cmd(Old, <<"who">>), <<"Bea">>)).
 
 t_shipped_scripts_play(Config) ->

@@ -6,12 +6,14 @@ on:
   pull_request:
     branches: [main]
 
-# Nothing here writes to the repository.
+# Build and test jobs have no signing or repository write permissions.
 permissions:
   contents: read
 
 jobs:
   verify:
+    outputs:
+      package_id: ${{ steps.package.outputs.artifact-id }}
     # Ubuntu 26.04 ships OpenSSL 3.5, the first LTS with ML-KEM. Older images
     # cannot run the hybrid handshake tests.
     runs-on: ubuntu-26.04
@@ -103,18 +105,64 @@ jobs:
           bash deploy/check-upgrade.sh . "$RUNNER_TEMP/next"
 
       - name: Upgrade the last published release, or name the restart
+        id: previous
         run: bash deploy/check-previous.sh
         env:
           UPTIMERL_PACKAGE_DIR: ${{ runner.temp }}/tested-package
 
       - name: Retain the tested upgrade and checksum
+        if: steps.previous.outputs.restart != 'true'
+        id: package
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: tested-linux-x86_64
           path: ${{ runner.temp }}/tested-package/
-          # A release documented as requiring a restart skips the live test.
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 7
+      - name: Require an artifact ID for a live upgrade
+        if: steps.previous.outputs.restart != 'true'
+        env:
+          PACKAGE_ID: ${{ steps.package.outputs.artifact-id }}
+        run: '[[ "$PACKAGE_ID" =~ ^[0-9]+$ ]]'
+
+  provenance:
+    name: Attest the tested Linux package
+    needs: [verify, container]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.verify.outputs.package_id != ''
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      # No checkout or archive extraction. Only hash the retained package.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.verify.outputs.package_id }}
+          merge-multiple: true
+          path: package
+          digest-mismatch: error
+      - name: Check the archive and its exact checksum entry
+        working-directory: package
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob dotglob
+          entries=(*)
+          archives=(uptimerl-*-linux-x86_64.tar.gz)
+          [[ ${#entries[@]} == 2 && ${#archives[@]} == 1 ]]
+          archive=${archives[0]}
+          [[ "$archive" =~ ^uptimerl-[0-9]+\.[0-9]+\.[0-9]+-linux-x86_64\.tar\.gz$ ]]
+          [[ -f "$archive" && ! -L "$archive" && -s "$archive" ]]
+          [[ -f "$archive.sha256" && ! -L "$archive.sha256" ]]
+          sha256sum -- "$archive" | cmp - "$archive.sha256"
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            package/uptimerl-*-linux-x86_64.tar.gz
+            package/uptimerl-*-linux-x86_64.tar.gz.sha256
+          create-storage-record: false
 
   container:
     runs-on: ubuntu-26.04

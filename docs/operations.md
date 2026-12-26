@@ -190,3 +190,23 @@ It either succeeds or refuses with a reason and leaves the world as it was. It r
 CI upgrades each change to a made-up next release and back with two players connected, and checks that they keep the same process, connection and room. It also checks that every release upgrades the last published one the same way, or that its [notes](releases) name the restart it needs.
 
 To make the package yourself, run `deploy/package.sh 0.6.0 out` on the operating system it is for. It builds the checked-out commit with upgrade instructions from the version you name.
+
+### Verify a tested package before extraction
+
+After a successful live upgrade and rollback on `main`, CI retains the tested Linux archive and checksum for seven days. A separate job attests both files after the container check passes. For release preparation, use that run's `tested-linux-x86_64` files unchanged. A local rebuild can produce different bytes. Pull requests and releases that skip the live test because they require a restart do not receive this attestation.
+
+From a clean download directory, set `VERSION` to the version without the leading v and `COMMIT` to the full reviewed release commit. Check that the tag resolves to that commit. Use a trusted [GitHub CLI](https://cli.github.com/manual/gh_attestation_verify) before extracting or starting the release.
+
+```bash
+set -euo pipefail
+archive="uptimerl-${VERSION:?set VERSION}-linux-x86_64.tar.gz"
+for file in "$archive" "$archive.sha256"; do
+    gh attestation verify "$file" --repo pueo-labs/uptimerl \
+        --signer-workflow pueo-labs/uptimerl/.github/workflows/ci.yml \
+        --source-ref refs/heads/main --source-digest "${COMMIT:?set COMMIT}" \
+        --deny-self-hosted-runners
+done
+sha256sum -- "$archive" | cmp - "$archive.sha256"
+```
+
+Stop if any check fails. The signed source ref is the tested branch. Historical files, including the original 0.7.1 release, predate this check. A matching checksum alone does not establish build provenance.

@@ -51,7 +51,7 @@ invite(Role, Seats, Hours) ->
         {error, _} = Err -> Err
     end.
 
-%% Called by a session. The seat is freed when that process ends. A code for one
+%% Called by a session. A kick or process exit frees the seat. A code for one
 %% person moves to their newest connection, so a dropped line locks nobody out.
 -spec redeem(binary()) -> {ok, #{id := pos_integer(), role := role()}} | {error, invalid | full | unavailable}.
 redeem(Code) ->
@@ -183,9 +183,15 @@ handle_call({kick, Pid}, _From, #{invites := Invites, seats := Taken} = State) -
         [] ->
             {reply, {ok, no_invitation}, State};
         [Id | _] ->
+            %% Shutdown is asynchronous. Complete the removal before replying.
+            Remaining = maps:filter(fun
+                (Ref, {P, _}) when P =:= Pid -> erlang:demonitor(Ref, [flush]), false;
+                (_, _) -> true
+            end, Taken),
+            Released = State#{seats := Remaining},
             case Invites of
-                #{Id := #{seats := Seats}} when Seats > 1 -> {reply, {ok, {shared, Id}}, State};
-                _ -> {reply, {ok, withdrawn}, State#{invites := maps:remove(Id, Invites)}}
+                #{Id := #{seats := Seats}} when Seats > 1 -> {reply, {ok, {shared, Id}}, Released};
+                _ -> {reply, {ok, withdrawn}, Released#{invites := maps:remove(Id, Invites)}}
             end
     end;
 handle_call(party, {Pid, _}, State) ->

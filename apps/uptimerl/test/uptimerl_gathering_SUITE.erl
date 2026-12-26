@@ -18,6 +18,7 @@
     t_gate_failure_removes_nobody/1,
     t_mute_hides_one_player/1,
     t_reports_reach_only_the_host/1,
+    t_seat_freed_before_exit/1,
     t_kick_and_revoke_remove_players/1,
     t_only_a_host_controls_the_world/1,
     t_names_cannot_mislead/1,
@@ -224,6 +225,15 @@ t_reports_reach_only_the_host(Config) ->
     ?assertEqual(50, length(Reports)),
     ?assert(lists:any(fun(#{reason := R}) -> R =:= <<"keeps insulting me">> end, Reports)).
 
+%% Stay alive after the kick so DOWN cannot mask stale seat accounting.
+t_seat_freed_before_exit(Config) ->
+    _ = remote_world(Config, []),
+    {ok, #{id := Id, code := Code}} = uptimerl_gate:invite(guest, 2, 1),
+    {ok, _} = uptimerl_gate:redeem(Code),
+    ?assertEqual({ok, {shared, Id}}, uptimerl_gate:kick(self())),
+    receive removed_by_host -> ok after 1000 -> ct:fail(no_kick) end,
+    ?assertEqual({ok, 0}, uptimerl_gate:revoke(Id)).
+
 t_kick_and_revoke_remove_players(Config) ->
     Port = remote_world(Config, []),
     Host = host(Config, Port, <<"Hana">>),
@@ -239,7 +249,7 @@ t_kick_and_revoke_remove_players(Config) ->
     see(Ada, <<"The host has ended your visit">>),
     ?assertMatch({_, _}, binary:match(cmd(Bea, <<"who">>), <<"Bea">>)),
     {match, [Id]} = re:run(Shared, "Invitation (\\d+)", [{capture, all_but_first, binary}]),
-    wait_until(fun() -> uptimerl_registry:lookup_session(<<"Ada">>) =:= error end),
+    ?assertEqual([1], [In || #{id := I, inside := In} <- uptimerl_gate:invites(), I =:= binary_to_integer(Id)]),
     ?assertMatch({_, _}, binary:match(cmd(Host, <<"revoke ", Id/binary>>), <<"1 removed">>)),
     see(Bea, <<"The host has ended your visit">>).
 

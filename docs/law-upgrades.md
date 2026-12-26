@@ -30,12 +30,12 @@ A law can load perfectly and still be wrong. Without a guard, every room and ses
 
 **Before it loads.** The candidate is compiled under another module name and asked a fixed set of questions in a process with three seconds and limited memory. Every function must exist, return and keep its promise: damage is never negative, a price is never zero, a phase is one of the four, a notice is one printable line. The promises are listed in `uptimerl_law.erl`. If one is broken, the upgrade is refused, the reason goes to the caller and the chronicle, and the law in force is not touched.
 
-**For a minute after.** The new law is on probation (`law_probation_ms`, 60000 by default). If a call to it crashes or breaks a promise, the law manager loads the version before it, announces that and records why. The call that failed is then answered by the good version, so the player who hit the problem keeps their session. `inspect <law>` shows the time left.
+**After loading.** The new law is on probation (`law_probation_ms`, 60000 by default). The timer marks recent changes. Even after it expires, if a call crashes or breaks a promise, the law manager loads the version before it, announces that and records why. The call that failed is then answered by the good version, so the player who hit the problem keeps their session. `inspect <law>` shows the time left.
 
 The way back follows the same rules as the way forward:
 
 - `code:soft_purge/1` only. If a process is still inside the version before, going back would kill it, so the new law stays and the chronicle says so.
-- Once. A version leaves probation before anything else happens, so a return can never loop.
+- Once. The manager consumes the single return attempt before loading the previous version, even if the timer has expired.
 - A restart of the law manager keeps the probation, and finishes a return that was interrupted.
 - Version numbers are not used twice. If version 5 is undone, the next change is version 6.
 

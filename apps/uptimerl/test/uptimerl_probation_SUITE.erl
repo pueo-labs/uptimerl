@@ -160,10 +160,18 @@ t_no_safe_way_back_is_said_once(Config) ->
     receive {'DOWN', Ref, _, _, _} -> ok after 3000 -> ct:fail(linger) end.
 
 t_probation_ends(Config) ->
-    plant(Config, law_gravity, 2, [bad_at_seven()]),
-    {ok, _} = uptimerl:upgrade_law(law_gravity),
-    ?assertError(function_clause, uptimerl_law:call(law_gravity, apparent_weight, [7])),
-    ?assertEqual({2, 0}, {law_gravity:vsn(), count("failed on probation")}).
+    {A, B, Pids} = two(Config),
+    Clock = whereis(uptimerl_clock),
+    Supervisor = whereis(uptimerl_session_sup),
+    plant(Config, law_time, 2, ["phase(20) -> error(late_fault); phase(_) -> dawn."]),
+    {ok, _} = uptimerl:upgrade_law(law_time),
+    {ok, #{probation_ms := 0}} = uptimerl_law_mgr:inspect_law(law_time),
+    [ok = uptimerl_clock:tick_now() || _ <- lists:seq(1, 21)],
+    ?assertEqual(day, uptimerl_clock:current_phase()),
+    ?assertEqual(Clock, whereis(uptimerl_clock)),
+    ?assertEqual(Supervisor, whereis(uptimerl_session_sup)),
+    ?assertEqual({1, 1}, {law_time:vsn(), count("failed after probation")}),
+    still_playing(A, B, Pids, 1).
 
 t_version_numbers_are_not_reused(Config) ->
     plant(Config, law_gravity, 2, [bad_at_seven()]),

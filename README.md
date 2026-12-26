@@ -65,7 +65,7 @@ uptimerl:status().                        %% uptime, sessions, laws, restarts
 Players can do it too. In the Law Hall, `propose gravity low_g` shows what would differ and the people in the room vote.
 
 - **Refuses rather than kills.** An upgrade never removes code that a process is still running. It names the process and stops.
-- **Laws on probation.** A law that breaks its promises is refused before it loads. One that fails in its first minute gives way to the version before it.
+- **Laws on probation.** A law that breaks its promises is refused before it loads. The first failure can restore the previous version even after the first minute.
 - **Whole releases, live.** `uptimerl:upgrade_release("0.8.0")` moves a running installation to the next release while people play, or changes nothing. CI does it on every change, there and back, with two players connected.
 - **The same world after a restart.** Machines do stop. With saving on, laws, notices and history return, uptime honestly starts at zero, and the world counts the interruption.
 

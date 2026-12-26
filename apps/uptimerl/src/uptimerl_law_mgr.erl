@@ -24,7 +24,7 @@
     law_time
 ]).
 
-%% How long a new law can still be undone by its first failure.
+%% How long inspect marks a new law as being on probation.
 -define(PROBATION_MS, 60000).
 
 -spec start_link() -> {ok, pid()} | {error, term()}.
@@ -285,25 +285,26 @@ go_back(Mod, Md5, What) ->
         {Other, _} when Other =/= Md5 ->
             %% Someone else reported it first and it is already replaced.
             returned;
-        {Md5, #{md5 := Md5, vsn := Vsn, previous := #{bin := Bin} = Previous}} when is_binary(Bin) ->
-            case probation_left(Entry, Md5) of
-                0 ->
-                    kept;
-                _ ->
-                    ok = uptimerl_chronicle:end_law_probation(Mod),
-                    Name = atom_to_binary(Mod),
-                    case ensure_soft_purge(Mod) of
-                        ok ->
-                            {module, Mod} = code:load_binary(Mod, atom_to_list(Mod) ++ ".beam", Bin),
-                            Id = Previous#{highest => highest(Entry)},
-                            ok = uptimerl_chronicle:record_event(<<"The new ", Name/binary, " failed on probation: ", What/binary, ".">>),
-                            ok = publish(Mod, Vsn, Id, returned),
-                            {returned, Id};
-                        {error, _} ->
-                            ok = uptimerl_chronicle:record_event(<<"The new ", Name/binary, " failed on probation: ", What/binary,
-                                ". It stays, because the version before it is still in use.">>),
-                            kept
-                    end
+        {Md5, #{md5 := Md5, vsn := Vsn, until := _, previous := #{bin := Bin} = Previous}} when is_binary(Bin) ->
+            %% Expiry changes the notice. Removing until consumes the one
+            %% rollback attempt, even when a busy process prevents a purge.
+            When = case probation_left(Entry, Md5) of
+                0 -> <<"after probation">>;
+                _ -> <<"on probation">>
+            end,
+            ok = uptimerl_chronicle:end_law_probation(Mod),
+            Name = atom_to_binary(Mod),
+            case ensure_soft_purge(Mod) of
+                ok ->
+                    {module, Mod} = code:load_binary(Mod, atom_to_list(Mod) ++ ".beam", Bin),
+                    Id = Previous#{highest => highest(Entry)},
+                    ok = uptimerl_chronicle:record_event(<<"The new ", Name/binary, " failed ", When/binary, ": ", What/binary, ".">>),
+                    ok = publish(Mod, Vsn, Id, returned),
+                    {returned, Id};
+                {error, _} ->
+                    ok = uptimerl_chronicle:record_event(<<"The new ", Name/binary, " failed ", When/binary, ": ", What/binary,
+                        ". It stays, because the version before it is still in use.">>),
+                    kept
             end;
         _ ->
             kept

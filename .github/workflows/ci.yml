@@ -104,6 +104,17 @@ jobs:
 
       - name: Upgrade the last published release, or name the restart
         run: bash deploy/check-previous.sh
+        env:
+          UPTIMERL_PACKAGE_DIR: ${{ runner.temp }}/tested-package
+
+      - name: Retain the tested upgrade and checksum
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: tested-linux-x86_64
+          path: ${{ runner.temp }}/tested-package/
+          # A release documented as requiring a restart skips the live test.
+          if-no-files-found: warn
+          retention-days: 7
 
   container:
     runs-on: ubuntu-26.04

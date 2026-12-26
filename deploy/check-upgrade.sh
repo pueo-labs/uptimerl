@@ -114,4 +114,11 @@ RESULT=$(ask "uptimerl:upgrade_release(\"$FROM\")"); echo "$RESULT"
 same_world "$FROM"
 [ "$(ask 'maps:get(restarts, uptimerl_chronicle:stats())')" = 0 ] || fail "something was restarted"
 grep -q "Connection closed" "$TMP/Ada.log" "$TMP/Bot.log" && fail "a player was disconnected"
+# Retain the exact package exercised above, only after both directions pass.
+if [ -n "${UPTIMERL_PACKAGE_DIR:-}" ]; then
+    mkdir -p "$UPTIMERL_PACKAGE_DIR"
+    NAME="uptimerl-$TO-linux-x86_64.tar.gz"
+    cp "$OUT/uptimerl-$TO.tar.gz" "$UPTIMERL_PACKAGE_DIR/$NAME"
+    (cd "$UPTIMERL_PACKAGE_DIR" && sha256sum "$NAME" > "$NAME.sha256")
+fi
 echo "All checks passed."

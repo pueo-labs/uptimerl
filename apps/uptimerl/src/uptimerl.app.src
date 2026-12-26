@@ -1,6 +1,6 @@
 {application, uptimerl, [
     {description, "A telnet MUD in 100% Erlang/OTP that is changed and mended while it runs"},
-    {vsn, "0.7.0"},
+    {vsn, "0.7.1"},
     {registered, [
         uptimerl_sup,
         uptimerl_chronicle,

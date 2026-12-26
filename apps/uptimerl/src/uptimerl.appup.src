@@ -1,42 +1,10 @@
-%% Moves a running 0.6.0 here with players connected, and back. CI does both.
-%% Going up, what is called is loaded before what calls it. Going down is the
-%% reverse. No process keeps anything new that 0.6.0 cannot read, and law modules
-%% did not change, so laws changed live stay in force.
-{"0.7.0",
- [{"0.6.0", [
-    {add_module, uptimerl_story},
-    {load_module, uptimerl_world_data, soft_purge, soft_purge, []},
-    {load_module, uptimerl_law_compiler, soft_purge, soft_purge, []},
-    {load_module, uptimerl_render, soft_purge, soft_purge, []},
-    {load_module, uptimerl_registry, soft_purge, soft_purge, []},
-    {load_module, uptimerl_store, soft_purge, soft_purge, []},
-    {load_module, uptimerl_chronicle, soft_purge, soft_purge, []},
-    {load_module, uptimerl_traces, soft_purge, soft_purge, []},
+%% Both fixes keep the state layouts of 0.7.0. Leave live laws untouched.
+{"0.7.1",
+ [{"0.7.0", [
     {load_module, uptimerl_gate, soft_purge, soft_purge, []},
-    {load_module, uptimerl_listener, soft_purge, soft_purge, []},
-    {load_module, uptimerl_presence, soft_purge, soft_purge, []},
-    {load_module, uptimerl_room, soft_purge, soft_purge, []},
-    {load_module, uptimerl_mob, soft_purge, soft_purge, []},
-    {load_module, uptimerl_clock, soft_purge, soft_purge, []},
-    {load_module, uptimerl_cmd, soft_purge, soft_purge, []},
-    {load_module, uptimerl_session, soft_purge, soft_purge, []}
+    {load_module, uptimerl_law_mgr, soft_purge, soft_purge, []}
  ]}],
- [{"0.6.0", [
-    {load_module, uptimerl_session, soft_purge, soft_purge, []},
-    {load_module, uptimerl_cmd, soft_purge, soft_purge, []},
-    {load_module, uptimerl_clock, soft_purge, soft_purge, []},
-    {load_module, uptimerl_mob, soft_purge, soft_purge, []},
-    {load_module, uptimerl_room, soft_purge, soft_purge, []},
-    {load_module, uptimerl_presence, soft_purge, soft_purge, []},
-    {load_module, uptimerl_listener, soft_purge, soft_purge, []},
-    {load_module, uptimerl_gate, soft_purge, soft_purge, []},
-    {load_module, uptimerl_traces, soft_purge, soft_purge, []},
-    {load_module, uptimerl_chronicle, soft_purge, soft_purge, []},
-    {load_module, uptimerl_store, soft_purge, soft_purge, []},
-    {load_module, uptimerl_registry, soft_purge, soft_purge, []},
-    {load_module, uptimerl_render, soft_purge, soft_purge, []},
-    {load_module, uptimerl_law_compiler, soft_purge, soft_purge, []},
-    {load_module, uptimerl_world_data, soft_purge, soft_purge, []},
-    {delete_module, uptimerl_story}
- ]}]
-}.
+ [{"0.7.0", [
+    {load_module, uptimerl_law_mgr, soft_purge, soft_purge, []},
+    {load_module, uptimerl_gate, soft_purge, soft_purge, []}
+ ]}]}.

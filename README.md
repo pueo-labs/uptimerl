@@ -46,7 +46,7 @@ escript tools/client/pqtelnet.escript     # join it from another terminal
 
 Then type `hint`. Four lines of typing, counting your name, get you to something that breaks and is rebuilt.
 
-Prefer real Telnet? `rebar3 shell --config config/retro.config`, then `telnet 127.0.0.1 4000`. That connection is not encrypted and works only on the same machine.
+Prefer real Telnet? `rebar3 shell --config config/retro.config`, then `telnet 127.0.0.1 4000`. **Plaintext, local guests only.** Never forward this port or type secrets. For network play use the verified TLS client above.
 
 Needs Erlang/OTP 29.2.1 ([releases](https://github.com/erlang/otp/releases)) and rebar3 3.28.1 ([releases](https://github.com/erlang/rebar3/releases)). Or take a [release](https://github.com/pueo-labs/uptimerl/releases), which brings its own Erlang and has the same steps built in: `bin/uptimerl setup`, `foreground` and `client`. To keep a world running, use the sample service unit or the container ([docs/operations.md](docs/operations.md#running-it-as-a-service)).
 
@@ -88,7 +88,7 @@ A MUD needs the same things: many independent actors, constant small failures, a
 
 **For whoever runs it**
 
-- **Verified and encrypted by default:** TLS 1.3 with a hybrid post-quantum key exchange (`x25519mlkem768`) from OTP's own `ssl`. If that is not possible, the world does not start.
+- **Verified and encrypted by default:** TLS 1.3 with a hybrid post-quantum key exchange (`x25519mlkem768`) from OTP's own `ssl`. The secure profiles refuse to start without it. The generated certificate uses classical ECDSA. See [what the connection protects](docs/operations.md#what-the-encryption-does-and-does-not-prove).
 - **Your name is not your password:** everyone starts as a guest. If the operator turns on saving, `journal keep` gives a private key that brings your progress back.
 - **Invite only beyond this machine:** hosts hand out codes and can withdraw them, and anyone can mute or report. Talk is never written to disk or logs. [Hosting a gathering](docs/gatherings.md)
 - **One protocol for people and agents:** the same connection and the same plain text. `help agents` has the whole grammar.

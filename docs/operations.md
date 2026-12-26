@@ -32,9 +32,11 @@ For classic Telnet on the same machine, use `rebar3 shell --config config/retro.
 
 ### What the encryption does and does not prove
 
-- **Key exchange** is a hybrid of X25519 and ML-KEM-768, so recorded traffic stays private even if one of the two is broken later.
+- **Key exchange** is a hybrid of X25519 and ML-KEM-768, designed to protect recorded sessions against future quantum decryption.
 - **Server identity** is proven by the certificate, which uses ordinary ECDSA. That part is not post-quantum.
 - **Player identity** is not proven by the connection. See journals below.
+
+The server reads game traffic. [Signal’s ratchet research](https://signal.org/blog/spqr/) addresses a different problem, keeping end-to-end messages protected as conversations continue. [NSA’s CNSA 2.0 FAQ](https://www.nsa.gov/Portals/75/documents/CNSA%20Suite%20documents%2009-2026/CSI_CNSA_2.0_FAQ_.pdf) treats key establishment and signatures separately for US national security systems. This game makes no CNSA compliance claim. Keep the verified OTP client for network play. An SSH login would require a separate host trust policy and a second protocol to maintain.
 
 ### Letting other machines join
 
@@ -91,6 +93,17 @@ There is no Compose file, because there is only one container and it would not s
 | The process, service or container restarts | lost, uptime starts at zero | lost | kept in the data directory or volume | kept only with `persist_dir`, and the interruption is counted |
 
 [`deploy/check.sh`](../deploy/check.sh) installs the service or container on a disposable machine, has two players meet, replaces it, removes it and checks that nothing is left. CI runs both on every change. A local container run on 2026-12-21 measured 139 MB of memory and 0.8% of one core with one quiet player, and sent 2 KB of text for a short visit. That is a starting point for sizing, not a capacity test.
+
+### Changing a private trust anchor
+
+For a planned change with both authorities still trusted, rehearse the transition on a test world first. Use separate PEM files for each step so clients open the intended trust set.
+
+1. Verify the new public CA through an independent trusted channel. Distribute a temporary PEM bundle containing both public CA certificates. Keep private keys on the server.
+2. Check the current server with the bundle and the expected hostname. A client trusting only the future CA must still refuse it.
+3. Install the matching replacement certificate and key, then reload as below. Check that existing players remain connected. Fresh connections with the bundle and the new CA alone must work. The old CA alone must fail.
+4. Move clients to the new CA alone and retire the bundle. Never extend trust in a suspected compromised CA with this overlap procedure.
+
+The rotation case in `uptimerl_identity_SUITE` exercises this sequence with locally generated ECDSA identities. A post-quantum certificate still needs separate OTP interoperability and rejection tests.
 
 ### Renewing a certificate
 

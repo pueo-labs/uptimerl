@@ -28,7 +28,7 @@ In a checkout, `escript tools/identity.escript` is the setup step and `escript t
 
 Setup writes three files to `data/identity`: the server certificate, its private key, and `ca.pem`, the trust anchor that clients check against. The anchor's own private key is thrown away, so nobody can use it to vouch for another server. Setup never replaces an existing identity. The certificate lasts two years. An identity made by 0.5.0 or earlier works with the bundled client, but some strict clients, such as Python 3.13 and later, refuse it. To replace it, move `data/identity` away, run `setup` again, then [reload it](#renewing-a-certificate).
 
-For classic Telnet on the same machine, use `rebar3 shell --config config/retro.config`, or `UPTIMERL_CONFIG=etc/retro.config bin/uptimerl foreground` from the release directory. Then `telnet 127.0.0.1 4000`.
+**Classic Telnet is plaintext.** Keep it on loopback for local guests. Never forward this port or enter secrets. For a local session, use `rebar3 shell --config config/retro.config`, or `UPTIMERL_CONFIG=etc/retro.config bin/uptimerl foreground` from the release directory. Then `telnet 127.0.0.1 4000`.
 
 ### What the encryption does and does not prove
 
@@ -36,7 +36,7 @@ For classic Telnet on the same machine, use `rebar3 shell --config config/retro.
 - **Server identity** is proven by the certificate, which uses ordinary ECDSA. That part is not post-quantum.
 - **Player identity** is not proven by the connection. See journals below.
 
-The server reads game traffic. [Signal’s ratchet research](https://signal.org/blog/spqr/) addresses a different problem, keeping end-to-end messages protected as conversations continue. [NSA’s CNSA 2.0 FAQ](https://www.nsa.gov/Portals/75/documents/CNSA%20Suite%20documents%2009-2026/CSI_CNSA_2.0_FAQ_.pdf) treats key establishment and signatures separately for US national security systems. This game makes no CNSA compliance claim. Keep the verified OTP client for network play. An SSH login would require a separate host trust policy and a second protocol to maintain.
+The server reads game traffic. [Signal’s ratchet research](https://signal.org/blog/spqr/) addresses a different problem, keeping end-to-end messages protected as conversations continue. [NSA’s CNSA 2.0 FAQ](https://www.nsa.gov/Portals/75/documents/CNSA%20Suite%20documents%2009-2026/CSI_CNSA_2.0_FAQ_.pdf) treats key establishment and signatures separately for US national security systems. This game makes no CNSA compliance claim. Keep the verified OTP client for network play. The [joining decision](../ROADMAP.md#joining-decision-december-2026) keeps the SSH prototype outside the supported profiles.
 
 ### Letting other machines join
 

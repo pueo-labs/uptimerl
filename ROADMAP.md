@@ -170,4 +170,12 @@ At its core this is a place that keeps going while it breaks and changes around 
 |---|---|
 | Do people come back? | A small gathering at a named time, and an honest count of who arrived, how long joining took, and who returned. [How to host one](docs/gatherings.md) |
 | Is reader mode pleasant to use? | Someone who uses a screen reader every day |
-| Should joining need no install? | A decision on ordinary SSH clients ([#15](https://github.com/pueo-labs/uptimerl/issues/15)). A draft works, but the language rule forbids every `ssh` call, and widening it is the owner's choice |
+| Is setup costing us players? | Record where guests stop during the next gathering. Compare successful joins with failed attempts before taking on another network protocol. |
+
+### Joining decision, December 2026
+
+Keep the verified TLS client for network play. Classic Telnet remains an optional plaintext experience for local guests. Never forward its port or send credentials over it.
+
+The [ordinary SSH client experiment](https://github.com/pueo-labs/uptimerl/pull/33) showed how a guest might join without installing the game client. It would also put another protocol parser before login and require a second way to verify the host. The prototype still needs platform and live upgrade evidence. Keep the language audit intact and the prototype out of the release.
+
+Revisit [#15](https://github.com/pueo-labs/uptimerl/issues/15) if setup measurably prevents people joining. First try simplifying the verified client. Any future SSH proposal needs a verified host identity on first use, a guest path that avoids offering personal keys, and evidence for the client refusals and upgrade checks in the original discussion. Track [server authentication](https://github.com/pueo-labs/uptimerl/issues/45) separately from the [existing hybrid key exchange](docs/operations.md#what-the-encryption-does-and-does-not-prove).

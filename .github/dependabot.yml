@@ -1,6 +1,17 @@
 version: 2
+# This OTP project has no external rebar3 dependencies or Mix manifest.
 updates:
   - package-ecosystem: github-actions
     directory: /
     schedule:
-      interval: weekly
+      interval: daily
+    groups:
+      actions:
+        update-types: [minor, patch]
+  - package-ecosystem: docker
+    directory: /deploy
+    schedule:
+      interval: daily
+    groups:
+      images:
+        update-types: [minor, patch]

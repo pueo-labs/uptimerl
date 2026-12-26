@@ -79,7 +79,17 @@ mkdir "$TMP/world/releases/$TO"
 cp "$OUT/uptimerl-$TO.tar.gz" "$TMP/world/releases/$TO/uptimerl.tar.gz"
 
 # A process stopped in the middle of code that would be removed.
-ask 'begin L = fun L(N) when N > 0 -> P = spawn(fun() -> (fun S() -> uptimerl_world_data:rooms_in_region(foundry), S() end)() end), timer:sleep(5), erlang:suspend_process(P), case process_info(P, current_function) of {_, {uptimerl_world_data, _, _}} -> P; _ -> exit(P, kill), L(N - 1) end end, LINGER = L(500), code:load_file(uptimerl_world_data), is_pid(LINGER) end' > /dev/null
+# Hold code that this particular upgrade will actually replace. Use a
+# synthetic gate state so the test never consumes a real invitation.
+if grep -q 'load_module, uptimerl_gate,' "$NEW/apps/uptimerl/src/uptimerl.appup.src"; then
+    MOD=uptimerl_gate
+    CALL='uptimerl_gate:handle_call(invites, ignored, #{invites => #{1 => #{role => guest, seats => 2, hash => <<>>, expires => infinity}}, seats => #{}})'
+else
+    MOD=uptimerl_world_data
+    CALL='uptimerl_world_data:rooms_in_region(foundry)'
+fi
+HELD=$(ask "begin L = fun L(N) when N > 0 -> P = spawn(fun() -> (fun S() -> $CALL, S() end)() end), timer:sleep(5), erlang:suspend_process(P), case process_info(P, current_function) of {_, {$MOD, _, _}} -> P; _ -> exit(P, kill), L(N - 1) end end, LINGER = L(500), {module, $MOD} = code:load_file($MOD), erlang:check_process_code(LINGER, $MOD) end")
+[ "$HELD" = true ] || fail "could not hold old code in $MOD"
 RESULT=$(ask "uptimerl:upgrade_release(\"$TO\")"); echo "$RESULT"
 [[ $RESULT == *lingering_processes* ]] || fail "moved although a process was in old code"
 [ "$(ask "$STATE")" = "$BEFORE" ] || fail "a refused upgrade changed something"

@@ -14,6 +14,7 @@
 -define(NAME_PROMPT, "Enter your name (1-20 letters, digits, _ or -): ").
 -define(INVITE_PROMPT, "This world is invite-only.\r\nInvitation code: ").
 -define(EXPLAIN_MS, 400).
+-define(MAX_REVIEW, 8).
 -define(JOURNAL_KEYS, [title, quests, deeds, notes, aliases, coins, theme, mode, hud, brief]).
 
 -export([start_link/2, activate/1]).
@@ -94,6 +95,8 @@ new_fields() ->
         unsaid => undefined,
         warned => [],
         pending => [],
+        review => [],
+        review_idx => 0,
         tokens => float(?COMMAND_BURST),
         refilled_at => Now,
         last_input_at => Now
@@ -224,6 +227,9 @@ on_info({world_msg, Role, Msg}, #{phase := playing} = State) ->
     send_raw(State, ["\r\n", uptimerl_render:style(Role, [tag(<<"WORLD: ">>, State), Msg], Theme), "\r\n", prompt(State)]),
     {noreply, State};
 
+on_info({world_event, Event}, #{phase := playing} = State) when is_map(Event) ->
+    {noreply, record_review(Event, State)};
+
 on_info({chat, Role, Speaker, Msg}, #{phase := playing, theme := Theme} = State) ->
     case is_muted(Speaker, State) of
         true ->
@@ -253,12 +259,12 @@ on_info(removed_by_host, State) ->
     send_raw(State, "\r\nThe host has ended your visit. Disconnecting.\r\n"),
     {stop, normal, State};
 
-on_info({receive_item, FromName, ItemId}, #{phase := playing, inventory := Inv} = State) ->
+on_info({receive_item, FromName, ItemId}, #{phase := playing, room := Room, inventory := Inv} = State) ->
     {ok, #{name := IName}} = uptimerl_world_data:item_spec(ItemId),
     Theme = maps:get(theme, State),
     Msg = <<FromName/binary, " hands you ", IName/binary, ".">>,
     send_raw(State, ["\r\n", uptimerl_render:style(accent, [tag(<<"WORLD: ">>, State), Msg], Theme), "\r\n", prompt(State)]),
-    {noreply, State#{inventory := [ItemId | Inv]}};
+    {noreply, record_review(#{type => item_received, room => Room, item => ItemId}, State#{inventory := [ItemId | Inv]})};
 
 on_info({leader_moved, LeaderName, Dir, DestRoom}, #{phase := playing, following := Following, room := CurRoom} = State)
   when is_binary(Following) ->
@@ -276,7 +282,10 @@ on_info({leader_moved, LeaderName, Dir, DestRoom}, #{phase := playing, following
                             DirBin = atom_to_binary(Dir, utf8),
                             case relocate(DestRoom, State) of
                                 {ok, _Meta, Moved} ->
-                                    NextState = grant_deed(first_steps, Moved),
+                                    NextState = record_review(
+                                        #{type => moved, room => DestRoom, dir => Dir},
+                                        grant_deed(first_steps, Moved)
+                                    ),
                                     send_line(NextState, dim, <<(tag(<<"WORLD: ">>, State))/binary, "You follow ", LeaderName/binary, " ", DirBin/binary, ".">>),
                                     ok = show_room(NextState),
                                     send_raw(NextState, prompt(NextState)),
@@ -314,12 +323,12 @@ on_info({seam_witnessed, _Kind, _Id, _Num}, #{phase := playing} = State) ->
 on_info({region_heal, TargetRegion, Amt}, #{phase := playing, region := TargetRegion, hp := Hp, max_hp := MaxHp} = State) ->
     {noreply, State#{hp := min(MaxHp, Hp + Amt)}};
 
-on_info({clock_tick, _Tick, _Phase, Burn}, #{phase := playing, lantern_lit := true, lantern_fuel := Fuel} = State) ->
+on_info({clock_tick, _Tick, _Phase, Burn}, #{phase := playing, room := Room, lantern_lit := true, lantern_fuel := Fuel} = State) ->
     NewFuel = max(0, Fuel - Burn),
     case NewFuel of
         0 ->
             send_line(State, alert, <<(tag(<<"WORLD: ">>, State))/binary, "Your brass lantern sputters out of oil! Use 'use oil' to refill it.">>),
-            {noreply, State#{lantern_fuel := 0, lantern_lit := false}};
+            {noreply, record_review(#{type => lantern, room => Room, status => empty}, State#{lantern_fuel := 0, lantern_lit := false})};
         _ ->
             {noreply, State#{lantern_fuel := NewFuel}}
     end;
@@ -364,7 +373,9 @@ code_change(OldVsn, State, Extra) when not is_map_key(pending, State) ->
         last_tell_from => undefined
     }), Extra);
 code_change({down, _Vsn}, #{schema_vsn := 2} = State, _Extra) ->
-    {ok, maps:remove(ui_hint, State#{schema_vsn := 1})};
+    {ok, maps:without([ui_hint, review, review_idx], State#{schema_vsn := 1})};
+code_change({down, _Vsn}, State, _Extra) ->
+    {ok, maps:without([review, review_idx], State)};
 code_change(_OldVsn, #{schema_vsn := 1} = State, v2) ->
     {ok, State#{schema_vsn => 2, ui_hint => upgraded}};
 code_change(_OldVsn, State, _Extra) ->
@@ -662,12 +673,12 @@ exec_cmd({move, Dir}, #{room := CurRoom, name := Name} = State) ->
             Ways = [atom_to_binary(D) || D <- lists:sort(maps:keys(uptimerl_room:exits(CurRoom)))],
             send_line(State, dim, iolist_to_binary(
                 ["There is no exit in that direction. From here you can go: ", lists:join(", ", Ways), "."])),
-            {continue, State};
+            {continue, record_review(#{type => move_failed, room => CurRoom, reason => no_exit}, State)};
         {ok, DestRoom} ->
             case check_carry_limit(State) of
                 {error, OverMsg} ->
                     send_line(State, alert, OverMsg),
-                    {continue, State};
+                    {continue, record_review(#{type => move_failed, room => CurRoom, reason => encumbered}, State)};
                 ok ->
                     case relocate(DestRoom, State) of
                         {ok, Meta, Moved} ->
@@ -679,12 +690,12 @@ exec_cmd({move, Dir}, #{room := CurRoom, name := Name} = State) ->
                             UseBrief = maps:get(brief, NextState, false) andalso AlreadyVisited,
                             ok = show_room(NextState, UseBrief),
                             maybe_gravity_stair_note(Meta, NextState),
-                            {continue, arrived(NextState)};
+                            {continue, record_review(#{type => moved, room => DestRoom, dir => Dir}, arrived(NextState))};
                         {error, _} ->
                             DirBin = atom_to_binary(Dir, utf8),
                             send_line(State, alert, <<"The room to the ", DirBin/binary,
                                 " is being rebuilt by the Loom. You are still where you were. Try '", DirBin/binary, "' again in a moment.">>),
-                            {continue, State}
+                            {continue, record_review(#{type => move_failed, room => CurRoom, reason => rebuilding}, State)}
                     end
             end
     end;
@@ -1138,23 +1149,26 @@ exec_cmd({propose, Law, Preset}, #{room := archive_hall, name := Name} = State) 
             error -> {error, unknown}
         end,
     case Said of
-        ok -> ok;
-        {error, Why} -> send_line(State, dim, not_proposed(Why))
-    end,
-    {continue, State};
+        ok ->
+            {continue, State};
+        {error, Why} ->
+            send_line(State, dim, not_proposed(Why)),
+            {continue, record_review(#{type => vote_proposed, room => archive_hall, outcome => review_reason(Why)}, State)}
+    end;
 exec_cmd({propose, _, _}, State) ->
     send_line(State, dim, <<"Laws are proposed and voted on in the Law Hall, east of the Brass Gate.">>),
     {continue, State};
 
 exec_cmd({vote, Choice}, #{room := archive_hall} = State) when Choice =:= <<"yes">>; Choice =:= <<"no">> ->
-    Text =
-        case uptimerl_vote:vote(binary_to_existing_atom(Choice)) of
-            ok -> <<"You vote ", Choice/binary, ". It counts while you stay, and you can change it.">>;
-            {error, none} -> <<"Nothing is being voted on. Try: propose gravity low_g">>;
-            {error, unavailable} -> <<"Votes cannot be counted right now. Try again in a moment.">>
+    ChoiceAtom = binary_to_existing_atom(Choice),
+    {Outcome, Text} =
+        case uptimerl_vote:vote(ChoiceAtom) of
+            ok -> {ok, <<"You vote ", Choice/binary, ". It counts while you stay, and you can change it.">>};
+            {error, none} -> {none, <<"Nothing is being voted on. Try: propose gravity low_g">>};
+            {error, unavailable} -> {unavailable, <<"Votes cannot be counted right now. Try again in a moment.">>}
         end,
     send_line(State, accent, Text),
-    {continue, State};
+    {continue, record_review(#{type => voted, room => archive_hall, choice => ChoiceAtom, outcome => Outcome}, State)};
 exec_cmd({vote, _}, State) ->
     Text =
         case uptimerl_vote:standing() of
@@ -1166,15 +1180,15 @@ exec_cmd({vote, _}, State) ->
     send_line(State, dim, iolist_to_binary(Text)),
     {continue, State};
 
-exec_cmd(withdraw, #{role := Role} = State) ->
-    Text =
+exec_cmd(withdraw, #{role := Role, room := Room} = State) ->
+    {NextState, Text} =
         case uptimerl_vote:withdraw(Role) of
-            ok -> <<"The proposal is withdrawn.">>;
-            {error, not_yours} -> <<"Only the person who made the proposal, or a host, can withdraw it.">>;
-            {error, _} -> <<"Nothing is being voted on.">>
+            ok -> {State, <<"The proposal is withdrawn.">>};
+            {error, not_yours} -> {record_review(#{type => vote_withdrawn, room => Room, outcome => not_yours}, State), <<"Only the person who made the proposal, or a host, can withdraw it.">>};
+            {error, _} -> {record_review(#{type => vote_withdrawn, room => Room, outcome => none}, State), <<"Nothing is being voted on.">>}
         end,
-    send_line(State, dim, Text),
-    {continue, State};
+    send_line(NextState, dim, Text),
+    {continue, NextState};
 
 exec_cmd(loom, #{region := Region} = State) ->
     Data = #{
@@ -1288,7 +1302,7 @@ exec_cmd({get, Query}, #{room := Room, inventory := Inv} = State) ->
         {ok, ItemId} ->
             {ok, #{name := IName}} = uptimerl_world_data:item_spec(ItemId),
             send_line(State, accent, <<"You pick up ", IName/binary, ".">>),
-            {continue, State#{inventory := [ItemId | Inv]}};
+            {continue, record_review(#{type => item_taken, room => Room, item => ItemId}, State#{inventory := [ItemId | Inv]})};
         {error, not_found} ->
             send_line(State, dim, <<"You do not see that here.">>),
             {continue, State};
@@ -1304,7 +1318,7 @@ exec_cmd({drop, Query, ground}, #{room := Room, inventory := Inv} = State) ->
                 ok ->
                     {ok, #{name := IName}} = uptimerl_world_data:item_spec(ItemId),
                     send_line(State, normal, <<"You drop ", IName/binary, ".">>),
-                    {continue, State#{inventory := RestInv}};
+                    {continue, record_review(#{type => item_dropped, room => Room, item => ItemId}, State#{inventory := RestInv})};
                 {error, _} ->
                     {continue, room_unavailable(State)}
             end;
@@ -1320,7 +1334,7 @@ exec_cmd({drop, Query, parapet}, #{room := Room, name := Name, inventory := Inv}
                 {ok, Impact, Dest} ->
                     send_line(State, accent, iolist_to_binary(io_lib:format(
                         "It tumbles down to ~p with impact ~p.", [Dest, Impact]))),
-                    {continue, State#{inventory := RestInv}};
+                    {continue, record_review(#{type => parapet_drop, room => Room, item => ItemId, dest => Dest, impact => Impact}, State#{inventory := RestInv})};
                 {error, no_parapet} ->
                     send_line(State, dim, <<"There is no parapet here. Climb up to the Relay Tower first.">>),
                     {continue, State};
@@ -1400,7 +1414,7 @@ exec_cmd({equip, Query}, #{inventory := Inv, equipment := Eq} = State) ->
                             Prev -> [Prev | RestInv]
                         end,
                     send_line(State, accent, iolist_to_binary(io_lib:format("Equipped ~s (~p slot).", [IName, Slot]))),
-                    {continue, State#{inventory := NextInv, equipment := maps:put(Slot, ItemId, Eq)}};
+                    {continue, record_review(#{type => item_equipped, room => maps:get(room, State), item => ItemId, slot => Slot}, State#{inventory := NextInv, equipment := maps:put(Slot, ItemId, Eq)})};
                 false ->
                     send_line(State, dim, <<"You cannot equip that item.">>),
                     {continue, State}
@@ -1420,7 +1434,7 @@ exec_cmd({unequip, SlotBin}, #{inventory := Inv, equipment := Eq} = State) ->
             {ok, #{name := IName}} = uptimerl_world_data:item_spec(ItemId),
             send_line(State, normal, <<"Unequipped ", IName/binary, ".">>),
             NextLit = case ItemId of brass_lantern -> false; _ -> maps:get(lantern_lit, State) end,
-            {continue, State#{inventory := [ItemId | Inv], equipment := maps:put(Slot, undefined, Eq), lantern_lit := NextLit}};
+            {continue, record_review(#{type => item_unequipped, room => maps:get(room, State), item => ItemId, slot => Slot}, State#{inventory := [ItemId | Inv], equipment := maps:put(Slot, undefined, Eq), lantern_lit := NextLit})};
         error ->
             send_line(State, dim, <<"Valid slots: weapon, armor, light, trinket.">>),
             {continue, State}
@@ -1434,19 +1448,19 @@ exec_cmd({use, Query}, #{inventory := Inv, hp := Hp, max_hp := MaxHp, lantern_fu
                     NewHp = min(MaxHp, Hp + Amt),
                     send_line(State, accent, iolist_to_binary(io_lib:format(
                         "You consume ~s and recover vigor (~p/~p).", [IName, NewHp, MaxHp]))),
-                    {continue, State#{inventory := RestInv, hp := NewHp}};
+                    {continue, record_review(#{type => item_used, room => maps:get(room, State), item => ItemId}, State#{inventory := RestInv, hp := NewHp})};
                 {ok, #{name := IName, effect := {tonic, HealAmt, AtkBoost}}} ->
                     NewHp = min(MaxHp, Hp + HealAmt),
                     NewBonus = min(9, maps:get(atk_bonus, State, 0) + AtkBoost),
                     send_line(State, title, iolist_to_binary(io_lib:format(
                         "You drink ~s! Vigor restored (~p/~p) and attack boosted (+~p total bonus).",
                         [IName, NewHp, MaxHp, NewBonus]))),
-                    {continue, State#{inventory := RestInv, hp := NewHp, atk_bonus := NewBonus}};
+                    {continue, record_review(#{type => item_used, room => maps:get(room, State), item => ItemId}, State#{inventory := RestInv, hp := NewHp, atk_bonus := NewBonus})};
                 {ok, #{name := IName, effect := {refill_lantern, Amt}}} ->
                     NewFuel = min(40, Fuel + Amt),
                     send_line(State, accent, iolist_to_binary(io_lib:format(
                         "You pour ~s into your brass lantern (fuel now ~p).", [IName, NewFuel]))),
-                    {continue, State#{inventory := RestInv, lantern_fuel := NewFuel}};
+                    {continue, record_review(#{type => item_used, room => maps:get(room, State), item => ItemId}, State#{inventory := RestInv, lantern_fuel := NewFuel})};
                 {ok, #{id := harmonic_key}} when map_get(room, State) =:= dragon_lair ->
                     exec_cmd({turn, <<"key">>}, State);
                 {ok, #{id := harmonic_key}} ->
@@ -1470,7 +1484,7 @@ exec_cmd({light, Query}, #{lantern_fuel := Fuel} = State) ->
             State1 = ensure_lantern_equipped(State),
             send_line(State1, accent, iolist_to_binary(io_lib:format(
                 "You strike a spark and light the brass lantern (fuel: ~p).", [Fuel]))),
-            {continue, grant_deed(lantern_bearer, State1#{lantern_lit := true})};
+            {continue, record_review(#{type => lantern, room => maps:get(room, State1), status => lit}, grant_deed(lantern_bearer, State1#{lantern_lit := true}))};
         true ->
             send_line(State, alert, <<"Your brass lantern is out of oil. Buy and 'use oil' to refill it.">>),
             {continue, State};
@@ -1479,9 +1493,9 @@ exec_cmd({light, Query}, #{lantern_fuel := Fuel} = State) ->
             {continue, State}
     end;
 
-exec_cmd({extinguish, _Query}, #{lantern_lit := true} = State) ->
+exec_cmd({extinguish, _Query}, #{lantern_lit := true, room := Room} = State) ->
     send_line(State, normal, <<"You extinguish the brass lantern, saving its oil.">>),
-    {continue, State#{lantern_lit := false}};
+    {continue, record_review(#{type => lantern, room => Room, status => extinguished}, State#{lantern_lit := false})};
 exec_cmd({extinguish, _Query}, State) ->
     send_line(State, dim, <<"Your lantern is not lit.">>),
     {continue, State};
@@ -1532,11 +1546,11 @@ exec_cmd({craft, Query}, #{room := Room, inventory := Inv} = State) ->
                                     case Output of
                                         lantern_overcharge ->
                                             send_line(State, title, <<"Workbench sparks! Your brass lantern is overcharged to 40 oil.">>),
-                                            {continue, grant_deed(artisan, State#{inventory := RestInv, lantern_fuel := 40})};
+                                            {continue, record_review(#{type => crafted, room => Room, output => lantern_overcharge}, grant_deed(artisan, State#{inventory := RestInv, lantern_fuel := 40}))};
                                         ItemId ->
                                             {ok, #{name := OName}} = uptimerl_world_data:item_spec(ItemId),
                                             send_line(State, title, <<"Workbench sparks! You craft a ", OName/binary, ".">>),
-                                            {continue, grant_deed(artisan, State#{inventory := [ItemId | RestInv]})}
+                                            {continue, record_review(#{type => crafted, room => Room, output => ItemId}, grant_deed(artisan, State#{inventory := [ItemId | RestInv]}))}
                                     end;
                                 error ->
                                     Missing = [item_display(I) || I <- Ings -- Inv],
@@ -1559,7 +1573,7 @@ exec_cmd({turn, Target}, #{room := sunken_cistern, name := Name} = State) ->
                         ok ->
                             ok = uptimerl_chronicle:record_event(<<Name/binary, " turned the Whispering Valve, spawning loom_sanctum live under foundry.">>),
                             send_line(State, title, <<"The wheel turns. There is now a room to the north (loom_sanctum, newly started and supervised). There wasn't one before. The wall would like it known that it's as surprised as you are.">>),
-                            {continue, grant_deed(valve_opener, State)};
+                            {continue, record_review(#{type => room_opened, room => sunken_cistern, opened => loom_sanctum}, grant_deed(valve_opener, State))};
                         {error, _} ->
                             send_line(State, alert, <<"The valve shudders and sticks. Try 'turn valve' again in a moment.">>),
                             {continue, State}
@@ -1638,7 +1652,7 @@ exec_cmd({give, ItemQuery, TargetQuery}, #{room := Room, name := Name, inventory
                             {ok, #{name := IName}} = uptimerl_world_data:item_spec(ItemId),
                             TargetPid ! {receive_item, Name, ItemId},
                             send_line(State, accent, <<"You hand ", IName/binary, " to ", TargetName/binary, ".">>),
-                            {continue, State#{inventory := RestInv}};
+                            {continue, record_review(#{type => item_given, room => Room, item => ItemId}, State#{inventory := RestInv})};
                         _ ->
                             send_line(State, dim, <<"There is nobody here by that name.">>),
                             {continue, State}
@@ -1647,7 +1661,7 @@ exec_cmd({give, ItemQuery, TargetQuery}, #{room := Room, name := Name, inventory
                     case uptimerl_mob:give(MobId, Name, ItemId) of
                         {ok, Reply, Rewards} ->
                             send_line(State, accent, Reply),
-                            State1 = apply_rewards(Rewards, State#{inventory := RestInv}),
+                            State1 = apply_rewards(Rewards, record_review(#{type => item_given, room => Room, item => ItemId}, State#{inventory := RestInv})),
                             State2 =
                                 case {MobId, ItemId} of
                                     {vaelith, harmonic_key} -> grant_deed(dragon_friend, State1);
@@ -1698,7 +1712,7 @@ exec_cmd({buy, Query}, #{room := Room, coins := Coins, inventory := Inv} = State
                     {ok, #{name := IName}} = uptimerl_world_data:item_spec(ItemId),
                     send_line(State, accent, iolist_to_binary(io_lib:format(
                         "Purchased ~s for ~p copper (~p copper remaining).", [IName, Price, Coins - Price]))),
-                    {continue, State#{coins := Coins - Price, inventory := [ItemId | Inv]}};
+                    {continue, record_review(#{type => item_bought, room => Room, item => ItemId, price => Price}, State#{coins := Coins - Price, inventory := [ItemId | Inv]})};
                 {ok, _ItemId, Price} ->
                     send_line(State, alert, iolist_to_binary(io_lib:format(
                         "That costs ~p copper, and you only have ~p.", [Price, Coins]))),
@@ -1724,16 +1738,16 @@ exec_cmd({sell, Query}, #{room := Room, coins := Coins, inventory := Inv} = Stat
                     Price = uptimerl_law:call(law_economy, sell_price, [Base]),
                     send_line(State, accent, iolist_to_binary(io_lib:format(
                         "Sold ~s for ~p copper (law_economy v~p).", [IName, Price, law_economy:vsn()]))),
-                    {continue, State#{coins := Coins + Price, inventory := RestInv}};
+                    {continue, record_review(#{type => item_sold, room => Room, item => ItemId, price => Price}, State#{coins := Coins + Price, inventory := RestInv})};
                 error ->
                     send_line(State, dim, <<"You do not have that item in your pack.">>),
                     {continue, State}
             end
     end;
 
-exec_cmd(brace, State) ->
+exec_cmd(brace, #{room := Room} = State) ->
     send_line(State, accent, <<"You plant your boots and raise your guard. Incoming damage on the next exchange is halved!">>),
-    {continue, State#{braced := true}};
+    {continue, record_review(#{type => braced, room => Room}, State#{braced := true})};
 
 exec_cmd({feint, Target}, State) ->
     do_combat_action(Target, true, State);
@@ -1756,7 +1770,7 @@ exec_cmd(flee, #{room := Room} = State) ->
                         {ok, _Meta, NextState} ->
                             send_line(NextState, accent, iolist_to_binary(io_lib:format("You bolt ~p!", [Dir]))),
                             ok = show_room(NextState),
-                            {continue, NextState};
+                            {continue, record_review(#{type => moved, room => Dest, dir => Dir}, NextState)};
                         {error, _} ->
                             send_line(State, alert, iolist_to_binary(io_lib:format(
                                 "The way ~p is being rebuilt by the Loom. You are still here.", [Dir]))),
@@ -1771,11 +1785,16 @@ exec_cmd(flee, #{room := Room} = State) ->
 exec_cmd({poke, Target}, #{room := Room, name := Name} = State) ->
     case uptimerl_mob:find_in_room(Room, Target) of
         {ok, MobId} ->
-            case uptimerl_mob:poke(MobId, Name) of
-                {ok, Msg} -> send_line(State, alert, Msg);
-                {error, _} -> send_line(State, alert, <<"A seam of static flashes as the target reconstructs!">>)
-            end,
-            {continue, State};
+            Outcome =
+                case uptimerl_mob:poke(MobId, Name) of
+                    {ok, Msg} ->
+                        send_line(State, alert, Msg),
+                        ok;
+                    {error, _} ->
+                        send_line(State, alert, <<"A seam of static flashes as the target reconstructs!">>),
+                        reconstructing
+                end,
+            {continue, record_review(#{type => poked, room => Room, mob => MobId, outcome => Outcome}, State)};
         error ->
             send_line(State, dim, <<"Poke what? Try 'poke golem' in the Tinker's Workshop.">>),
             {continue, State}
@@ -1797,11 +1816,11 @@ exec_cmd({ring, _}, State) ->
 
 exec_cmd(rest, #{room := hearth_tavern, max_hp := MaxHp} = State) ->
     send_line(State, accent, <<"You sit down by the hearth, and nobody asks you for anything. Your vigor is fully restored.">>),
-    {continue, State#{hp := MaxHp}};
-exec_cmd(rest, #{hp := Hp, max_hp := MaxHp} = State) ->
+    {continue, record_review(#{type => rested, room => hearth_tavern, hp => MaxHp, max_hp => MaxHp}, State#{hp := MaxHp})};
+exec_cmd(rest, #{room := Room, hp := Hp, max_hp := MaxHp} = State) ->
     NewHp = min(MaxHp, Hp + 5),
     send_line(State, normal, iolist_to_binary(io_lib:format("You catch your breath (vigor ~p/~p).", [NewHp, MaxHp]))),
-    {continue, State#{hp := NewHp}};
+    {continue, record_review(#{type => rested, room => Room, hp => NewHp, max_hp => MaxHp}, State#{hp := NewHp})};
 
 exec_cmd(board, State) ->
     Posts = uptimerl_chronicle:list_board(),
@@ -2083,6 +2102,9 @@ exec_cmd(history, #{history := Hist} = State) ->
         lists:zip(lists:seq(1, length(Hist)), lists:reverse(Hist))
     ),
     {continue, State};
+
+exec_cmd({review, Arg}, State) ->
+    handle_review(Arg, State);
 
 exec_cmd({help, Topic}, State) ->
     Text = uptimerl_world_data:help_text(Topic),
@@ -2445,10 +2467,10 @@ attune(LawBin, PresetBin, #{room := Room} = State) ->
                         {ok, #{unchanged := true, to := Vsn}} ->
                             send_line(State, dim, iolist_to_binary(io_lib:format(
                                 "~p is already ~p at version ~p. Nothing changed.", [Mod, Preset, Vsn]))),
-                            {continue, State};
+                            {continue, record_review(#{type => law_attuned, room => Room, law => Mod, outcome => unchanged}, State)};
                         {error, interrupted} ->
                             send_line(State, alert, <<"The upgrade was interrupted. Type 'laws' to see the version in force.">>),
-                            {continue, State};
+                            {continue, record_review(#{type => law_attuned, room => Room, law => Mod, outcome => interrupted}, State)};
                         {ok, #{from := OldVsn, to := NewVsn}} ->
                             send_line(State, title, iolist_to_binary(io_lib:format(
                                 "Codex Pedestal resonates! ~p shifted live v~p -> v~p (~p).",
@@ -2457,13 +2479,13 @@ attune(LawBin, PresetBin, #{room := Room} = State) ->
                         {error, {lingering_processes, Pids}} ->
                             send_line(State, alert, iolist_to_binary(io_lib:format(
                                 "Law upgrade refused safely: ~p process(es) lingering in old code.", [length(Pids)]))),
-                            {continue, State};
+                            {continue, record_review(#{type => law_attuned, room => Room, law => Mod, outcome => lingering}, State)};
                         {error, {refused, Why}} ->
                             send_line(State, alert, <<"The new law was refused before it took effect: ", Why/binary, ". Nothing changed.">>),
-                            {continue, State};
+                            {continue, record_review(#{type => law_attuned, room => Room, law => Mod, outcome => refused}, State)};
                         {error, Reason} ->
                             send_line(State, alert, iolist_to_binary(io_lib:format("Attune failed: ~p", [Reason]))),
-                            {continue, State}
+                            {continue, record_review(#{type => law_attuned, room => Room, law => Mod, outcome => failed}, State)}
                     end;
                 error ->
                     send_line(State, dim, <<"Unknown law or preset. Type 'laws' or 'inspect <law>'.">>),
@@ -2631,8 +2653,14 @@ turn_the_key(#{inventory := Inv, name := Name} = State) ->
                 ok ->
                     send_line(State, title, <<"You turn the key marked OFF. The Kiln stops. You hadn't noticed it was humming until now.">>),
                     receive {'DOWN', Ref, process, Pid, _} -> ok after 1000 -> ok end,
-                    ok = switched_off(back_on(Pid, Start, 1000), Name, State),
-                    {continue, wear_title(uptimerl_story:title(switched_off), State#{inventory := lists:delete(harmonic_key, Inv)})};
+                    Back = back_on(Pid, Start, 1000),
+                    ok = switched_off(Back, Name, State),
+                    State1 = wear_title(uptimerl_story:title(switched_off), State#{inventory := lists:delete(harmonic_key, Inv)}),
+                    State2 = case Back of
+                        {ok, Ms} -> record_review(#{type => kiln_switched, room => dragon_lair, gap_ms => Ms}, State1);
+                        still_off -> record_review(#{type => kiln_switched, room => dragon_lair, gap_ms => still_off}, State1)
+                    end,
+                    {continue, State2};
                 {error, resting} ->
                     true = erlang:demonitor(Ref, [flush]),
                     send_line(State, dim, <<"The lock is still warm. Give it a moment.">>),
@@ -2724,7 +2752,10 @@ do_combat_action(Target, IsFeint, #{room := Room, name := Name, hp := Hp, max_hp
                 {ok, #{message := Msg, player_dmg := PDmg, defeated := Defeated, rewards := Rewards}} ->
                     send_line(State, alert, Msg),
                     NewHp = max(0, Hp - PDmg),
-                    State0 = apply_rewards(Rewards, State#{hp := NewHp, braced := false}),
+                    State0 = apply_rewards(
+                        Rewards,
+                        record_review(#{type => combat, room => Room, mob => MobId, defeated => Defeated, hp => NewHp}, State#{hp := NewHp, braced := false})
+                    ),
                     State1 =
                         case {MobId, Defeated} of
                             {vaelith, true} -> grant_deed(dragon_slayer, State0);
@@ -2863,7 +2894,7 @@ apply_rewards(Rewards, State0) ->
                 case maps:get(QKey, Q, not_started) of
                     not_started ->
                         send_line(State1, accent, iolist_to_binary(io_lib:format("Quest started: ~p.", [QKey]))),
-                        State1#{quests := maps:put(QKey, active, Q)};
+                        record_review(#{type => quest_update, room => maps:get(room, State1), quest => QKey, status => active}, State1#{quests := maps:put(QKey, active, Q)});
                     _ ->
                         State1
                 end;
@@ -2875,7 +2906,7 @@ apply_rewards(Rewards, State0) ->
             {ok, QKey2} ->
                 Q2 = maps:get(quests, State2),
                 send_line(State2, title, iolist_to_binary(io_lib:format("Quest completed: ~p!", [QKey2]))),
-                State2#{quests := maps:put(QKey2, completed, Q2)};
+                record_review(#{type => quest_update, room => maps:get(room, State2), quest => QKey2, status => completed}, State2#{quests := maps:put(QKey2, completed, Q2)});
             error ->
                 State2
         end,
@@ -2926,3 +2957,196 @@ save_player_journal(#{subject := Subject, saved := Saved} = State, Same) ->
 %% The time alone is no reason to write.
 untimed(#{seen := #{} = Seen} = Journal) -> Journal#{seen := maps:remove(left, Seen)};
 untimed(Journal) -> Journal.
+
+%% Bounded per-session review of past structured world facts and personal
+%% outcomes. Never stores speech, tells, notices, credentials or raw input.
+record_review(Entry, State) ->
+    Rev = maps:get(review, State, []),
+    State#{review => lists:sublist([Entry | Rev], ?MAX_REVIEW), review_idx => 0}.
+
+handle_review(Arg, State) ->
+    Rev = maps:get(review, State, []),
+    Idx = maps:get(review_idx, State, 0),
+    Total = length(Rev),
+    case {Rev, Arg} of
+        {[], _} ->
+            send_line(State, dim, <<"Nothing in review yet.">>),
+            {continue, State};
+        {_, <<>>} ->
+            send_line(State, accent, format_review_entry(1, Total, hd(Rev))),
+            {continue, State#{review_idx => 1}};
+        {_, Step} when Step =:= <<"back">>; Step =:= <<"older">>; Step =:= <<"prev">> ->
+            case Idx >= Total of
+                true ->
+                    send_line(State, dim, iolist_to_binary(io_lib:format(
+                        "No older entries. Oldest is ~p of ~p.", [Total, Total]))),
+                    {continue, State#{review_idx => Total}};
+                false ->
+                    NextIdx = Idx + 1,
+                    send_line(State, accent, format_review_entry(NextIdx, Total, lists:nth(NextIdx, Rev))),
+                    {continue, State#{review_idx => NextIdx}}
+            end;
+        {_, Step} when Step =:= <<"newer">>; Step =:= <<"forward">>; Step =:= <<"next">> ->
+            case Idx =< 1 of
+                true ->
+                    send_line(State, dim, <<"Already at the latest entry.">>),
+                    {continue, State};
+                false ->
+                    NextIdx = Idx - 1,
+                    send_line(State, accent, format_review_entry(NextIdx, Total, lists:nth(NextIdx, Rev))),
+                    {continue, State#{review_idx => NextIdx}}
+            end;
+        {_, All} when All =:= <<"all">>; All =:= <<"list">> ->
+            send_line(State, title, iolist_to_binary(io_lib:format(
+                "Past review (~p of ~p max, newest first):", [Total, ?MAX_REVIEW]))),
+            lists:foreach(
+                fun({Pos, Entry}) ->
+                    send_line(State, normal, format_review_entry(Pos, Total, Entry))
+                end,
+                lists:zip(lists:seq(1, Total), Rev)
+            ),
+            {continue, State#{review_idx => 1}};
+        {_, Other} ->
+            case parse_pos_int(Other) of
+                {ok, K} when K =< Total ->
+                    send_line(State, accent, format_review_entry(K, Total, lists:nth(K, Rev))),
+                    {continue, State#{review_idx => K}};
+                {ok, K} when K =< ?MAX_REVIEW ->
+                    send_line(State, dim, iolist_to_binary(io_lib:format(
+                        "Only ~p past entries are held.", [Total]))),
+                    {continue, State};
+                {ok, _} ->
+                    send_line(State, dim, iolist_to_binary(io_lib:format(
+                        "Review holds at most ~p entries.", [?MAX_REVIEW]))),
+                    {continue, State};
+                error ->
+                    send_line(State, dim, <<"Usage: review, review back, review newer, review 1-8, or review all.">>),
+                    {continue, State}
+            end
+    end.
+
+format_review_entry(Pos, Total, Entry) ->
+    iolist_to_binary(io_lib:format("Past ~p of ~p: ~s", [Pos, Total, format_review_fact(Entry)])).
+
+format_review_fact(#{type := mob_restart, room := R, mob := MobId, incarnation := Inc}) ->
+    iolist_to_binary(io_lib:format("~s: ~s restarted, incarnation ~p.", [room_label(R), mob_label(MobId), Inc]));
+format_review_fact(#{type := room_restart, room := R, incarnation := Inc}) ->
+    iolist_to_binary(io_lib:format("~s restarted, incarnation ~p.", [room_label(R), Inc]));
+format_review_fact(#{type := law_changed, law := Mod, version := Vsn, profile := Prof, origin := returned}) ->
+    iolist_to_binary(io_lib:format("Law ~s returned to version ~p (~p).", [Mod, Vsn, Prof]));
+format_review_fact(#{type := law_changed, law := Mod, version := Vsn, profile := Prof}) ->
+    iolist_to_binary(io_lib:format("Law ~s changed to version ~p (~p).", [Mod, Vsn, Prof]));
+format_review_fact(#{type := vote_opened, room := R, law := Mod, preset := Preset}) ->
+    iolist_to_binary(io_lib:format("~s: vote opened for ~s ~p.", [room_label(R), short_law(Mod), Preset]));
+format_review_fact(#{type := vote_closed, room := R, law := Mod, preset := Preset, outcome := Outcome}) ->
+    iolist_to_binary(io_lib:format("~s: vote ~s for ~s ~p.", [room_label(R), vote_outcome_label(Outcome), short_law(Mod), Preset]));
+format_review_fact(#{type := moved, room := R, dir := Dir}) ->
+    iolist_to_binary(io_lib:format("Moved ~p to ~s.", [Dir, room_label(R)]));
+format_review_fact(#{type := move_failed, room := R, reason := Reason}) ->
+    iolist_to_binary(io_lib:format("~s: move did not happen (~s).", [room_label(R), move_reason_label(Reason)]));
+format_review_fact(#{type := poked, room := R, mob := MobId, outcome := reconstructing}) ->
+    iolist_to_binary(io_lib:format("~s: poked ~s while reconstructing.", [room_label(R), mob_label(MobId)]));
+format_review_fact(#{type := poked, room := R, mob := MobId}) ->
+    iolist_to_binary(io_lib:format("~s: poked ~s.", [room_label(R), mob_label(MobId)]));
+format_review_fact(#{type := voted, room := R, choice := Choice, outcome := ok}) ->
+    iolist_to_binary(io_lib:format("~s: voted ~p.", [room_label(R), Choice]));
+format_review_fact(#{type := voted, room := R, outcome := none}) ->
+    iolist_to_binary(io_lib:format("~s: vote had no open proposal.", [room_label(R)]));
+format_review_fact(#{type := voted, room := R}) ->
+    iolist_to_binary(io_lib:format("~s: vote unavailable.", [room_label(R)]));
+format_review_fact(#{type := vote_proposed, room := R, outcome := Why}) ->
+    iolist_to_binary(io_lib:format("~s: proposal not opened (~s).", [room_label(R), propose_reason_label(Why)]));
+format_review_fact(#{type := vote_withdrawn, room := R, outcome := Why}) ->
+    iolist_to_binary(io_lib:format("~s: withdraw did not apply (~p).", [room_label(R), Why]));
+format_review_fact(#{type := item_taken, room := R, item := Item}) ->
+    iolist_to_binary(io_lib:format("~s: picked up ~s.", [room_label(R), item_display(Item)]));
+format_review_fact(#{type := item_dropped, room := R, item := Item}) ->
+    iolist_to_binary(io_lib:format("~s: dropped ~s.", [room_label(R), item_display(Item)]));
+format_review_fact(#{type := parapet_drop, room := R, item := Item, dest := Dest, impact := Impact}) ->
+    iolist_to_binary(io_lib:format("~s: dropped ~s to ~s, impact ~p.", [room_label(R), item_display(Item), room_label(Dest), Impact]));
+format_review_fact(#{type := item_equipped, room := R, item := Item, slot := Slot}) ->
+    iolist_to_binary(io_lib:format("~s: equipped ~s in ~p.", [room_label(R), item_display(Item), Slot]));
+format_review_fact(#{type := item_unequipped, room := R, item := Item, slot := Slot}) ->
+    iolist_to_binary(io_lib:format("~s: unequipped ~s from ~p.", [room_label(R), item_display(Item), Slot]));
+format_review_fact(#{type := item_used, room := R, item := Item}) ->
+    iolist_to_binary(io_lib:format("~s: used ~s.", [room_label(R), item_display(Item)]));
+format_review_fact(#{type := lantern, room := R, status := lit}) ->
+    iolist_to_binary(io_lib:format("~s: lit brass lantern.", [room_label(R)]));
+format_review_fact(#{type := lantern, room := R, status := extinguished}) ->
+    iolist_to_binary(io_lib:format("~s: extinguished brass lantern.", [room_label(R)]));
+format_review_fact(#{type := lantern, room := R, status := empty}) ->
+    iolist_to_binary(io_lib:format("~s: brass lantern ran out of oil.", [room_label(R)]));
+format_review_fact(#{type := item_bought, room := R, item := Item, price := Price}) ->
+    iolist_to_binary(io_lib:format("~s: bought ~s for ~p copper.", [room_label(R), item_display(Item), Price]));
+format_review_fact(#{type := item_sold, room := R, item := Item, price := Price}) ->
+    iolist_to_binary(io_lib:format("~s: sold ~s for ~p copper.", [room_label(R), item_display(Item), Price]));
+format_review_fact(#{type := crafted, room := R, output := lantern_overcharge}) ->
+    iolist_to_binary(io_lib:format("~s: overcharged brass lantern.", [room_label(R)]));
+format_review_fact(#{type := crafted, room := R, output := Item}) ->
+    iolist_to_binary(io_lib:format("~s: crafted ~s.", [room_label(R), item_display(Item)]));
+format_review_fact(#{type := room_opened, room := R, opened := Opened}) ->
+    iolist_to_binary(io_lib:format("~s: opened passage to ~s.", [room_label(R), room_label(Opened)]));
+format_review_fact(#{type := kiln_switched, room := R, gap_ms := Ms}) when is_integer(Ms) ->
+    iolist_to_binary(io_lib:format("~s: switched Kiln off, back in under ~p ms.", [room_label(R), Ms]));
+format_review_fact(#{type := kiln_switched, room := R}) ->
+    iolist_to_binary(io_lib:format("~s: switched Kiln off, still restarting.", [room_label(R)]));
+format_review_fact(#{type := item_given, room := R, item := Item}) ->
+    iolist_to_binary(io_lib:format("~s: gave ~s.", [room_label(R), item_display(Item)]));
+format_review_fact(#{type := item_received, room := R, item := Item}) ->
+    iolist_to_binary(io_lib:format("~s: received ~s.", [room_label(R), item_display(Item)]));
+format_review_fact(#{type := combat, room := R, mob := MobId, defeated := true}) ->
+    iolist_to_binary(io_lib:format("~s: defeated ~s.", [room_label(R), mob_label(MobId)]));
+format_review_fact(#{type := combat, room := R, mob := MobId, defeated := false, hp := Hp}) ->
+    iolist_to_binary(io_lib:format("~s: struck ~s, vigor ~p.", [room_label(R), mob_label(MobId), Hp]));
+format_review_fact(#{type := braced, room := R}) ->
+    iolist_to_binary(io_lib:format("~s: raised guard.", [room_label(R)]));
+format_review_fact(#{type := rested, room := R, hp := Hp, max_hp := MaxHp}) ->
+    iolist_to_binary(io_lib:format("~s: rested, vigor ~p of ~p.", [room_label(R), Hp, MaxHp]));
+format_review_fact(#{type := quest_update, room := R, quest := QKey, status := Status}) ->
+    iolist_to_binary(io_lib:format("~s: quest ~p ~p.", [room_label(R), QKey, Status]));
+format_review_fact(#{type := law_attuned, room := R, law := Mod, outcome := Outcome}) ->
+    iolist_to_binary(io_lib:format("~s: attune ~s ~p.", [room_label(R), short_law(Mod), Outcome])).
+
+room_label(loom_sanctum) ->
+    maps:get(title, uptimerl_world_data:loom_sanctum_spec());
+room_label(RoomId) ->
+    case uptimerl_world_data:room_spec(RoomId) of
+        {ok, #{title := Title}} -> Title;
+        error -> atom_to_binary(RoomId, utf8)
+    end.
+
+mob_label(MobId) ->
+    case uptimerl_world_data:mob_spec(MobId) of
+        {ok, #{name := Name}} -> Name;
+        error -> atom_to_binary(MobId, utf8)
+    end.
+
+short_law(Mod) ->
+    case atom_to_binary(Mod, utf8) of
+        <<"law_", Rest/binary>> -> Rest;
+        Other -> Other
+    end.
+
+review_reason({Tag, _}) when is_atom(Tag) -> Tag;
+review_reason(Atom) when is_atom(Atom) -> Atom;
+review_reason(_) -> unavailable.
+
+vote_outcome_label(carried) -> "carried";
+vote_outcome_label(rejected) -> "turned down";
+vote_outcome_label(expired) -> "expired, nothing changed";
+vote_outcome_label(withdrawn) -> "withdrawn";
+vote_outcome_label(disabled) -> "closed, votes off";
+vote_outcome_label(refused) -> "refused as unsafe".
+
+move_reason_label(no_exit) -> "no exit";
+move_reason_label(encumbered) -> "over-encumbered";
+move_reason_label(rebuilding) -> "room rebuilding".
+
+propose_reason_label(unknown) -> "unknown law or preset";
+propose_reason_label(off) -> "votes off";
+propose_reason_label(open) -> "another vote open";
+propose_reason_label(alone) -> "need two people";
+propose_reason_label(same) -> "already active";
+propose_reason_label(resting) -> "cooling down";
+propose_reason_label(changed) -> "recently changed";
+propose_reason_label(_) -> "unavailable".

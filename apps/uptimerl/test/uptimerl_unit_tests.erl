@@ -140,7 +140,11 @@ cmd_v040_verbs_test() ->
     ?assertEqual(notes, uptimerl_cmd:parse(<<"notes">>, #{})),
     ?assertEqual(note_clear, uptimerl_cmd:parse(<<"note clear">>, #{})),
     ?assertEqual({hud, <<"on">>}, uptimerl_cmd:parse(<<"hud on">>, #{})),
-    ?assertEqual({brief, <<"on">>}, uptimerl_cmd:parse(<<"brief on">>, #{})).
+    ?assertEqual({brief, <<"on">>}, uptimerl_cmd:parse(<<"brief on">>, #{})),
+    ?assertEqual({review, <<>>}, uptimerl_cmd:parse(<<"review">>, #{})),
+    ?assertEqual({review, <<"back">>}, uptimerl_cmd:parse(<<"review back">>, #{})),
+    ?assertEqual({review, <<"2">>}, uptimerl_cmd:parse(<<"review 2">>, #{})),
+    ?assertEqual({review, <<"all">>}, uptimerl_cmd:parse(<<"review all">>, #{})).
 
 volumes_test() ->
     ?assertEqual(3, length(uptimerl_world_data:volumes())),

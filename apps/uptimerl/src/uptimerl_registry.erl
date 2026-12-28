@@ -26,7 +26,8 @@
     broadcast_room/2,
     broadcast_region/2,
     broadcast_region/3,
-    notify_all_sessions/1
+    notify_all_sessions/1,
+    notify_room_sessions/2
 ]).
 
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2, code_change/3]).
@@ -205,6 +206,18 @@ notify_all_sessions(Event) ->
     ),
     ok.
 
+-spec notify_room_sessions(atom(), term()) -> ok.
+notify_room_sessions(RoomId, Event) ->
+    lists:foreach(
+        fun(#{pid := Pid, room := R}) when R =:= RoomId ->
+                Pid ! Event;
+           (_) ->
+                ok
+        end,
+        who()
+    ),
+    ok.
+
 -spec broadcast_room(atom(), binary()) -> ok.
 broadcast_room(RoomId, Msg) ->
     lists:foreach(
@@ -255,6 +268,7 @@ handle_call({register_room, RoomId, Region, Pid}, _From, #{monitors := Mons} = S
                 [RoomId, Inc, Total]
             )),
             broadcast_region(Region, Msg),
+            send_region(Region, {world_event, #{type => room_restart, room => RoomId, region => Region, incarnation => Inc}}),
             notify_all_sessions({seam_witnessed, room, RoomId, Inc});
         false ->
             ok
@@ -274,6 +288,7 @@ handle_call({register_mob, MobId, Name, Region, RoomId, Pid}, _From, #{monitors 
                 [Name, Inc, Total]
             )),
             broadcast_room(RoomId, Msg),
+            notify_room_sessions(RoomId, {world_event, #{type => mob_restart, room => RoomId, mob => MobId, incarnation => Inc}}),
             notify_all_sessions({seam_witnessed, mob, MobId, Inc});
         false ->
             ok

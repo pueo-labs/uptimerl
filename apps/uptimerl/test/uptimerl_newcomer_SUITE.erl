@@ -182,7 +182,8 @@ t_reader_mode_draws_nothing(Config) ->
         "w", "talk mara", "list", "ask mara loom", "buy lantern", "compare lantern dagger", "e", "read codex", "read plaque",
         "leave mind the gap", "look", "erase", "propose gravity low_g", "vote", "withdraw",
         "help", "help all", "help agents", "help laws", "help quests", "help journal", "help welcome", "help host", "mode", "nonsense",
-        "say hello", "shout hello", "get copper dagger", "equip dagger", "status", "s", "w", "attack golem", "poke golem"
+        "say hello", "shout hello", "get copper dagger", "equip dagger", "status", "s", "w", "attack golem", "poke golem",
+        "review", "review back", "review newer", "review 1", "review all"
     ],
     Bad = lists:flatmap(
         fun(C) ->

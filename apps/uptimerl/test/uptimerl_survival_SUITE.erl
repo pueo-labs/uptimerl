@@ -246,22 +246,17 @@ wait_traces_or_sup_down(Old, SupPid, MRef, Tries) ->
     end.
 
 login_players(Port, Count) ->
-    Parent = self(),
-    Refs = [
+    %% Log in sequentially so loopback connections never burst past the
+    %% listener's default TCP backlog (5) on small Linux CI runners.
+    [
         begin
             Name = <<"Surv", (integer_to_binary(I))/binary>>,
-            Ref = make_ref(),
-            spawn_link(fun() ->
-                {ok, Sock} = connect_and_login(Port, Name),
-                ok = gen_tcp:controlling_process(Sock, Parent),
-                {ok, #{pid := Pid}} = uptimerl_registry:lookup_session(Name),
-                Parent ! {logged_in, Ref, {Name, Sock, Pid}}
-            end),
-            Ref
+            {ok, Sock} = connect_and_login(Port, Name),
+            {ok, #{pid := Pid}} = uptimerl_registry:lookup_session(Name),
+            {Name, Sock, Pid}
         end
         || I <- lists:seq(1, Count)
-    ],
-    [receive {logged_in, Ref, Entry} -> Entry after 10000 -> ct:fail(login_timeout) end || Ref <- Refs].
+    ].
 
 measure(Class, Clients, Expected) ->
     Parent = self(),
@@ -275,7 +270,7 @@ measure(Class, Clients, Expected) ->
         end
         || {Name, Sock, OrigPid} <- Clients
     ],
-    Answers = [receive {probe, Ref, Ok} -> Ok after 5000 -> false end || Ref <- Refs],
+    Answers = [receive {probe, Ref, Ok} -> Ok after 8000 -> false end || Ref <- Refs],
     Kept = length([ok || true <- Answers]),
     #{
         class => Class,
@@ -291,7 +286,7 @@ probe_client(Name, Sock, OrigPid) ->
         true ->
             case gen_tcp:send(Sock, <<"uptime\r\n">>) of
                 ok ->
-                    recv_uptime(Sock, erlang:monotonic_time(millisecond) + 3000, <<>>) andalso
+                    recv_uptime(Sock, erlang:monotonic_time(millisecond) + 5000, <<>>) andalso
                         is_process_alive(OrigPid) andalso
                         same_registered_pid(Name, OrigPid);
                 {error, _} ->

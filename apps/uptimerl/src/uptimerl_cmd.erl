@@ -98,6 +98,7 @@
     | {alias_set, binary(), binary()}
     | {unalias, binary()}
     | history
+    | {review, binary()}
     | repeat_last
     | {help, binary()}
     | quit
@@ -356,6 +357,7 @@ dispatch(<<"alias">>, Arg) ->
     end;
 dispatch(<<"unalias">>, Arg) -> {unalias, string:lowercase(Arg)};
 dispatch(<<"history">>, _) -> history;
+dispatch(<<"review">>, Arg) -> {review, string:lowercase(string:trim(Arg))};
 dispatch(<<"help">>, Arg) -> {help, string:lowercase(Arg)};
 dispatch(<<"q">>, _) -> quit;
 dispatch(<<"quit">>, _) -> quit;
@@ -453,7 +455,7 @@ known_verbs() ->
         <<"buy">>, <<"sell">>, <<"attack">>, <<"feint">>, <<"brace">>, <<"flee">>, <<"poke">>, <<"ring">>,
         <<"rest">>, <<"board">>, <<"post">>, <<"library">>, <<"read">>, <<"note">>, <<"notes">>, <<"journal">>,
         <<"theme">>, <<"mode">>, <<"hud">>, <<"brief">>,
-        <<"alias">>, <<"unalias">>, <<"history">>, <<"help">>, <<"quit">>
+        <<"alias">>, <<"unalias">>, <<"history">>, <<"review">>, <<"help">>, <<"quit">>
     ].
 
 -spec suggest(binary()) -> [binary()].

@@ -36,6 +36,7 @@ Display modes:
   - Common actions: `l` (`look`), `i` (`inventory`), `ex` (`examine`), `g` (`get`), `eq` (`equip`), `'` (`say`), `:` (`emote`), `?` (`help`), `q` (`quit`).
 - **Command chaining:** separate commands with `;` on one line (for example `e; look; read codex`), capped at 8 chained commands per line.
 - **History:** `history` lists recent commands; `!!` repeats the previous command.
+- **Bounded review:** `review` repeats the last personal command outcome or visible world change (such as a room move, mob restart with incarnation number, law change, or vote state) from a per-session buffer of at most 8 past structured facts (`review back`, `review newer`, `review 1`..`8`, `review all`). It never stores player speech, tells, notices, credentials, or raw command text, writes nothing to journals or the chronicle, clears on disconnect, and never replays actions or changes votes.
 - **Custom player aliases:** `alias <name> <expansion>`, `unalias <name>`, and `alias` to list your personal aliases.
 - **Typo suggestions:** unknown commands are compared against the command table using pure-Erlang Levenshtein edit distance (threshold <= 2):
   ```text
@@ -59,7 +60,7 @@ Display modes:
 | Traces | `leave <a few words>`, `erase [number]` |
 | Journal | `journal`, `journal keep`, `journal forget`, and `resume <key> [new name]` at the name prompt |
 | Hosts only | `invite [people] [hours]`, `invites`, `revoke <number>`, `kick <player>`, `unpost <number>`, `reports` |
-| Ergonomics | `theme <plain\|green\|amber>`, `mode <standard\|compact\|reader>`, `alias`, `unalias`, `history`, `!!`, `help [topic]`, `quit` |
+| Ergonomics | `theme <plain\|green\|amber>`, `mode <standard\|compact\|reader>`, `review [back\|newer\|1..8\|all]`, `alias`, `unalias`, `history`, `!!`, `help [topic]`, `quit` |
 
 ## Plain-text grammar for agents (`help agents`)
 

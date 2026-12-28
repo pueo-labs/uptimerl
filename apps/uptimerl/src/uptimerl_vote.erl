@@ -75,7 +75,9 @@ handle_call({propose, Name, Mod, Preset}, {Pid, _}, #{proposal := none} = State0
         What = iolist_to_binary(io_lib:format("~s ~s", [short(Mod), Preset])),
         tell([Name, " proposes a change of law: ", What, ". ", lists:join(" ", Lines),
             " Type 'vote yes' or 'vote no'. You have ", integer_to_binary(seconds(open_ms())), " seconds."]),
-        Told = tell_the_others(What, State),
+        Event = {world_event, #{type => vote_opened, room => ?HALL, law => Mod, preset => Preset}},
+        ok = uptimerl_registry:notify_room_sessions(?HALL, Event),
+        Told = tell_the_others(What, Event, State),
         Id = make_ref(),
         Proposal = #{id => Id, law => Mod, preset => Preset, what => What, by => Pid, votes => #{Pid => yes}, ends => now_ms() + open_ms(), tries => ?TRIES},
         _ = erlang:send_after(?LOOK_MS, self(), {look, Id}),
@@ -94,7 +96,7 @@ handle_call(_, _From, #{proposal := none} = State) ->
 handle_call({vote, Choice}, {Pid, _}, #{proposal := #{votes := Votes} = P} = State) ->
     {reply, ok, State#{proposal := P#{votes := Votes#{Pid => Choice}}}};
 handle_call({withdraw, Role}, {Pid, _}, #{proposal := #{by := By}} = State) when Pid =:= By; Role =:= host ->
-    {reply, ok, close("The proposal was withdrawn. Nothing changed.", State)};
+    {reply, ok, close("The proposal was withdrawn. Nothing changed.", withdrawn, State)};
 handle_call({withdraw, _}, _From, State) ->
     {reply, {error, not_yours}, State}.
 
@@ -129,11 +131,11 @@ look(#{proposal := #{votes := Votes, ends := Ends}} = State) ->
     Tally = [" (", integer_to_binary(Yes), " for, ", integer_to_binary(No), " against)"],
     Everyone = length(Here) >= 2 andalso map_size(Counted) =:= length(Here),
     case {enabled(), Everyone orelse now_ms() >= Ends} of
-        {false, _} -> close("Votes were switched off. Nothing changed.", State);
+        {false, _} -> close("Votes were switched off. Nothing changed.", disabled, State);
         {true, false} -> State;
         {true, true} when Yes >= 2, Yes > No -> change(Tally, State);
-        {true, true} when No > 0 -> close(["The proposal was turned down", Tally, ". Nothing changed."], State);
-        {true, true} -> close("The proposal lapsed, because it needs at least two people who agree. Nothing changed.", State)
+        {true, true} when No > 0 -> close(["The proposal was turned down", Tally, ". Nothing changed."], rejected, State);
+        {true, true} -> close("The proposal lapsed, because it needs at least two people who agree. Nothing changed.", expired, State)
     end.
 
 %% The change itself is the ordinary safe upgrade, probation included. The law
@@ -142,16 +144,18 @@ change(Tally, #{proposal := #{law := Mod, preset := Preset, what := What, tries 
     case uptimerl:shift_law(Mod, Preset) of
         {ok, _} ->
             tell(["The vote carried", Tally, ": ", What, ". Live with it for a while. After that, anyone here can propose the way back."]),
+            ok = uptimerl_registry:notify_room_sessions(?HALL, {world_event, #{type => vote_closed, room => ?HALL, law => Mod, preset => Preset, outcome => carried}}),
             State#{proposal := none, changed := now_ms()};
         {error, interrupted} when Tries > 1 ->
             State#{proposal := P#{tries := Tries - 1}};
         {error, _} ->
-            close(["The vote carried", Tally, ", but the change was refused because it was not safe. Nothing changed."], State)
+            close(["The vote carried", Tally, ", but the change was refused because it was not safe. Nothing changed."], refused, State)
     end.
 
 %% A proposal that led nowhere gives its proposer a rest, and everyone else room.
-close(Text, #{proposal := #{by := By}, resting := Resting} = State) ->
+close(Text, Outcome, #{proposal := #{by := By, law := Mod, preset := Preset}, resting := Resting} = State) ->
     tell(Text),
+    ok = uptimerl_registry:notify_room_sessions(?HALL, {world_event, #{type => vote_closed, room => ?HALL, law => Mod, preset => Preset, outcome => Outcome}}),
     State#{proposal := none, resting := Resting#{By => now_ms() + rest_ms()}}.
 
 rested(#{resting := Resting} = State) ->
@@ -175,13 +179,18 @@ tell(Text) ->
 
 %% Said once, so that people in other rooms can come and have a say, and not
 %% again for a while, so that proposals cannot be used to flood the world.
-tell_the_others(What, #{told := Told}) ->
+tell_the_others(What, Event, #{told := Told}) ->
     Now = now_ms(),
     case Now >= Told + rest_ms() of
         true ->
             Text = <<"People in the Law Hall, east of the Brass Gate, are voting on ", What/binary, ". Join them to have a say.">>,
             lists:foreach(
-                fun(#{pid := Pid, room := Room}) -> [Pid ! {world_msg, dim, Text} || Room =/= ?HALL] end,
+                fun(#{pid := Pid, room := Room}) when Room =/= ?HALL ->
+                        Pid ! {world_msg, dim, Text},
+                        Pid ! Event;
+                   (_) ->
+                        ok
+                end,
                 uptimerl_registry:who()
             ),
             Now;

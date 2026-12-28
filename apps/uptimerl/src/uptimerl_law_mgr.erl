@@ -371,6 +371,7 @@ notice(Mod, _Vsn, _Profile, _Origin) ->
 publish(Mod, OldVsn, #{vsn := NewVsn, profile := Profile} = Id, Origin) ->
     _ = uptimerl_chronicle:record_law_upgrade(Mod, OldVsn, Id, Origin),
     ok = uptimerl_registry:broadcast_all(notice(Mod, NewVsn, Profile, Origin)),
+    ok = uptimerl_registry:notify_all_sessions({world_event, #{type => law_changed, law => Mod, version => NewVsn, profile => Profile, origin => Origin}}),
     ok = uptimerl_registry:notify_all_sessions({seam_witnessed, law, Mod, NewVsn}),
     lists:foreach(
         fun({_MobId, Pid, _Reg}) ->

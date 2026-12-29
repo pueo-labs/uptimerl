@@ -1,28 +1,18 @@
-%% Live upgrade and downgrade between 0.7.2 and 0.8.0 with soft purges only.
+%% Live upgrade and downgrade between 0.8.0 and 0.9.0 with soft purges only.
 %% Going up, called modules load before callers; going down reverses the order.
 %% Leave live laws untouched.
-{"0.8.0",
- [{"0.7.2", [
-    {add_module, uptimerl_keeper},
-    {add_module, uptimerl_director_policy},
-    {add_module, uptimerl_director},
+{"0.9.0",
+ [{"0.8.0", [
     {add_module, uptimerl_resume},
     {add_module, uptimerl_line},
     {add_module, uptimerl_line_sup},
-    {load_module, uptimerl_identity, soft_purge, soft_purge, []},
     {load_module, uptimerl_transport, soft_purge, soft_purge, []},
-    {load_module, uptimerl_config, soft_purge, soft_purge, []},
     {load_module, uptimerl_world_data, soft_purge, soft_purge, []},
+    {update, uptimerl_keeper, {advanced, []}, soft_purge, soft_purge, []},
     {update, uptimerl_sup, supervisor},
-    {apply, {uptimerl_keeper, attach_upgrade, []}},
-    {apply, {uptimerl_director, attach_upgrade, []}},
     {apply, {uptimerl_resume, attach_upgrade, []}},
     {apply, {uptimerl_line_sup, attach_upgrade, []}},
-    {load_module, uptimerl_store, soft_purge, soft_purge, []},
-    {load_module, uptimerl_chronicle, soft_purge, soft_purge, []},
     {update, uptimerl_registry, {advanced, []}, soft_purge, soft_purge, []},
-    {load_module, uptimerl_clock, soft_purge, soft_purge, []},
-    {load_module, uptimerl_traces, soft_purge, soft_purge, []},
     {load_module, uptimerl_upgrade, soft_purge, soft_purge, []},
     {load_module, uptimerl_app, soft_purge, soft_purge, []},
     {apply, {uptimerl_upgrade, install_signal_handler, []}},
@@ -31,7 +21,7 @@
     {update, uptimerl_session, {advanced, []}, soft_purge, soft_purge, []},
     {update, uptimerl_listener, {advanced, []}, soft_purge, soft_purge, []}
  ]}],
- [{"0.7.2", [
+ [{"0.8.0", [
     {update, uptimerl_listener, {advanced, []}, soft_purge, soft_purge, []},
     {update, uptimerl_session, {advanced, []}, soft_purge, soft_purge, []},
     {update, uptimerl_session_sup, supervisor},
@@ -39,24 +29,14 @@
     {apply, {uptimerl_upgrade, uninstall_signal_handler, []}},
     {load_module, uptimerl_app, soft_purge, soft_purge, []},
     {load_module, uptimerl_upgrade, soft_purge, soft_purge, []},
-    {load_module, uptimerl_traces, soft_purge, soft_purge, []},
-    {load_module, uptimerl_clock, soft_purge, soft_purge, []},
     {update, uptimerl_registry, {advanced, []}, soft_purge, soft_purge, []},
-    {load_module, uptimerl_chronicle, soft_purge, soft_purge, []},
-    {load_module, uptimerl_store, soft_purge, soft_purge, []},
     {apply, {uptimerl_line_sup, detach_downgrade, []}},
     {apply, {uptimerl_resume, detach_downgrade, []}},
-    {apply, {uptimerl_director, detach_downgrade, []}},
-    {apply, {uptimerl_keeper, detach_downgrade, []}},
     {update, uptimerl_sup, supervisor},
+    {update, uptimerl_keeper, {advanced, []}, soft_purge, soft_purge, []},
     {load_module, uptimerl_world_data, soft_purge, soft_purge, []},
-    {load_module, uptimerl_config, soft_purge, soft_purge, []},
     {load_module, uptimerl_transport, soft_purge, soft_purge, []},
-    {load_module, uptimerl_identity, soft_purge, soft_purge, []},
     {delete_module, uptimerl_line_sup},
     {delete_module, uptimerl_line},
-    {delete_module, uptimerl_resume},
-    {delete_module, uptimerl_director},
-    {delete_module, uptimerl_director_policy},
-    {delete_module, uptimerl_keeper}
+    {delete_module, uptimerl_resume}
  ]}]}.

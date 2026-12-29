@@ -103,6 +103,7 @@ jobs:
         run: |
           bash deploy/next-release.sh "$RUNNER_TEMP/next"
           bash deploy/check-upgrade.sh . "$RUNNER_TEMP/next"
+          bash deploy/check-upgrade.sh --read-only . "$RUNNER_TEMP/next"
 
       - name: Upgrade the last published release, or name the restart
         id: previous

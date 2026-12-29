@@ -17,7 +17,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --system --uid 10001 --home-dir /world --create-home uptimerl
 COPY --from=build /src/_build/default/rel/uptimerl /opt/uptimerl
-ENV UPTIMERL_HOME=/world UPTIMERL_CONFIG=/opt/uptimerl/etc/container.config LANG=C.UTF-8
+ENV UPTIMERL_HOME=/world RELDIR=/world/releases UPTIMERL_RELEASE_ROOT=/releases UPTIMERL_CONFIG=/opt/uptimerl/etc/container.config LANG=C.UTF-8
 USER uptimerl
 WORKDIR /world
 VOLUME /world

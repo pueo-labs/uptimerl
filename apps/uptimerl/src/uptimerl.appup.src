@@ -18,12 +18,18 @@
     {update, uptimerl_registry, {advanced, []}, soft_purge, soft_purge, []},
     {load_module, uptimerl_clock, soft_purge, soft_purge, []},
     {load_module, uptimerl_traces, soft_purge, soft_purge, []},
+    {load_module, uptimerl_upgrade, soft_purge, soft_purge, []},
+    {load_module, uptimerl_app, soft_purge, soft_purge, []},
+    {apply, {uptimerl_upgrade, install_signal_handler, []}},
     {load_module, uptimerl, soft_purge, soft_purge, []},
     {update, uptimerl_session, {advanced, []}, soft_purge, soft_purge, []}
  ]}],
  [{"0.7.2", [
     {update, uptimerl_session, {advanced, []}, soft_purge, soft_purge, []},
     {load_module, uptimerl, soft_purge, soft_purge, []},
+    {apply, {uptimerl_upgrade, uninstall_signal_handler, []}},
+    {load_module, uptimerl_app, soft_purge, soft_purge, []},
+    {load_module, uptimerl_upgrade, soft_purge, soft_purge, []},
     {load_module, uptimerl_traces, soft_purge, soft_purge, []},
     {load_module, uptimerl_clock, soft_purge, soft_purge, []},
     {update, uptimerl_registry, {advanced, []}, soft_purge, soft_purge, []},

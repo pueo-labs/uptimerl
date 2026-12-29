@@ -22,6 +22,17 @@ export REBAR_BASE_DIR="$TMP/build"
 rm -r "$TMP/build/default/lib"
 (cd "$TMP/new" && rebar3 release && rebar3 relup -n uptimerl -v "$NOW" -u "$PREV" && rebar3 tar -n uptimerl -v "$NOW")
 
+# Record SHA-256 digests of every uptimerl .beam file inside the release package
+# so read-only live upgrades verify code integrity before loading.
+mkdir -p "$TMP/digest/releases/$NOW"
+escript "$TMP/new/tools/release_state.escript" digest \
+    "$TMP/build/default/rel/uptimerl/lib/uptimerl-$NOW/ebin" \
+    "$TMP/digest/releases/$NOW/beam.sha256"
+TAR="$TMP/build/default/rel/uptimerl/uptimerl-$NOW.tar.gz"
+gunzip "$TAR"
+tar -C "$TMP/digest" -rf "${TAR%.gz}" "releases/$NOW/beam.sha256"
+gzip -n "${TAR%.gz}"
+
 NAME="uptimerl-$NOW-linux-x86_64.tar.gz"
 cp "$TMP/build/default/rel/uptimerl/uptimerl-$NOW.tar.gz" "$OUT/$NAME"
 cd "$OUT"

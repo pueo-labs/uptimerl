@@ -16,6 +16,9 @@
     t_identity_is_never_replaced/1,
     t_identity_satisfies_strict_clients/1,
     t_certificate_rotation_keeps_players/1,
+    t_pq_identity_inventory_and_mldsa87_handshake/1,
+    t_pq_strict_policy_refuses_classical_downgrade/1,
+    t_staged_ecdsa_to_mldsa87_rollover_and_rollback/1,
     t_shipped_scripts_play/1,
     t_guests_share_nothing/1,
     t_journal_key_restores_only_its_own/1,
@@ -54,6 +57,9 @@ all() ->
         t_identity_is_never_replaced,
         t_identity_satisfies_strict_clients,
         t_certificate_rotation_keeps_players,
+        t_pq_identity_inventory_and_mldsa87_handshake,
+        t_pq_strict_policy_refuses_classical_downgrade,
+        t_staged_ecdsa_to_mldsa87_rollover_and_rollback,
         t_shipped_scripts_play,
         t_guests_share_nothing,
         t_journal_key_restores_only_its_own,
@@ -211,6 +217,170 @@ t_certificate_rotation_keeps_players(Config) ->
     _ = login_with(With(NewCa), Port, <<"Bea">>),
     ?assertMatch({_, _}, binary:match(cmd(Before, <<"who">>), <<"Dot">>)),
     ?assertMatch({_, _}, binary:match(cmd(Old, <<"who">>), <<"Bea">>)).
+
+t_pq_identity_inventory_and_mldsa87_handshake(Config) ->
+    Inv = uptimerl_identity:inventory(),
+    ?assert(lists:member(x25519mlkem768, maps:get(hybrid_kex_default, Inv))),
+    ?assert(lists:member(mldsa87, maps:get(pq_signature_algs, Inv))),
+    ?assertEqual(false, maps:get(composite_x509_supported, Inv)),
+    ?assertEqual(ecdsa_p256, maps:get(default_identity_algorithm, Inv)),
+    ?assert(lists:member(mldsa87, maps:get(supported_identity_algorithms, Inv))),
+
+    Dir = filename:join(?config(priv_dir, Config), "pq_mldsa87"),
+    {0, Made} = escript("tools/identity.escript", [Dir, "--pq"], []),
+    ?assertMatch({_, _}, binary:match(Made, <<"mldsa87">>)),
+    ?assertMatch({_, _}, binary:match(Made, <<"CA SHA-256:">>)),
+
+    #{ca := Ca, cert := Cert} = uptimerl_identity:files(Dir),
+    {ok, CaInfo} = uptimerl_identity:inspect_cert(Ca),
+    {ok, CertInfo} = uptimerl_identity:inspect_cert(Cert),
+    ?assertMatch(#{key_algorithm := mldsa87, signature_algorithm := mldsa87, post_quantum := true}, CaInfo),
+    ?assertMatch(#{key_algorithm := mldsa87, signature_algorithm := mldsa87, post_quantum := true}, CertInfo),
+    ?assertEqual(64, byte_size(maps:get(sha256_fingerprint, CaInfo))),
+    ?assertNotEqual(maps:get(sha256_fingerprint, CaInfo), maps:get(sha256_fingerprint, CertInfo)),
+
+    Port = start_world([{profile, secure}, {identity_dir, Dir}, {tls_auth_policy, pq_only}]),
+    PqOpts = pq_client_opts(Ca),
+    Sock = login_with(PqOpts, Port, <<"Ada">>),
+    {ok, Info} = ssl:connection_information(Sock, [protocol, selected_group]),
+    ?assertEqual('tlsv1.3', proplists:get_value(protocol, Info)),
+    ?assertEqual(x25519mlkem768, proplists:get_value(selected_group, Info)),
+    ?assertMatch(
+        {ok, #{key_algorithm := mldsa87, signature_algorithm := mldsa87, post_quantum := true}},
+        uptimerl_transport:peer_auth_info(Sock)
+    ),
+    leave(Sock),
+
+    PortStr = integer_to_list(Port),
+    {0, Played} = escript(
+        "tools/client/pqtelnet.escript",
+        ["localhost", PortStr, "--ca", Ca, "--auth-policy", "pq_only"],
+        [<<"PqPlayer\n">>, <<"look\n">>, <<"quit\n">>]
+    ),
+    [?assertMatch({T, {_, _}}, {T, binary:match(Played, T)})
+     || T <- [
+         <<"x25519mlkem768">>,
+         <<"Peer certificate: mldsa87 (post-quantum, auth policy: pq_only)">>,
+         <<"Goodbye, PqPlayer">>
+     ]].
+
+t_pq_strict_policy_refuses_classical_downgrade(Config) ->
+    Id = {identity_dir, ?config(identity, Config)},
+    Port = free_port(),
+    BadConfigs = [
+        {"will not downgrade", [{profile, secure}, Id, {tls_auth_policy, pq_only}]},
+        {"requires the secure or remote", [{profile, retro}, {tls_auth_policy, pq_only}]},
+        {"must be any or pq_only", [{profile, secure}, Id, {tls_auth_policy, strict_unknown}]}
+    ],
+    lists:foreach(
+        fun({Why, Env}) ->
+            {error, {uptimerl, {{setup, Msg}, _}}} = try_start_world([{listen_port, Port} | Env]),
+            ?assertMatch({Why, _, {_, _}}, {Why, Msg, binary:match(Msg, list_to_binary(Why))}),
+            ?assertMatch({error, _}, gen_tcp:connect({127, 0, 0, 1}, Port, [], 1000))
+        end,
+        BadConfigs
+    ),
+
+    %% Strict pq_only client refuses an ECDSA server without sending anything.
+    EcPort = secure_world(Config, []),
+    EcCa = maps:get(ca, ?config(files, Config)),
+    {1, RefusedEc} = escript(
+        "tools/client/pqtelnet.escript",
+        ["localhost", integer_to_list(EcPort), "--ca", EcCa, "--auth-policy", "pq_only"],
+        []
+    ),
+    ?assertMatch({_, _}, binary:match(RefusedEc, <<"Nothing was sent">>)),
+    ?assertMatch({_, _}, binary:match(RefusedEc, <<"pq_only">>)),
+    ?assertEqual([], uptimerl_registry:who()),
+    stop_world(),
+
+    %% Strict pq_only ML-DSA-87 server refuses classical sigs, classical KEX, TLS 1.2, wrong host, and wrong CA.
+    PqDir = filename:join(?config(priv_dir, Config), "pq_strict"),
+    OtherPqDir = filename:join(?config(priv_dir, Config), "pq_stranger"),
+    {ok, #{ca := PqCa}} = uptimerl_identity:create(PqDir, #{algorithm => mldsa87}),
+    {ok, #{ca := OtherPqCa}} = uptimerl_identity:create(OtherPqDir, #{algorithm => mldsa87}),
+    PqPort = start_world([{profile, secure}, {identity_dir, PqDir}, {tls_auth_policy, pq_only}]),
+    BasePq = pq_client_opts(PqCa),
+    Refused = [
+        {classical_sig_only,
+            lists:keyreplace(signature_algs_cert, 1,
+                lists:keyreplace(signature_algs, 1, BasePq, {signature_algs, [ecdsa_secp256r1_sha256]}),
+                {signature_algs_cert, [ecdsa_secp256r1_sha256]})},
+        {classical_kex_only, lists:keyreplace(supported_groups, 1, BasePq, {supported_groups, [x25519, secp256r1]})},
+        {old_tls, [{versions, ['tlsv1.2']} | proplists:delete(supported_groups, proplists:delete(versions, BasePq))]},
+        {wrong_host, [{server_name_indication, "world.example"} | BasePq]},
+        {unknown_pq_ca, lists:keyreplace(cacertfile, 1, BasePq, {cacertfile, OtherPqCa})}
+    ],
+    [?assertMatch({Why, {error, _}}, {Why, ssl:connect("localhost", PqPort, Opts, 5000)}) || {Why, Opts} <- Refused],
+    ?assertEqual([], uptimerl_registry:who()),
+    stop_world(),
+
+    %% Expired ML-DSA-87 server certificate is rejected by verify_peer.
+    ExpDir = filename:join(?config(priv_dir, Config), "pq_expired"),
+    {ok, #{ca := ExpCa}} = write_expired_mldsa87_identity(ExpDir),
+    ExpPort = start_world([{profile, secure}, {identity_dir, ExpDir}, {tls_auth_policy, pq_only}]),
+    ?assertMatch({error, _}, ssl:connect("localhost", ExpPort, pq_client_opts(ExpCa), 5000)),
+    ?assertEqual([], uptimerl_registry:who()).
+
+t_staged_ecdsa_to_mldsa87_rollover_and_rollback(Config) ->
+    OldDir = filename:join(?config(priv_dir, Config), "roll_ecdsa"),
+    NewDir = filename:join(?config(priv_dir, Config), "roll_mldsa87"),
+    LiveDir = filename:join(?config(priv_dir, Config), "roll_live"),
+    Persist = persist(Config, "roll_world"),
+    {ok, #{ca := OldCa}} = uptimerl_identity:create(OldDir, #{algorithm => ecdsa_p256}),
+    {ok, #{ca := NewCa}} = uptimerl_identity:create(NewDir, #{algorithm => mldsa87}),
+    ok = filelib:ensure_path(LiveDir),
+    copy_identity(OldDir, LiveDir),
+
+    BadPem = filename:join(?config(priv_dir, Config), "not_a_ca.pem"),
+    ok = file:write_file(BadPem, <<"not a certificate">>),
+    Bundle = filename:join(?config(priv_dir, Config), "roll_overlap.pem"),
+    ?assertMatch({error, {no_certificate_in_pem, _}}, uptimerl_identity:write_overlap_bundle(BadPem, NewCa, Bundle)),
+    ok = uptimerl_identity:write_overlap_bundle(OldCa, NewCa, Bundle),
+
+    WithAny = fun(Ca) -> lists:keyreplace(cacertfile, 1, client_opts(Config), {cacertfile, Ca}) end,
+
+    %% Phase 1: Serving ECDSA; OldCa and Overlap succeed, NewCa-only and pq_only fail.
+    Port = start_world([{profile, secure}, {identity_dir, LiveDir}, Persist]),
+    ?assertMatch({error, _}, ssl:connect("localhost", Port, WithAny(NewCa), 5000)),
+    ?assertMatch({error, _}, ssl:connect("localhost", Port, pq_client_opts(Bundle), 5000)),
+    Ada = login_with(WithAny(OldCa), Port, <<"Ada">>),
+    KeyAda = keep(Ada, <<"kept before pq rollover">>),
+    Cam = login_with(WithAny(Bundle), Port, <<"Cam">>),
+    ?assertMatch({ok, #{key_algorithm := ecdsa_p256, post_quantum := false}}, uptimerl_transport:peer_auth_info(Cam)),
+
+    %% Phase 2: Switch server identity live to ML-DSA-87. Existing players stay connected.
+    copy_server_pair(NewDir, LiveDir),
+    ok = uptimerl:reload_identity(),
+    ?assertMatch({error, _}, ssl:connect("localhost", Port, WithAny(OldCa), 5000)),
+    Dot = login_with(WithAny(Bundle), Port, <<"Dot">>),
+    Bea = login_with(pq_client_opts(NewCa), Port, <<"Bea">>),
+    ?assertMatch({ok, #{key_algorithm := mldsa87, post_quantum := true}}, uptimerl_transport:peer_auth_info(Dot)),
+    ?assertMatch({ok, #{key_algorithm := mldsa87, post_quantum := true}}, uptimerl_transport:peer_auth_info(Bea)),
+    ?assertMatch({_, _}, binary:match(cmd(Ada, <<"who">>), <<"Bea">>)),
+    ?assertMatch({_, _}, binary:match(cmd(Cam, <<"who">>), <<"Dot">>)),
+
+    %% Phase 3: Clean rollback back to ECDSA without dropping live sessions or downgrading strict clients.
+    copy_server_pair(OldDir, LiveDir),
+    ok = uptimerl:reload_identity(),
+    ?assertMatch({error, _}, ssl:connect("localhost", Port, WithAny(NewCa), 5000)),
+    ?assertMatch({error, _}, ssl:connect("localhost", Port, pq_client_opts(Bundle), 5000)),
+    Eve = login_with(WithAny(OldCa), Port, <<"Eve">>),
+    ?assertMatch({ok, #{key_algorithm := ecdsa_p256, post_quantum := false}}, uptimerl_transport:peer_auth_info(Eve)),
+    ?assertMatch({_, _}, binary:match(cmd(Bea, <<"who">>), <<"Eve">>)),
+    leave(Ada),
+    leave(Cam),
+    leave(Dot),
+    leave(Bea),
+    leave(Eve),
+
+    %% Phase 4: Complete cutover to ML-DSA-87 with strict pq_only and reconnect against persistent world state.
+    copy_identity(NewDir, LiveDir),
+    Port2 = start_world([{profile, secure}, {identity_dir, LiveDir}, {tls_auth_policy, pq_only}, Persist]),
+    Ada2 = login_with(pq_client_opts(NewCa), Port2, <<"resume ", KeyAda/binary>>),
+    ?assertMatch({ok, #{key_algorithm := mldsa87, post_quantum := true}}, uptimerl_transport:peer_auth_info(Ada2)),
+    ?assertMatch({_, _}, binary:match(cmd(Ada2, <<"notes">>), <<"kept before pq rollover">>)),
+    leave(Ada2).
 
 t_shipped_scripts_play(Config) ->
     Dir = filename:join(?config(priv_dir, Config), "scripted"),
@@ -548,6 +718,72 @@ free_port() ->
     {ok, Port} = inet:port(L),
     ok = gen_tcp:close(L),
     Port.
+
+pq_client_opts(CaFile) ->
+    Algs = uptimerl_identity:pq_signature_algs(),
+    [
+        binary,
+        {active, false},
+        {versions, ['tlsv1.3']},
+        {supported_groups, [x25519mlkem768]},
+        {verify, verify_peer},
+        {cacertfile, CaFile},
+        {signature_algs, Algs},
+        {signature_algs_cert, Algs},
+        {log_level, none}
+    ].
+
+copy_identity(SrcDir, DstDir) ->
+    [{ok, _} = file:copy(filename:join(SrcDir, F), filename:join(DstDir, F)) || F <- ["ca.pem", "server.pem", "server-key.pem"]],
+    ok.
+
+copy_server_pair(SrcDir, DstDir) ->
+    [{ok, _} = file:copy(filename:join(SrcDir, F), filename:join(DstDir, F)) || F <- ["server.pem", "server-key.pem"]],
+    ok.
+
+write_expired_mldsa87_identity(Dir) ->
+    ok = filelib:ensure_path(Dir),
+    {CaPub, CaPriv} = public_key:generate_key(mldsa87),
+    {SrvPub, SrvPriv} = public_key:generate_key(mldsa87),
+    CaName = {rdnSequence, [[#'AttributeTypeAndValue'{type = ?'id-at-commonName', value = {utf8String, "uptimerl expired test ca"}}]]},
+    SrvName = {rdnSequence, [[#'AttributeTypeAndValue'{type = ?'id-at-commonName', value = {utf8String, "localhost"}}]]},
+    CaDer = sign_mldsa_test_cert(CaName, CaName, CaPub, CaPub, CaPriv, "200101000000Z", "300101000000Z", [
+        #'Extension'{extnID = ?'id-ce-basicConstraints', critical = true, extnValue = #'BasicConstraints'{cA = true, pathLenConstraint = 0}},
+        #'Extension'{extnID = ?'id-ce-keyUsage', critical = true, extnValue = [keyCertSign]}
+    ]),
+    SrvDer = sign_mldsa_test_cert(SrvName, CaName, SrvPub, CaPub, CaPriv, "200101000000Z", "210101000000Z", [
+        #'Extension'{extnID = ?'id-ce-basicConstraints', critical = true, extnValue = #'BasicConstraints'{cA = false}},
+        #'Extension'{extnID = ?'id-ce-keyUsage', critical = true, extnValue = [digitalSignature]},
+        #'Extension'{extnID = ?'id-ce-extKeyUsage', critical = false, extnValue = [?'id-kp-serverAuth']},
+        #'Extension'{extnID = ?'id-ce-subjectAltName', critical = false, extnValue = [{dNSName, "localhost"}, {iPAddress, <<127, 0, 0, 1>>}]}
+    ]),
+    #{ca := Ca, cert := Cert, key := Key} = Files = uptimerl_identity:files(Dir),
+    ok = file:write_file(Ca, public_key:pem_encode([{'Certificate', CaDer, not_encrypted}])),
+    ok = file:write_file(Cert, public_key:pem_encode([{'Certificate', SrvDer, not_encrypted}])),
+    ok = file:write_file(Key, public_key:pem_encode([public_key:pem_entry_encode('PrivateKeyInfo', SrvPriv)])),
+    {ok, Files}.
+
+sign_mldsa_test_cert(Subject, Issuer, #'ML-DSAPublicKey'{key = PubBytes} = Pub, #'ML-DSAPublicKey'{key = IssBytes}, IssPriv, NotBefore, NotAfter, Exts) ->
+    public_key:pkix_sign(
+        #'OTPTBSCertificate'{
+            version = v3,
+            serialNumber = binary:decode_unsigned(crypto:strong_rand_bytes(8)) + 1,
+            signature = #'SignatureAlgorithm'{algorithm = ?'id-ml-dsa-87', parameters = asn1_NOVALUE},
+            issuer = Issuer,
+            validity = #'Validity'{notBefore = {utcTime, NotBefore}, notAfter = {utcTime, NotAfter}},
+            subject = Subject,
+            subjectPublicKeyInfo = #'OTPSubjectPublicKeyInfo'{
+                algorithm = #'PublicKeyAlgorithm'{algorithm = ?'id-ml-dsa-87', parameters = asn1_NOVALUE},
+                subjectPublicKey = Pub
+            },
+            extensions = [
+                #'Extension'{extnID = ?'id-ce-subjectKeyIdentifier', critical = false, extnValue = binary:part(crypto:hash(sha256, PubBytes), 0, 20)},
+                #'Extension'{extnID = ?'id-ce-authorityKeyIdentifier', critical = false, extnValue = #'AuthorityKeyIdentifier'{keyIdentifier = binary:part(crypto:hash(sha256, IssBytes), 0, 20)}}
+                | Exts
+            ]
+        },
+        IssPriv
+    ).
 
 escript(Script, Args, Lines) ->
     Path = filename:join(repo_root(code:lib_dir(uptimerl)), Script),

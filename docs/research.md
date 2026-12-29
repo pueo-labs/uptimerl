@@ -45,7 +45,12 @@ How uptimerl lives with this: [law-upgrades.md](law-upgrades.md) and [architectu
 - Erlang/OTP 29 adds `-unsafe` compiler warnings, stricter obsolete boolean/catch warnings, native `ignore_xref` support in `xref`, and `is_integer/3` guard support.
 - OTP 29's standard `ssl` application (11.8.1) prioritizes post-quantum hybrid key exchange **`x25519mlkem768`** (ML-KEM-768 + X25519) as the #1 group in `ssl:groups(default)` and exposes the negotiated group via `ssl:connection_information(Socket, [protocol, selected_cipher_suite, selected_group])`.
 - Verified live on OTP 29.2.1 with OpenSSL 3.5.5: a pure-Erlang ECDSA P-256 / SHA-256 certificate generated via `public_key` completes TLS 1.3 (`aes_256_gcm` / `sha384`) handshakes with `selected_group =:= x25519mlkem768` and rejects classical-only clients when `{supported_groups, [x25519mlkem768]}` is enforced, as the `secure` and `remote` profiles do.
-- The hybrid group is specified in [RFC 10024](https://www.rfc-editor.org/rfc/rfc10024) (Aug 2026) and TLS 1.3 in [RFC 9846](https://www.rfc-editor.org/rfc/rfc9846) (Jul 2026). It protects key exchange only. The certificate here is ECDSA, so server authentication is not post-quantum.
+- The hybrid group is specified in [RFC 10024](https://www.rfc-editor.org/rfc/rfc10024) (Aug 2026) and TLS 1.3 in [RFC 9846](https://www.rfc-editor.org/rfc/rfc9846) (Jul 2026). It protects key exchange only.
+- Post-quantum certificate authentication inventory on OTP 29 + OpenSSL 3.5.5 (verified via `uptimerl_identity:inventory/0` and `uptimerl_identity_SUITE`):
+  - `crypto:supports()` and `ssl:signature_algs(default, 'tlsv1.3')` natively include NIST FIPS 204 ML-DSA (`mldsa87`, `mldsa65`, `mldsa44`) and FIPS 205 SLH-DSA (`slh_dsa_*`).
+  - `public_key:generate_key(mldsa87)`, `public_key:pkix_sign/2` (`?'id-ml-dsa-87'`), and PKCS#8 `'PrivateKeyInfo'` PEM encoding work end-to-end with OTP `ssl` over TLS 1.3 + `x25519mlkem768`.
+  - `ssl:groups()` also exposes `secp384r1mlkem1024`, `secp256r1mlkem768`, `mlkem1024`, `mlkem768`, and `mlkem512` alongside the default `x25519mlkem768`.
+  - Standardized composite X.509 signatures (RFC 10073) are not present in OTP 29 / OpenSSL 3.5.5; classical ECDSA P-256 stays the default local compatibility profile, with opt-in `mldsa87` generation and strict `tls_auth_policy => pq_only` enforcement.
 - In OTP 29, `.` moved to the end of the default code path for security.
 - Source code in uptimerl stays clean under OTP 29 compiler warnings (`warnings_as_errors` in CI/dev checks), `dialyzer`, and `xref`.
 

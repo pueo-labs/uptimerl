@@ -3,6 +3,9 @@
 %% Leave live laws untouched.
 {"0.7.2",
  [{"0.7.1", [
+    {load_module, uptimerl_identity, soft_purge, soft_purge, []},
+    {load_module, uptimerl_transport, soft_purge, soft_purge, []},
+    {load_module, uptimerl_config, soft_purge, soft_purge, []},
     {load_module, uptimerl_world_data, soft_purge, soft_purge, []},
     {load_module, uptimerl_cmd, soft_purge, soft_purge, []},
     {load_module, uptimerl_registry, soft_purge, soft_purge, []},
@@ -16,5 +19,8 @@
     {load_module, uptimerl_law_mgr, soft_purge, soft_purge, []},
     {load_module, uptimerl_registry, soft_purge, soft_purge, []},
     {load_module, uptimerl_cmd, soft_purge, soft_purge, []},
-    {load_module, uptimerl_world_data, soft_purge, soft_purge, []}
+    {load_module, uptimerl_world_data, soft_purge, soft_purge, []},
+    {load_module, uptimerl_config, soft_purge, soft_purge, []},
+    {load_module, uptimerl_transport, soft_purge, soft_purge, []},
+    {load_module, uptimerl_identity, soft_purge, soft_purge, []}
  ]}]}.

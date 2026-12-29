@@ -61,6 +61,7 @@ init({Transport, RawSock}) ->
                 socket => RawSock,
                 handshaked => false,
                 conn_info => undefined,
+                terminal => undefined,
                 session => SessionPid,
                 session_mon => Mon,
                 snapshot => undefined,
@@ -139,6 +140,24 @@ handle_info({ssl, Socket, Data}, #{socket := Socket, session := SessionPid} = St
   when is_pid(SessionPid) ->
     SessionPid ! {line_data, Data},
     {noreply, State};
+handle_info({ssh, Socket, Data}, #{socket := Socket, session := SessionPid} = State)
+  when is_pid(SessionPid) ->
+    SessionPid ! {line_data, Data},
+    {noreply, State};
+handle_info({ssh_terminal, Socket, What}, #{socket := Socket, session := SessionPid} = State) ->
+    Merged =
+        case maps:get(terminal, State, undefined) of
+            undefined -> What;
+            Prev -> maps:merge(Prev, What)
+        end,
+    _ = case is_pid(SessionPid) of
+        true -> SessionPid ! {line_terminal, What};
+        false -> ok
+    end,
+    {noreply, State#{terminal => Merged}};
+handle_info({{ssh_closed, Socket}, _, _, _, _}, #{socket := Socket, session := SessionPid} = State) ->
+    notify_session_closed(SessionPid),
+    {stop, normal, State};
 
 handle_info({tcp_closed, Socket}, #{socket := Socket, session := SessionPid} = State) ->
     notify_session_closed(SessionPid),
@@ -218,6 +237,10 @@ try_restore(Left, #{
     case start_restored_session(Transport, Socket, ConnInfo, Snapshot, Count) of
         {ok, NewPid} ->
             Mon = erlang:monitor(process, NewPid),
+            _ = case {Transport, maps:get(terminal, State, undefined)} of
+                {ssh, #{} = Terminal} -> NewPid ! {line_terminal, Terminal};
+                _ -> ok
+            end,
             _ = uptimerl_transport:setopts(Transport, Socket, [{active, once}]),
             {noreply, State#{session := NewPid, session_mon := Mon}};
         retry ->

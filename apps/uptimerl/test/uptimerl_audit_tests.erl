@@ -21,7 +21,8 @@ audit_rejects_planted_violations_test_() ->
         fun planted_deps_and_files/1,
         fun planted_ip_and_purge/1,
         fun planted_distribution/1,
-        fun planted_network/1
+        fun planted_network/1,
+        fun planted_ssh_boundaries/1
     ],
     {inparallel, [{timeout, 70, fun() -> with_tmp_dir(Case) end} || Case <- Planted]}.
 
@@ -123,6 +124,28 @@ planted_network(TmpBase) ->
     [?assertNotEqual({Call, nomatch}, {Call, string:find(Out, Call)})
      || Call <- ["gen_udp:open", "httpc:request", "net_kernel:start"]],
     ?assertNotEqual(nomatch, string:find(Out, "forbidden outbound connection")).
+
+%% Planted ssh:daemon outside uptimerl_ssh, ssh:connect and ssh_sftp inside
+%% uptimerl_ssh, and ssh as default profile in sys.config must all fail.
+planted_ssh_boundaries(TmpBase) ->
+    Dir = setup_clean_fixture(filename:join(TmpBase, "v_ssh")),
+    ok = file:write_file(filename:join([Dir, "config", "sys.config"]),
+        "[{uptimerl, [{listen_ip, {127, 0, 0, 1}}, {profile, ssh}]}].\n"),
+    write_src(Dir, "bad_ssh.erl",
+        "-module(bad_ssh).\n"
+        "-export([f/0]).\n"
+        "f() -> ssh:daemon(4000, []).\n"),
+    write_src(Dir, "uptimerl_ssh.erl",
+        "-module(uptimerl_ssh).\n"
+        "-export([f/0, g/0]).\n"
+        "f() -> ssh:connect(\"127.0.0.1\", 22, []).\n"
+        "g() -> ssh_sftp:start_channel(undefined).\n"),
+    {Status, Out} = run_auditor(Dir),
+    ?assertEqual(1, Status),
+    ?assertNotEqual(nomatch, string:find(Out, "must ship the secure profile")),
+    ?assertNotEqual(nomatch, string:find(Out, "bad_ssh.erl:3 forbidden network call ssh:daemon")),
+    ?assertNotEqual(nomatch, string:find(Out, "uptimerl_ssh.erl:3 forbidden network call ssh:connect")),
+    ?assertNotEqual(nomatch, string:find(Out, "uptimerl_ssh.erl:4 forbidden network call ssh_sftp:start_channel")).
 
 repo_root() ->
     {ok, Cwd} = file:get_cwd(),

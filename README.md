@@ -99,7 +99,7 @@ A MUD needs the same things: many independent actors, constant small failures, a
 
 > Erlang/OTP only. No NIFs, no ports to other languages, no C, no Elixir, no libraries outside OTP.
 
-- **Product:** Erlang source in `apps/` using only OTP standard applications (`kernel`, `stdlib`, `sasl`, `compiler`, `crypto`, `public_key`, `ssl`). No NIFs, no port programs, no `os:cmd`, no hex dependencies.
+- **Product:** Erlang source in `apps/` using only OTP standard applications (`kernel`, `stdlib`, `sasl`, `compiler`, `crypto`, `public_key`, `ssl`, and `ssh` loaded on demand for the opt-in `ssh` profile). No NIFs, no port programs, no `os:cmd`, no hex dependencies.
 - **Tooling, labeled as tooling:** `rebar3` builds, EUnit and Common Test run tests, `dialyzer` and `xref` check types and calls, and `tools/audit/audit.escript` audits the source AST against the language rule.
 - **Network:** opens exactly one listening TCP socket, on `127.0.0.1:4000` by default. Accepting other machines is an explicit choice that requires your own certificate ([docs/operations.md](docs/operations.md)). No outbound connections, no telemetry, no update checks, no account server.
 

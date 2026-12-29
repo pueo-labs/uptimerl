@@ -4,6 +4,8 @@
 {"0.7.2",
  [{"0.7.1", [
     {add_module, uptimerl_keeper},
+    {add_module, uptimerl_director_policy},
+    {add_module, uptimerl_director},
     {load_module, uptimerl_identity, soft_purge, soft_purge, []},
     {load_module, uptimerl_transport, soft_purge, soft_purge, []},
     {load_module, uptimerl_config, soft_purge, soft_purge, []},
@@ -11,6 +13,7 @@
     {load_module, uptimerl_cmd, soft_purge, soft_purge, []},
     {update, uptimerl_sup, supervisor},
     {apply, {uptimerl_keeper, attach_upgrade, []}},
+    {apply, {uptimerl_director, attach_upgrade, []}},
     {load_module, uptimerl_store, soft_purge, soft_purge, []},
     {load_module, uptimerl_chronicle, soft_purge, soft_purge, []},
     {update, uptimerl_registry, {advanced, []}, soft_purge, soft_purge, []},
@@ -18,10 +21,12 @@
     {load_module, uptimerl_traces, soft_purge, soft_purge, []},
     {load_module, uptimerl_law_mgr, soft_purge, soft_purge, []},
     {load_module, uptimerl_vote, soft_purge, soft_purge, []},
+    {load_module, uptimerl, soft_purge, soft_purge, []},
     {update, uptimerl_session, {advanced, []}, soft_purge, soft_purge, []}
  ]}],
  [{"0.7.1", [
     {update, uptimerl_session, {advanced, []}, soft_purge, soft_purge, []},
+    {load_module, uptimerl, soft_purge, soft_purge, []},
     {load_module, uptimerl_vote, soft_purge, soft_purge, []},
     {load_module, uptimerl_law_mgr, soft_purge, soft_purge, []},
     {load_module, uptimerl_traces, soft_purge, soft_purge, []},
@@ -29,6 +34,7 @@
     {update, uptimerl_registry, {advanced, []}, soft_purge, soft_purge, []},
     {load_module, uptimerl_chronicle, soft_purge, soft_purge, []},
     {load_module, uptimerl_store, soft_purge, soft_purge, []},
+    {apply, {uptimerl_director, detach_downgrade, []}},
     {apply, {uptimerl_keeper, detach_downgrade, []}},
     {update, uptimerl_sup, supervisor},
     {load_module, uptimerl_cmd, soft_purge, soft_purge, []},
@@ -36,5 +42,7 @@
     {load_module, uptimerl_config, soft_purge, soft_purge, []},
     {load_module, uptimerl_transport, soft_purge, soft_purge, []},
     {load_module, uptimerl_identity, soft_purge, soft_purge, []},
+    {delete_module, uptimerl_director},
+    {delete_module, uptimerl_director_policy},
     {delete_module, uptimerl_keeper}
  ]}]}.

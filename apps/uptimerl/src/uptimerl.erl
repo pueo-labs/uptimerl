@@ -97,6 +97,8 @@ votes(Allowed) when is_boolean(Allowed) ->
     persistent_term:put({uptimerl, law_votes}, Allowed).
 
 -spec poke_crash(atom()) -> ok | {error, term()}.
+poke_crash(director) ->
+    uptimerl_director:poke_crash();
 poke_crash(MobId) ->
     uptimerl_mob:poke_crash(MobId).
 

@@ -14,7 +14,8 @@
         uptimerl_gate,
         uptimerl_vote,
         uptimerl_traces,
-        uptimerl_listener
+        uptimerl_listener,
+        uptimerl_director
     ]},
     {mod, {uptimerl_app, []}},
     {applications, [

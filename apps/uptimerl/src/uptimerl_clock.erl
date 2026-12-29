@@ -99,10 +99,18 @@ do_tick(#{tick := Tick0} = State) ->
     end,
     case Tick rem 6 of
         0 ->
-            Events = [relay_chime, static_surge, dragon_rumble],
-            Pick = lists:nth(((Tick div 6) rem length(Events)) + 1, Events),
-            _ = fire_world_event(Pick),
-            ok;
+            case uptimerl_director:next_beat(Tick) of
+                {beat, Event} ->
+                    _ = fire_world_event(Event),
+                    ok;
+                none ->
+                    ok;
+                fallback ->
+                    Events = [relay_chime, static_surge, dragon_rumble],
+                    Pick = lists:nth(((Tick div 6) rem length(Events)) + 1, Events),
+                    _ = fire_world_event(Pick),
+                    ok
+            end;
         _ ->
             ok
     end,

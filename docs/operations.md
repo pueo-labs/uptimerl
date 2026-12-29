@@ -94,6 +94,8 @@ There is no Compose file, because there is only one container and it would not s
 
 [`deploy/check.sh`](../deploy/check.sh) installs the service or container on a disposable machine, has two players meet, replaces it, removes it and checks that nothing is left. CI runs both on every change. A local container run on 2026-12-21 measured 139 MB of memory and 0.8% of one core with one quiet player, and sent 2 KB of text for a short visit. That is a starting point for sizing, not a capacity test.
 
+`uptimerl_survival_SUITE` runs a fault-survival campaign in Common Test on every change: it connects players on the `retro` profile, injects faults across core services, supervisors, rooms, mobs, a single session, a law fault after probation, and restart-budget exhaustion, prints `survived N of M`, and fails CI if any class listed in `apps/uptimerl/test/survival_ratchet.config` drops.
+
 ### Changing a private trust anchor
 
 For a planned change with both authorities still trusted, rehearse the transition on a test world first. Use separate PEM files for each step so clients open the intended trust set.

@@ -20,6 +20,7 @@
     {service_vote, uptimerl_vote},
     {service_traces, uptimerl_traces},
     {service_gate, uptimerl_gate},
+    {service_resume, uptimerl_resume},
     {service_listener, uptimerl_listener},
     {service_clock, uptimerl_clock},
     {service_registry, uptimerl_registry},
@@ -89,7 +90,7 @@ t_registry_restart_keeps_who_rooms_and_monitors(_Config) ->
     wait_service_restarted(uptimerl_registry, OldReg),
     ?assertEqual(BeforeWho, [N || #{name := N} <- uptimerl_registry:who()]),
     ?assertEqual(BeforeRooms, length(uptimerl_registry:all_rooms())),
-    [{FirstName, FirstSock, FirstPid} | Rest] = Clients,
+    [{FirstName, FirstSock, FirstPid, _FirstLine} | Rest] = Clients,
     ok = gen_tcp:send(FirstSock, <<"look\r\n">>),
     LookOut = uptimerl_test_client:recv_until(FirstSock, <<"The Brass Gate">>, 5000),
     ?assertEqual(nomatch, binary:match(LookOut, <<"shimmers">>)),
@@ -133,7 +134,7 @@ t_traces_budget_exhaustion_keeps_app_and_uptime(_Config) ->
     ?assert(UptimeAfter >= UptimeBefore),
     Res = measure(restart_budget_exhausted, Clients, 4),
     ?assertMatch(#{survived := true, kept := 4}, Res),
-    [{_, Sock, _} | _] = Clients,
+    [{_, Sock, _, _} | _] = Clients,
     ok = gen_tcp:send(Sock, <<"look\r\n">>),
     _ = uptimerl_test_client:recv_until(Sock, <<"The Brass Gate">>, 5000),
     close_clients(Clients),
@@ -181,6 +182,23 @@ run_class({sup_region, Class, SupName, RoomId}, _Config) ->
     end),
     _ = wait_new_room_pid(RoomId, OldRoom, 100),
     Res = measure(Class, Clients, ?PLAYERS),
+    close_clients(Clients),
+    stop_world(),
+    Res;
+
+run_class({sup_top, sup_session, uptimerl_session_sup}, _Config) ->
+    Port = start_world([]),
+    _ = sys:get_state(uptimerl_law_mgr),
+    Clients = login_players(Port, ?PLAYERS),
+    Target = whereis(uptimerl_session_sup),
+    true = is_pid(Target),
+    exit(Target, kill),
+    wait_until(fun() ->
+        NewSup = whereis(uptimerl_session_sup),
+        is_pid(NewSup) andalso NewSup =/= Target
+    end),
+    wait_all_recovered(Clients),
+    Res = measure_recovered(sup_session, Clients, ?PLAYERS),
     close_clients(Clients),
     stop_world(),
     Res;
@@ -238,13 +256,21 @@ run_class({mob, Class, MobId}, _Config) ->
 run_class({session, Class}, _Config) ->
     Port = start_world([]),
     Clients = login_players(Port, ?PLAYERS),
-    [{_Name, VictimSock, VictimPid} | Rest] = Clients,
+    [{VictimName, VictimSock, VictimPid, VictimLine} | Rest] = Clients,
     MRef = monitor(process, VictimPid),
     exit(VictimPid, kill),
     receive {'DOWN', MRef, process, VictimPid, _} -> ok after 3000 -> ct:fail(victim_alive) end,
-    _ = gen_tcp:close(VictimSock),
-    Res = measure(Class, Rest, length(Rest)),
-    close_clients(Rest),
+    wait_all_recovered([{VictimName, VictimSock, VictimPid, VictimLine}]),
+    VictimOk = probe_recovered_client(VictimName, VictimSock, VictimPid, VictimLine),
+    RestRes = measure(Class, Rest, length(Rest)),
+    Kept = maps:get(kept, RestRes) + case VictimOk of true -> 1; false -> 0 end,
+    Res = #{
+        class => Class,
+        kept => Kept,
+        expected => ?PLAYERS,
+        survived => (Kept =:= ?PLAYERS)
+    },
+    close_clients(Clients),
     stop_world(),
     Res;
 
@@ -366,7 +392,8 @@ login_players(Port, Count) ->
             Name = <<"Surv", (integer_to_binary(I))/binary>>,
             {ok, Sock} = connect_and_login(Port, Name),
             {ok, #{pid := Pid}} = uptimerl_registry:lookup_session(Name),
-            {Name, Sock, Pid}
+            #{line := LinePid} = sys:get_state(Pid),
+            {Name, Sock, Pid, LinePid}
         end
         || I <- lists:seq(1, Count)
     ].
@@ -381,7 +408,7 @@ measure(Class, Clients, Expected) ->
             end),
             Ref
         end
-        || {Name, Sock, OrigPid} <- Clients
+        || {Name, Sock, OrigPid, _LinePid} <- Clients
     ],
     Answers = [receive {probe, Ref, Ok} -> Ok after 8000 -> false end || Ref <- Refs],
     Kept = length([ok || true <- Answers]),
@@ -391,6 +418,69 @@ measure(Class, Clients, Expected) ->
         expected => Expected,
         survived => (Kept =:= Expected)
     }.
+
+measure_recovered(Class, Clients, Expected) ->
+    Parent = self(),
+    Refs = [
+        begin
+            Ref = make_ref(),
+            spawn_link(fun() ->
+                Parent ! {probe, Ref, probe_recovered_client(Name, Sock, OrigPid, LinePid)}
+            end),
+            Ref
+        end
+        || {Name, Sock, OrigPid, LinePid} <- Clients
+    ],
+    Answers = [receive {probe, Ref, Ok} -> Ok after 8000 -> false end || Ref <- Refs],
+    Kept = length([ok || true <- Answers]),
+    #{
+        class => Class,
+        kept => Kept,
+        expected => Expected,
+        survived => (Kept =:= Expected)
+    }.
+
+wait_all_recovered(Clients) ->
+    wait_until(fun() ->
+        lists:all(
+            fun({Name, _Sock, OrigPid, LinePid}) ->
+                is_process_alive(LinePid) andalso
+                    case uptimerl_registry:lookup_session(Name) of
+                        {ok, #{pid := NewPid}} when NewPid =/= OrigPid ->
+                            is_process_alive(NewPid);
+                        _ ->
+                            false
+                    end
+            end,
+            Clients
+        )
+    end).
+
+probe_recovered_client(Name, Sock, OrigPid, LinePid) ->
+    case is_process_alive(LinePid) andalso recovered_registered_pid(Name, OrigPid, LinePid) of
+        false ->
+            false;
+        true ->
+            case gen_tcp:send(Sock, <<"uptime\r\n">>) of
+                ok ->
+                    recv_uptime(Sock, erlang:monotonic_time(millisecond) + 5000, <<>>) andalso
+                        is_process_alive(LinePid) andalso
+                        recovered_registered_pid(Name, OrigPid, LinePid);
+                {error, _} ->
+                    false
+            end
+    end.
+
+recovered_registered_pid(Name, OrigPid, LinePid) ->
+    try uptimerl_registry:lookup_session(Name) of
+        {ok, #{pid := NewPid}} when NewPid =/= OrigPid ->
+            is_process_alive(NewPid) andalso
+                (maps:get(line, sys:get_state(NewPid, 2000), undefined) =:= LinePid);
+        _ ->
+            false
+    catch
+        _:_ -> false
+    end.
 
 probe_client(Name, Sock, OrigPid) ->
     case is_process_alive(OrigPid) andalso same_registered_pid(Name, OrigPid) of
@@ -434,7 +524,7 @@ recv_uptime(Sock, Deadline, Acc) ->
     end.
 
 close_clients(Clients) ->
-    lists:foreach(fun({_Name, Sock, _Pid}) -> _ = gen_tcp:close(Sock) end, Clients).
+    lists:foreach(fun({_Name, Sock, _Pid, _LinePid}) -> _ = gen_tcp:close(Sock) end, Clients).
 
 load_ratchet() ->
     Beam = code:which(?MODULE),

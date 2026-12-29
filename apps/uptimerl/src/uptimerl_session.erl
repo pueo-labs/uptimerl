@@ -17,28 +17,74 @@
 -define(MAX_REVIEW, 8).
 -define(JOURNAL_KEYS, [title, quests, deeds, notes, aliases, coins, theme, mode, hud, brief]).
 
--export([start_link/2, activate/1]).
+-export([start_link/2, start_link/3, start_link/5, activate/1, attached/3]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2, code_change/3, format_status/1]).
 
 -spec start_link(uptimerl_transport:mode(), uptimerl_transport:socket()) -> {ok, pid()} | {error, term()}.
 start_link(Transport, Socket) ->
-    gen_server:start_link(?MODULE, {Transport, Socket}, []).
+    gen_server:start_link(?MODULE, {direct, Transport, Socket}, []).
+
+-spec start_link(uptimerl_transport:mode(), uptimerl_transport:socket(), pid()) -> {ok, pid()} | {error, term()}.
+start_link(Transport, Socket, LinePid) ->
+    gen_server:start_link(?MODULE, {line, Transport, Socket, LinePid}, []).
+
+-spec start_link(
+    uptimerl_transport:mode(),
+    uptimerl_transport:socket(),
+    uptimerl_transport:conn_info(),
+    pid(),
+    map()
+) -> {ok, pid()} | {error, term()}.
+start_link(Transport, Socket, ConnInfo, LinePid, Snapshot) ->
+    gen_server:start_link(?MODULE, {restore, Transport, Socket, ConnInfo, LinePid, Snapshot}, []).
 
 -spec activate(pid()) -> ok.
 activate(Pid) ->
     gen_server:cast(Pid, activate).
 
-init({Transport, Socket}) ->
+-spec attached(pid(), uptimerl_transport:socket(), uptimerl_transport:conn_info()) -> ok.
+attached(Pid, Socket, ConnInfo) ->
+    gen_server:cast(Pid, {attached, Socket, ConnInfo}).
+
+init({direct, Transport, Socket}) ->
+    init_fresh(Transport, Socket, undefined);
+init({line, Transport, Socket, LinePid}) ->
+    init_fresh(Transport, Socket, LinePid);
+init({restore, Transport, Socket, ConnInfo, LinePid, Snapshot}) ->
+    _ = process_flag(trap_exit, true),
+    ok = schedule_housekeeping(),
+    Base = base_state(Transport, Socket, LinePid),
+    Restored0 = maps:merge(Base, maps:without([session_restarts, telnet_size], Snapshot)),
+    Restored = Restored0#{
+        transport := Transport,
+        socket := Socket,
+        conn_info := ConnInfo,
+        line := LinePid,
+        phase := playing,
+        login_timer := undefined,
+        pending := []
+    },
+    Restarts = maps:get(session_restarts, Snapshot, 1),
+    self() ! {complete_restore, Restarts},
+    {ok, Restored}.
+
+init_fresh(Transport, Socket, LinePid) ->
     %% Without this a stopping server would skip terminate/2 and lose journals.
     _ = process_flag(trap_exit, true),
     ok = schedule_housekeeping(),
-    %% A session restarted after a crash has a dead socket and is never activated.
-    %% The timer ends it normally instead of letting it hold a slot forever.
+    %% A session that is never activated ends normally instead of holding a slot.
     ActivateMs = application:get_env(uptimerl, activate_ms, 20000),
-    State = (new_fields())#{
+    State = (base_state(Transport, Socket, LinePid))#{
+        login_timer => erlang:send_after(ActivateMs, self(), login_timeout)
+    },
+    {ok, State}.
+
+base_state(Transport, Socket, LinePid) ->
+    (new_fields())#{
         schema_vsn => 1,
         transport => Transport,
         socket => Socket,
+        line => LinePid,
         conn_info => #{
             transport => Transport,
             protocol => <<"telnet/tcp">>,
@@ -75,9 +121,8 @@ init({Transport, Socket}) ->
         brief => false,
         aliases => #{},
         history => [],
-        login_timer => erlang:send_after(ActivateMs, self(), login_timeout)
-    },
-    {ok, State}.
+        login_timer => undefined
+    }.
 
 %% Fields added in 0.5.0. code_change/3 gives them to sessions opened by 0.4.
 new_fields() ->
@@ -85,6 +130,8 @@ new_fields() ->
     #{
         subject => guest,
         resuming => undefined,
+        line => undefined,
+        resume_token_id => undefined,
         failures => 0,
         role => guest,
         muted => #{},
@@ -153,29 +200,63 @@ on_cast(activate, #{transport := Transport, socket := RawSock} = State) ->
             State1 = State#{socket := Socket, conn_info := ConnInfo},
             case uptimerl_transport:setopts(Transport, Socket, [binary, {packet, raw}, {active, once}]) of
                 ok ->
-                    Stats = uptimerl_chronicle:stats(),
-                    Invited = uptimerl_gate:required(),
-                    send_raw(State1, [
-                        uptimerl_telnet:greeting_negotiation(),
-                        "Using a screen reader? Type: mode reader\r\n",
-                        uptimerl_render:banner(Stats, ConnInfo, render_opts(State1)),
-                        [uptimerl_render:style(dim, "To resume a saved journal, type: resume <key>\r\n", plain)
-                         || Transport =/= tcp, uptimerl_store:enabled()],
-                        case Invited of
-                            true -> ?INVITE_PROMPT;
-                            false -> ?NAME_PROMPT
-                        end
-                    ]),
-                    cancel_login_timer(State1),
-                    Timer = erlang:send_after(?LOGIN_MS, self(), login_timeout),
-                    Phase = case Invited of true -> awaiting_invite; false -> awaiting_name end,
-                    {noreply, State1#{phase := Phase, login_timer := Timer}};
+                    begin_greeting(State1);
                 {error, _} ->
                     {stop, normal, State1}
             end;
         {error, _} ->
             {stop, normal, State}
-    end.
+    end;
+on_cast({attached, Socket, ConnInfo}, State) ->
+    begin_greeting(State#{socket := Socket, conn_info := ConnInfo}).
+
+begin_greeting(#{transport := Transport, conn_info := ConnInfo} = State1) ->
+    Stats = uptimerl_chronicle:stats(),
+    Invited = uptimerl_gate:required(),
+    send_raw(State1, [
+        uptimerl_telnet:greeting_negotiation(),
+        "Using a screen reader? Type: mode reader\r\n",
+        uptimerl_render:banner(Stats, ConnInfo, render_opts(State1)),
+        [uptimerl_render:style(dim, "To resume a saved journal, type: resume <key>\r\n", plain)
+         || Transport =/= tcp, uptimerl_store:enabled()],
+        case Invited of
+            true -> ?INVITE_PROMPT;
+            false -> ?NAME_PROMPT
+        end
+    ]),
+    cancel_login_timer(State1),
+    Timer = erlang:send_after(?LOGIN_MS, self(), login_timeout),
+    Phase = case Invited of true -> awaiting_invite; false -> awaiting_name end,
+    {noreply, State1#{phase := Phase, login_timer := Timer}}.
+
+on_info({line_data, Data}, State) ->
+    handle_socket_data(Data, State);
+on_info(line_closed, State) ->
+    {stop, normal, State};
+on_info({complete_restore, Restarts}, #{name := Name, room := Room0, conn_info := ConnInfo} = State) ->
+    Room = case uptimerl_registry:lookup_room(Room0) of {ok, _} -> Room0; error -> ?START_ROOM end,
+    Region = room_region(Room),
+    Badge = maps:get(badge, ConnInfo, <<"[TCP]">>),
+    Meta = #{
+        role => maps:get(role, State),
+        badge => Badge,
+        title => maps:get(title, State),
+        deeds => length(maps:get(deeds, State)),
+        subject => maps:get(subject, State)
+    },
+    ok = uptimerl_registry:takeover_session(Name, Room, self(), Meta),
+    _ = uptimerl_room:enter(Room, Name, self()),
+    State1 = State#{room := Room, region := Region},
+    _ = uptimerl_chronicle:record_service_restart(session, Restarts),
+    Msg = iolist_to_binary(io_lib:format(
+        "A seam of phosphor static flickers across your connection! Your session was reconstructed by the Loom [session restarts: ~p]. You are still in ~s.",
+        [Restarts, room_label(Room)]
+    )),
+    send_raw(State1, "\r\n"),
+    send_line(State1, alert, Msg),
+    send_raw(State1, prompt(State1)),
+    ok = sync_line(State1),
+    {noreply, State1};
 
 on_info({tcp, Socket, Data}, #{transport := tcp, socket := Socket} = State) ->
     handle_socket_data(Data, State);
@@ -216,6 +297,7 @@ on_info(housekeeping, State) ->
     Idle = erlang:monotonic_time(millisecond) - maps:get(last_input_at, State),
     case maps:get(phase, State) =:= playing andalso Idle >= IdleMs of
         true ->
+            ok = revoke_resume_token(State),
             send_raw(State, "\r\nYou have been quiet for a while, so your place is free for someone else. Goodbye.\r\n"),
             {stop, normal, State};
         false ->
@@ -252,10 +334,12 @@ on_info({private_tell, FromName, FromPid, Text}, #{phase := playing, theme := Th
     end;
 
 on_info(place_taken, State) ->
+    ok = revoke_resume_token(State),
     send_raw(State, "\r\nYour invitation was just used from another connection, so this one has ended.\r\n"),
     {stop, normal, State};
 
 on_info(removed_by_host, State) ->
+    ok = revoke_resume_token(State),
     send_raw(State, "\r\nThe host has ended your visit. Disconnecting.\r\n"),
     {stop, normal, State};
 
@@ -338,7 +422,10 @@ on_info(_Info, State) ->
 
 terminate(Reason, #{transport := Transport, socket := Socket} = State) ->
     ok = leave_world(State),
-    ok = uptimerl_transport:close(Transport, Socket),
+    case maps:get(line, State, undefined) of
+        undefined -> ok = uptimerl_transport:close(Transport, Socket);
+        _LinePid -> ok
+    end,
     %% The crash report prints unread messages, which hold other players' words.
     case Reason of
         {crashed, _} -> drop_mailbox();
@@ -373,9 +460,9 @@ code_change(OldVsn, State, Extra) when not is_map_key(pending, State) ->
         last_tell_from => undefined
     }), Extra);
 code_change({down, _Vsn}, #{schema_vsn := 2} = State, _Extra) ->
-    {ok, maps:without([ui_hint, review, review_idx], State#{schema_vsn := 1})};
+    {ok, maps:without([ui_hint, review, review_idx, line, resume_token_id], State#{schema_vsn := 1})};
 code_change({down, _Vsn}, State, _Extra) ->
-    {ok, maps:without([review, review_idx], State)};
+    {ok, maps:without([review, review_idx, line, resume_token_id], State)};
 code_change(_OldVsn, #{schema_vsn := 1} = State, v2) ->
     {ok, State#{schema_vsn => 2, ui_hint => upgraded}};
 code_change(_OldVsn, State, _Extra) ->
@@ -418,8 +505,15 @@ process_line([{line, Line} | Rest], #{phase := Phase} = State) when Phase =/= pl
                 Next = State#{mode := reader, screen_reader := true},
                 send_raw(Next, ["Reader mode is on.\r\n", case Phase of awaiting_invite -> ?INVITE_PROMPT; _ -> ?NAME_PROMPT end]),
                 {retry, Next};
-            awaiting_invite -> handle_invite(Entered, State);
-            awaiting_name -> handle_login(Entered, State)
+            _ ->
+                case Entered of
+                    <<"resume-session ", Token/binary>> ->
+                        handle_resume_session(string:trim(Token), Phase, State);
+                    _ when Phase =:= awaiting_invite ->
+                        handle_invite(Entered, State);
+                    _ ->
+                        handle_login(Entered, State)
+                end
         end,
     case Result of
         {ok, NextState} ->
@@ -437,6 +531,7 @@ process_line([{line, Line} | Rest], #{phase := playing, tokens := Tokens} = Stat
         {stop, Reason, FinalState} ->
             {stop, Reason, FinalState};
         {continue, NextState} ->
+            ok = sync_line(NextState),
             send_raw(NextState, prompt(NextState)),
             process_events(Rest, NextState)
     end.
@@ -552,11 +647,131 @@ enter_world(Name, Badge, State) ->
     ok = uptimerl_traces:arrived(),
     _ = uptimerl_room:enter(?START_ROOM, Name, self()),
     State2 = State1#{room := ?START_ROOM, region := switchyard, visited := [?START_ROOM]},
-    send_line(State2, accent, <<"Welcome, ", Name/binary, ". New here? Type 'hint' to see something break and be rebuilt. Otherwise 'help', or 'help agents'.">>),
-    ok = while_away(State2),
-    ok = show_room(State2, false),
-    send_raw(State2, prompt(State2)),
-    State2.
+    State3 = issue_resume_token(State2),
+    send_line(State3, accent, <<"Welcome, ", Name/binary, ". New here? Type 'hint' to see something break and be rebuilt. Otherwise 'help', or 'help agents'.">>),
+    ok = while_away(State3),
+    ok = show_room(State3, false),
+    send_raw(State3, prompt(State3)),
+    ok = sync_line(State3),
+    State3.
+
+handle_resume_session(_Token, Phase, #{transport := tcp} = State) ->
+    Prompt = case Phase of awaiting_invite -> ?INVITE_PROMPT; _ -> ?NAME_PROMPT end,
+    send_raw(State, ["Session resume requires an encrypted TLS connection.\r\n", Prompt]),
+    {retry, State};
+handle_resume_session(Token, Phase, #{failures := N, conn_info := ConnInfo} = State) ->
+    case uptimerl_resume:consume(Token) of
+        {ok, #{name := Name, room := Room0} = Info} ->
+            cancel_login_timer(State),
+            Subject = maps:get(subject, Info, guest),
+            Role = maps:get(role, Info, guest),
+            Room = case uptimerl_registry:lookup_room(Room0) of {ok, _} -> Room0; error -> ?START_ROOM end,
+            Region = room_region(Room),
+            Badge = maps:get(badge, ConnInfo, <<"[TLS]">>),
+            Meta = #{
+                role => Role,
+                badge => Badge,
+                title => maps:get(title, Info, <<"Traveler">>),
+                deeds => 0,
+                subject => Subject
+            },
+            ok = uptimerl_registry:takeover_session(Name, Room, self(), Meta),
+            Saved = case uptimerl_store:load_journal(Subject) of
+                {error, unavailable} -> not_found;
+                Other -> Other
+            end,
+            Mode0 = maps:get(mode, Info, standard),
+            Mode = case State of #{screen_reader := true} -> reader; _ -> Mode0 end,
+            State1 = apply_journal(Saved, State#{
+                phase := playing,
+                login_timer := undefined,
+                name := Name,
+                subject := Subject,
+                role := Role,
+                room := Room,
+                region := Region,
+                visited := lists:usort([Room | maps:get(visited, State, [?START_ROOM])]),
+                theme := maps:get(theme, Info, plain),
+                mode := Mode,
+                hud := maps:get(hud, Info, false),
+                brief := maps:get(brief, Info, false),
+                title := maps:get(title, Info, <<"Traveler">>)
+            }),
+            ok = uptimerl_registry:update_session_meta(Name, #{
+                badge => Badge,
+                title => maps:get(title, State1),
+                deeds => length(maps:get(deeds, State1))
+            }),
+            ok = uptimerl_traces:arrived(),
+            _ = uptimerl_room:enter(Room, Name, self()),
+            State2 = issue_resume_token(State1),
+            send_line(State2, accent, <<"Welcome back, ", Name/binary, ". Your session resumed.">>),
+            ok = show_room(State2, false),
+            send_raw(State2, prompt(State2)),
+            ok = sync_line(State2),
+            {ok, State2};
+        {error, _} ->
+            Prompt = case Phase of awaiting_invite -> ?INVITE_PROMPT; _ -> ?NAME_PROMPT end,
+            send_raw(State, ["That session cannot be resumed.\r\n", Prompt]),
+            {retry, State#{failures := N + 1}}
+    end.
+
+issue_resume_token(#{transport := tcp} = State) ->
+    State;
+issue_resume_token(#{phase := playing} = State) ->
+    case uptimerl_resume:issue(resume_info(State)) of
+        {ok, TokenId, RawToken} ->
+            ok = send_control(State, <<255, 250, 200, "RESUME:", RawToken/binary, 255, 240>>),
+            State#{resume_token_id := TokenId};
+        {error, _} ->
+            State
+    end;
+issue_resume_token(State) ->
+    State.
+
+revoke_resume_token(#{resume_token_id := TokenId} = State) when is_binary(TokenId) ->
+    ok = uptimerl_resume:revoke(TokenId),
+    ok = send_control(State, <<255, 250, 200, "RESUME:CLEAR", 255, 240>>),
+    ok;
+revoke_resume_token(_) ->
+    ok.
+
+resume_info(State) ->
+    #{
+        name => maps:get(name, State),
+        room => maps:get(room, State, ?START_ROOM),
+        region => maps:get(region, State, switchyard),
+        theme => maps:get(theme, State, plain),
+        mode => maps:get(mode, State, standard),
+        hud => maps:get(hud, State, false),
+        brief => maps:get(brief, State, false),
+        role => maps:get(role, State, guest),
+        subject => maps:get(subject, State, guest),
+        title => maps:get(title, State, <<"Traveler">>)
+    }.
+
+sync_line(#{phase := playing} = State) ->
+    ok = uptimerl_resume:update(maps:get(resume_token_id, State, undefined), resume_info(State)),
+    case maps:get(line, State, undefined) of
+        LinePid when is_pid(LinePid) ->
+            Snapshot = maps:with([
+                phase, name, title, room, region, visited, hp, max_hp, atk_bonus, braced,
+                coins, inventory, equipment, lantern_fuel, lantern_lit, quests, deeds, notes,
+                witnessed_seam, theme, mode, hud, brief, aliases, role, subject, walk,
+                screen_reader, resume_token_id
+            ], State),
+            uptimerl_line:sync(LinePid, Snapshot);
+        undefined ->
+            ok
+    end;
+sync_line(_) ->
+    ok.
+
+room_region(RoomId) ->
+    case uptimerl_world_data:room_spec(RoomId) of
+        {ok, #{region := Reg}} -> Reg;
+        error -> switchyard
+    end.
 
 %% Only letters that would be accepted are repeated back.
 name_idea(Typed) ->
@@ -688,6 +903,7 @@ exec_cmd(empty, State) ->
     {continue, State};
 
 exec_cmd(quit, #{name := Name} = State) ->
+    ok = revoke_resume_token(State),
     send_line(State, accent, <<"Goodbye, ", Name/binary, ". Your session exits normally and will not be restarted. Somewhere, Mara notices that you're allowed to do that.">>),
     {stop, normal, State};
 
@@ -2325,14 +2541,12 @@ maybe_hud(#{hud := true, room := Room, hp := Hp, max_hp := MaxHp, coins := Coins
 maybe_hud(_) ->
     [].
 
-handle_socket_data(Data, #{transport := Transport, socket := Socket, telnet := TState} = State) ->
+handle_socket_data(Data, #{telnet := TState} = State) ->
     {Events, ReplyBytes, NewTState} = uptimerl_telnet:feed(Data, TState),
     ok =
         case ReplyBytes of
             <<>> -> ok;
-            _ ->
-                _ = uptimerl_transport:send(Transport, Socket, ReplyBytes),
-                ok
+            _ -> send_control(State, ReplyBytes)
         end,
     continue_input(Events, State#{telnet := NewTState}).
 
@@ -2342,10 +2556,17 @@ continue_input(Events, #{transport := Transport, socket := Socket} = State) ->
         {stop, Reason, FinalState} ->
             {stop, Reason, FinalState};
         {continue, #{pending := [_ | _]} = NextState} ->
+            ok = sync_line(NextState),
             _ = erlang:send_after(100, self(), resume_input),
             {noreply, NextState};
         {continue, NextState} ->
-            _ = uptimerl_transport:setopts(Transport, Socket, [{active, once}]),
+            ok = sync_line(NextState),
+            _ = case maps:get(line, NextState, undefined) of
+                LinePid when is_pid(LinePid) ->
+                    uptimerl_line:ready(LinePid);
+                undefined ->
+                    uptimerl_transport:setopts(Transport, Socket, [{active, once}])
+            end,
             {noreply, NextState}
     end.
 
@@ -2367,9 +2588,20 @@ read_lore_volume(NumBin, State) ->
             {continue, State}
     end.
 
-send_raw(#{transport := Transport, socket := Socket, mode := Mode}, IoData) ->
+send_raw(#{mode := Mode} = State, IoData) ->
     Out = case Mode of reader -> uptimerl_render:spoken(IoData); _ -> IoData end,
-    case uptimerl_transport:send(Transport, Socket, Out) of
+    send_control(State, Out).
+
+send_control(#{line := LinePid}, IoData) when is_pid(LinePid) ->
+    case uptimerl_line:send(LinePid, IoData) of
+        ok ->
+            ok;
+        {error, _} ->
+            self() ! link_down,
+            ok
+    end;
+send_control(#{transport := Transport, socket := Socket}, IoData) ->
+    case uptimerl_transport:send(Transport, Socket, IoData) of
         ok ->
             ok;
         {error, _} ->

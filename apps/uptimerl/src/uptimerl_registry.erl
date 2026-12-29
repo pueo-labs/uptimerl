@@ -9,6 +9,7 @@
     update_mob_room/2,
     register_session/3,
     register_session/4,
+    takeover_session/4,
     update_session_room/2,
     update_session_meta/2,
     unregister_session/1,
@@ -57,6 +58,12 @@ register_session(Name, RoomId, Pid) ->
 -spec register_session(binary(), atom(), pid(), map()) -> ok | {error, name_taken | journal_open}.
 register_session(Name, RoomId, Pid, Meta) ->
     gen_server:call(?MODULE, {register_session, Name, RoomId, Pid, Meta}).
+
+%% Replaces any dead or dying session holding the same name or journal subject
+%% during line recovery or authenticated TLS session resume.
+-spec takeover_session(binary(), atom(), pid(), map()) -> ok.
+takeover_session(Name, RoomId, Pid, Meta) ->
+    gen_server:call(?MODULE, {takeover_session, Name, RoomId, Pid, Meta}).
 
 -spec update_session_room(binary(), atom()) -> ok.
 update_session_room(Name, RoomId) ->
@@ -377,6 +384,16 @@ handle_call({register_session, Name, RoomId, Pid, Meta}, _From, #{monitors := Mo
             end
     end;
 
+handle_call({takeover_session, Name, RoomId, Pid, Meta}, _From, #{monitors := Mons} = State) ->
+    Key = string:lowercase(Name),
+    Subject = maps:get(subject, Meta, guest),
+    evict_matching_sessions(Key, Subject, Pid),
+    MRef = erlang:monitor(process, Pid),
+    Entry = Meta#{name => Name, room => RoomId, pid => Pid},
+    ets:insert(?TAB, {{session, Key}, Entry}),
+    NewMons = maps:put(MRef, {session, Key, Name, Pid}, Mons),
+    {reply, ok, State#{monitors := NewMons}};
+
 handle_call({update_session_room, Name, RoomId}, _From, State) ->
     Key = string:lowercase(Name),
     case ets:lookup(?TAB, {session, Key}) of
@@ -492,6 +509,35 @@ journal_open({journal, _} = Subject) ->
     lists:any(fun(Info) -> maps:get(subject, Info, guest) =:= Subject end, who());
 journal_open(_) ->
     false.
+
+evict_matching_sessions(Key, Subject, NewPid) ->
+    Rows = ets:tab2list(?TAB),
+    lists:foreach(
+        fun
+            ({{session, SKey}, #{pid := OldPid} = Info}) when OldPid =/= NewPid ->
+                SameName = (SKey =:= Key),
+                SameJournal =
+                    case Subject of
+                        {journal, _} -> maps:get(subject, Info, guest) =:= Subject;
+                        _ -> false
+                    end,
+                case SameName orelse SameJournal of
+                    true ->
+                        ets:delete(?TAB, {session, SKey}),
+                        _ = case is_process_alive(OldPid) of
+                            true -> OldPid ! place_taken;
+                            false -> ok
+                        end,
+                        ok;
+                    false ->
+                        ok
+                end;
+            (_) ->
+                ok
+        end,
+        Rows
+    ),
+    ok.
 
 record_if_abnormal(_Kind, _Id, _Region, normal) ->
     ok;

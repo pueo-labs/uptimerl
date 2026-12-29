@@ -166,14 +166,18 @@ reject_full(Mode, ClientSock) ->
     uptimerl_transport:discard(Mode, ClientSock).
 
 start_accepted_session(Mode, ClientSock) ->
-    case uptimerl_session_sup:start_session(Mode, ClientSock) of
-        {ok, Pid} ->
-            case uptimerl_transport:controlling_process(Mode, ClientSock, Pid) of
-                ok -> ok;
-                {error, _} -> uptimerl_transport:discard(Mode, ClientSock)
-            end,
-            ok = uptimerl_session:activate(Pid),
-            {ok, Pid};
+    case uptimerl_line_sup:start_line(Mode, ClientSock) of
+        {ok, LinePid} ->
+            case uptimerl_transport:controlling_process(Mode, ClientSock, LinePid) of
+                ok ->
+                    SessionPid = uptimerl_line:session_pid(LinePid),
+                    ok = uptimerl_line:activate(LinePid),
+                    {ok, SessionPid};
+                {error, _} ->
+                    _ = uptimerl_transport:discard(Mode, ClientSock),
+                    exit(LinePid, shutdown),
+                    error
+            end;
         {error, _} ->
             ok = uptimerl_transport:discard(Mode, ClientSock),
             error

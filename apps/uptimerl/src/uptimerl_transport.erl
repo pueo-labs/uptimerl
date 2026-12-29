@@ -5,6 +5,7 @@
     pq_auth_supported/0,
     peer_auth_info/1,
     listen/2,
+    adopted_listen_fd/0,
     discard/2,
     origin/2,
     accept/3,
@@ -50,7 +51,12 @@ peer_auth_info(Sock) ->
 
 -spec listen(tcp | pq_tls, uptimerl_config:config()) -> {ok, socket()} | {error, term()}.
 listen(tcp, #{ip := Ip, port := Port}) ->
-    gen_tcp:listen(Port, socket_opts(Ip));
+    case adopted_listen_fd() of
+        {ok, Fd} ->
+            gen_tcp:listen(0, [{fd, Fd} | adopted_socket_opts()]);
+        none ->
+            gen_tcp:listen(Port, socket_opts(Ip))
+    end;
 listen(pq_tls, #{ip := Ip, port := Port, tls := Identity} = Config) ->
     AuthOpts =
         case maps:get(auth_policy, Config, any) of
@@ -60,11 +66,56 @@ listen(pq_tls, #{ip := Ip, port := Port, tls := Identity} = Config) ->
             any ->
                 []
         end,
-    ssl:listen(Port, socket_opts(Ip) ++ Identity ++ AuthOpts ++ [
+    TlsOpts = Identity ++ AuthOpts ++ [
         {versions, ['tlsv1.3']},
         {supported_groups, [?GROUP]},
         {log_level, error}
-    ]).
+    ],
+    case adopted_listen_fd() of
+        {ok, Fd} ->
+            ssl:listen(0, [{fd, Fd} | adopted_socket_opts()] ++ TlsOpts);
+        none ->
+            ssl:listen(Port, socket_opts(Ip) ++ TlsOpts)
+    end.
+
+%% Adopts systemd socket-activated fd 3 when LISTEN_PID matches this BEAM and
+%% LISTEN_FDS >= 1 (sd_listen_fds(3)). Uses only standard gen_tcp/ssl options.
+-spec adopted_listen_fd() -> {ok, pos_integer()} | none.
+adopted_listen_fd() ->
+    case {os:getenv("LISTEN_PID"), os:getenv("LISTEN_FDS")} of
+        {PidStr, FdsStr} when is_list(PidStr), is_list(FdsStr) ->
+            case PidStr =:= os:getpid() of
+                true ->
+                    try list_to_integer(string:trim(FdsStr)) of
+                        N when N >= 1 ->
+                            _ = os:unsetenv("LISTEN_FDS"),
+                            _ = os:unsetenv("LISTEN_PID"),
+                            {ok, 3};
+                        _ ->
+                            none
+                    catch
+                        error:badarg -> none
+                    end;
+                false ->
+                    none
+            end;
+        _ ->
+            none
+    end.
+
+adopted_socket_opts() ->
+    [{user_timeout, 60000} || os:type() =:= {unix, linux}] ++ [
+        {keepalive, true},
+        {keepidle, 30},
+        {keepintvl, 10},
+        {keepcnt, 3},
+        binary,
+        {packet, raw},
+        {active, false},
+        {nodelay, true},
+        {send_timeout, 5000},
+        {send_timeout_close, true}
+    ].
 
 %% A client that stops reading loses its connection after send_timeout. One that
 %% reads slowly is handled by the session, which watches its own mailbox. One

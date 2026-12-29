@@ -273,8 +273,19 @@ walk_form(_Rel, _Other) ->
 
 check_node(Rel, {call, Anno, {remote, _, {atom, _, Mod}, {atom, _, Fun}}, _Args}) ->
     Line = erl_anno:line(Anno),
-    Networked = [httpc, httpd, inets, ftp, tftp, ssh, ssh_sftp, net_kernel, erl_boot_server, gen_udp, gen_sctp, socket, rpc, erpc],
+    Networked = [httpc, httpd, inets, ftp, tftp, ssh_sftp, net_kernel, erl_boot_server, gen_udp, gen_sctp, socket, rpc, erpc],
+    SshViolation =
+        case Mod of
+            ssh ->
+                case allowed_ssh(filename:basename(Rel), Fun) of
+                    true -> [];
+                    false -> [io_lib:format("~s:~p forbidden network call ~p:~p", [Rel, Line, Mod, Fun])]
+                end;
+            _ ->
+                []
+        end,
     [io_lib:format("~s:~p forbidden network call ~p:~p", [Rel, Line, Mod, Fun]) || lists:member(Mod, Networked)]
+        ++ SshViolation
         ++ check_call(Rel, Line, Mod, Fun);
 check_node(Rel, {call, Anno, {atom, _, Fun}, _Args}) ->
     Line = erl_anno:line(Anno),
@@ -296,3 +307,10 @@ check_node(Rel, {'fun', Anno, {function, {atom, _, Mod}, {atom, _, Fun}, {intege
     end;
 check_node(_Rel, _Other) ->
     [].
+
+%% Only the opt-in ssh transport module may call these server-side ssh APIs.
+%% Outbound ssh:connect, ssh_sftp, and every ssh call elsewhere stay forbidden.
+allowed_ssh("uptimerl_ssh.erl", Fun) ->
+    lists:member(Fun, [daemon, close, connection_info, default_algorithms, hostkey_fingerprint]);
+allowed_ssh(_, _) ->
+    false.

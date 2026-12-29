@@ -13,6 +13,7 @@ Set `profile` in `config/sys.config`. A world that cannot meet its profile does 
 | `secure` (default) | TLS 1.3, `x25519mlkem768` only | loopback only | made on this machine by the setup step, or your own files |
 | `retro` | classic Telnet, **unencrypted** | loopback only | none |
 | `remote` | TLS 1.3, `x25519mlkem768` only | the address you choose | `tls_certfile` and `tls_keyfile` are required |
+| `ssh` | SSH 2.0, `mlkem768x25519-sha256` only | loopback by default; any address you choose | `ssh_host_ed25519_key` made by `setup ssh` |
 
 ### First start
 
@@ -36,7 +37,31 @@ Setup writes three files to `data/identity`: the server certificate, its private
 - **Server identity** is proven by the X.509 certificate. By default, local setup generates an ECDSA P-256 certificate (`ecdsa_p256`) for compatibility with classical clients and external CAs. On Erlang/OTP 29 with OpenSSL 3.5+, opt-in NIST FIPS 204 `ML-DSA-87` local identities (`escript tools/identity.escript [dir] --pq`) and strict post-quantum server authentication (`{tls_auth_policy, pq_only}` on the server, `--auth-policy pq_only` on `pqtelnet.escript`) are supported using pure OTP `public_key` and `ssl`. Standardized composite X.509 signatures (RFC 10073) are not shipped in OTP 29 / OpenSSL 3.5.5, so classical ECDSA remains the default compatibility profile rather than inventing custom crypto.
 - **Player identity** is not proven by the connection. See journals below.
 
-The server reads game traffic. [Signal’s ratchet research](https://signal.org/blog/spqr/) addresses a different problem, keeping end-to-end messages protected as conversations continue. [NSA’s CNSA 2.0 FAQ](https://www.nsa.gov/Portals/75/documents/CNSA%20Suite%20documents%2009-2026/CSI_CNSA_2.0_FAQ_.pdf) treats key establishment and signatures separately for US national security systems. This game makes no CNSA compliance or FIPS validation claim. Keep the verified OTP client for network play. The [joining decision](../ROADMAP.md#joining-decision-december-2026) keeps the SSH prototype outside the supported profiles.
+The server reads game traffic. [Signal's ratchet research](https://signal.org/blog/spqr/) addresses a different problem, keeping end-to-end messages protected as conversations continue. [NSA's CNSA 2.0 FAQ](https://www.nsa.gov/Portals/75/documents/CNSA%20Suite%20documents%2009-2026/CSI_CNSA_2.0_FAQ_.pdf) treats key establishment and signatures separately for US national security systems. This game makes no CNSA compliance or FIPS validation claim. TLS remains the default profile (`secure`) for verified network play.
+
+### Opt-in SSH profile (`ssh`)
+
+The `ssh` profile runs OTP's standard `ssh` server in place of the TLS listener (never beside it, still one socket). It is off by default; `secure` and `remote` never start the `ssh` application.
+
+1. Create the Ed25519 host key once:
+   - In a release: `bin/uptimerl setup ssh`
+   - In a checkout: `escript tools/identity.escript data/identity ssh`
+   Setup prints the `SHA256:...` host-key fingerprint and a `known_hosts` line (`[localhost]:4000 ssh-ed25519 ...`). Share that `known_hosts` line with players so their client verifies the host on first use instead of trusting on first sight.
+2. Enable `{profile, ssh}` in `config/sys.config` (loopback `{127,0,0,1}` by default; setting a non-loopback `listen_ip` applies the same invite-only, per-address, and idle limits as `remote` and refuses `trust_local_names`).
+3. Join as a guest without offering personal SSH keys:
+
+```sh
+ssh -o IdentitiesOnly=yes -o IdentityFile=none \
+    -o StrictHostKeyChecking=yes -o UserKnownHostsFile=known_hosts \
+    -p 4000 guest@localhost
+```
+
+4. To bind a saved journal to a dedicated SSH key (when `persist_dir` is enabled), connect as `journal@` with `-i <key> -o IdentitiesOnly=yes`, type `journal keep`, and return with `resume` at the name prompt. Only a domain-separated SHA-256 hash of the proven key is stored, and no client public keys, usernames, or packets are logged.
+
+Security boundaries and client compatibility:
+- Requires `mlkem768x25519-sha256` post-quantum hybrid key exchange with no classical fallback. OpenSSH 9.9 or newer is required (OpenSSH 10.2p1 on Ubuntu 26.04 joins; Windows 11's bundled OpenSSH 9.5p2 is refused cleanly at key exchange; macOS stock OpenSSH has not been tested on hardware here).
+- Allows one channel per connection holding only the game session. Erlang shell, remote commands (`exec`), SFTP/subsystems, environment variables, and local/remote TCP port forwarding are all refused.
+- Note on attack surface: OTP's `ssh` parser handles more pre-login protocol state than TLS (including past pre-auth CVEs such as CVE-2025-32433, fixed in OTP 29). Keep `secure` / `remote` TLS as the default unless ordinary SSH client access is specifically needed.
 
 ### Letting other machines join
 

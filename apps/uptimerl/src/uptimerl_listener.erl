@@ -24,11 +24,12 @@ profile() ->
 
 init([]) ->
     %% The profile check allows only loopback, default {127,0,0,1}, unless the
-    %% operator chose the remote profile.
+    %% operator chose the remote profile, or an address for the ssh profile.
     case uptimerl_config:load() of
         {ok, #{transport := Mode, profile := Profile} = Config} ->
             case uptimerl_transport:listen(Mode, Config) of
                 {ok, ListenSock} ->
+                    ok = announce(Mode),
                     {ok, BoundAddr} = uptimerl_transport:sockname(Mode, ListenSock),
                     {ok, #{
                         mode => Mode,
@@ -43,6 +44,12 @@ init([]) ->
         {error, Msg} ->
             {stop, {setup, Msg}}
     end.
+
+%% Players compare this with what their client shows on the first visit.
+announce(ssh) ->
+    logger:notice("SSH host key fingerprint, for your invitations: ~ts", [uptimerl_ssh:fingerprint()]);
+announce(_) ->
+    ok.
 
 start_acceptor(Mode, ListenSock) ->
     spawn_link(?MODULE, accept_loop, [Mode, ListenSock, #{}]).
@@ -102,9 +109,11 @@ admit(Mode, ClientSock, Origins) ->
     Doorway = maps:with(Outside, doorway()),
     Leaving = [Pid || {Pid, leaving} <- maps:to_list(Doorway)],
     Waiting = [{From(Pid), maps:get(Pid, Doorway, 0), Pid} || Pid <- Outside -- Leaving],
-    Full = length(Sessions) - length(Leaving) >= MaxSessions,
+    %% An ssh connection has no session before its login, but it takes a place.
+    Current = max(map_size(Origins), length(Sessions)),
+    Full = Current - length(Leaving) >= MaxSessions,
     Choice =
-        case FromHere >= PerAddress orelse length(Sessions) >= 2 * MaxSessions of
+        case FromHere >= PerAddress orelse Current >= 2 * MaxSessions of
             true -> none;
             false when Full -> least_welcome(Origin, Waiting);
             false -> nobody
@@ -165,6 +174,8 @@ reject_full(tcp, ClientSock) ->
 reject_full(Mode, ClientSock) ->
     uptimerl_transport:discard(Mode, ClientSock).
 
+start_accepted_session(ssh, ClientSock) ->
+    uptimerl_ssh:admit(ClientSock);
 start_accepted_session(Mode, ClientSock) ->
     case uptimerl_line_sup:start_line(Mode, ClientSock) of
         {ok, LinePid} ->

@@ -213,10 +213,10 @@ Stop the server before copying the directory as a backup.
 A running world can move to the next release with players connected. Put the package at `releases/<version>/uptimerl.tar.gz` inside a writable installation, or unpack it into a read-only directory when `RELDIR` keeps release bookkeeping in the state directory, then in the console:
 
 ```erlang
-uptimerl:upgrade_release("0.9.0").
+uptimerl:upgrade_release("0.10.0").
 ```
 
-You can also pass an explicit unpacked release directory with `uptimerl:upgrade_release("0.9.0", "/opt/uptimerl-releases/0.9.0")`, or trigger the upgrade on a `foreground` service or container with `bin/uptimerl upgrade <version> [dir]` (which stages a request in `RELDIR` and sends `SIGHUP`).
+You can also pass an explicit unpacked release directory with `uptimerl:upgrade_release("0.10.0", "/opt/uptimerl-releases/0.10.0")`, or trigger the upgrade on a `foreground` service or container with `bin/uptimerl upgrade <version> [dir]` (which stages a request in `RELDIR` and sends `SIGHUP`).
 
 It either succeeds or refuses with a reason and leaves the world as it was. It refuses when the release needs a restart, when there are no instructions from the running version, when any `.beam` file does not match its SHA-256 digest in `releases/<version>/beam.sha256`, or when a process still runs old code. Your config is carried over, and laws you changed live stay as they are. Calling it with the older version goes back, where the release supports that.
 
@@ -256,6 +256,7 @@ docker exec world /opt/uptimerl/bin/uptimerl upgrade <version>
 Restarting the container boots `<version>` from `/releases/<version>`. Recreating the container from a newer image automatically boots the newer image's release.
 
 - A new Erlang runtime always needs a restart.
+- Moving from 0.9.0 to 0.10.0 adds the opt-in post-quantum SSH profile (`uptimerl_ssh`, `mlkem768x25519-sha256` on OTP 29.2.1), SSH terminal resize forwarding on `uptimerl_line`, and SSH identity and configuration support live via `soft_purge`. Going back restores 0.9.0 cleanly.
 - Moving from 0.8.0 to 0.9.0 adds live upgrades from read-only program roots (`RELDIR`, `UPTIMERL_RELEASE_ROOT`, `beam.sha256` verification, and `SIGHUP`), socket-owning line processes (`uptimerl_line_sup` and `uptimerl_line`), one-time TLS resume across restarts (`uptimerl_resume`), and systemd `LISTEN_FDS` socket adoption live via `soft_purge`. Going back restores 0.8.0 cleanly.
 - Moving from 0.7.2 to 0.8.0 adds opt-in ML-DSA-87 server identity and strict PQ auth policy, core-service restart survival (`uptimerl_keeper`), and the plain-OTP town director (`uptimerl_director`) live via `soft_purge`. Going back restores 0.7.2 cleanly.
 - Moving from 0.7.1 to 0.7.2 adds the bounded `review` command live via `soft_purge` and `uptimerl_session:code_change/3`. Going back restores the 0.7.1 session state and behavior.

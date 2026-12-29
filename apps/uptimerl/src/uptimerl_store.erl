@@ -42,7 +42,11 @@ enabled() ->
 
 -spec load_board() -> [map()].
 load_board() ->
-    gen_server:call(?MODULE, load_board).
+    try
+        gen_server:call(?MODULE, load_board)
+    catch
+        exit:_ -> []
+    end.
 
 %% Does not wait: the board in memory is what players see.
 -spec save_board_post(map()) -> ok.
@@ -109,12 +113,18 @@ call(Request) ->
     end.
 
 init([]) ->
-    case application:get_env(uptimerl, persist_dir, undefined) of
-        undefined ->
-            {ok, #{enabled => false}};
-        Dir when is_list(Dir) ->
-            State = #{enabled => true, dir => Dir, board => closed, journals => closed},
-            {ok, open(journals, open(board, State))}
+    case uptimerl_keeper:admit_start(?MODULE) of
+        budget_exhausted ->
+            ignore;
+        {ok, Inc, Restarted} ->
+            _ = [self() ! {announce_service_restart, Inc} || Restarted],
+            case application:get_env(uptimerl, persist_dir, undefined) of
+                undefined ->
+                    {ok, #{enabled => false}};
+                Dir when is_list(Dir) ->
+                    State = #{enabled => true, dir => Dir, board => closed, journals => closed},
+                    {ok, open(journals, open(board, State))}
+            end
     end.
 
 %% A disk that fails costs players their saving and nothing else. A table that
@@ -280,6 +290,9 @@ handle_cast(_Msg, State) ->
 board_result(ok, State) -> State;
 board_result({error, _}, State) -> fail(board, State).
 
+handle_info({announce_service_restart, Inc}, State) ->
+    ok = uptimerl_keeper:announce_service_restart(?MODULE, Inc),
+    {noreply, State};
 handle_info(_Info, State) ->
     {noreply, State}.
 

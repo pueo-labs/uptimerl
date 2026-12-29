@@ -82,11 +82,17 @@ owner(guest) -> self();
 owner(Subject) -> Subject.
 
 init([]) ->
-    _ = process_flag(trap_exit, true),
-    _ = erlang:send_after(?SWEEP_MS, self(), sweep),
-    State = #{marks => [], next => 1, last_left => none, present => #{}, waiting => #{}, removed => #{}, saving => off},
-    Known = lists:foldl(fun(#{pid := Pid}, S) -> watch(Pid, S) end, State, uptimerl_registry:who()),
-    {ok, recall(application:get_env(uptimerl, persist_dir, undefined), Known)}.
+    case uptimerl_keeper:admit_start(?MODULE) of
+        budget_exhausted ->
+            ignore;
+        {ok, Inc, Restarted} ->
+            _ = process_flag(trap_exit, true),
+            _ = erlang:send_after(?SWEEP_MS, self(), sweep),
+            State = #{marks => [], next => 1, last_left => none, present => #{}, waiting => #{}, removed => #{}, saving => off},
+            Known = lists:foldl(fun(#{pid := Pid}, S) -> watch(Pid, S) end, State, uptimerl_registry:who()),
+            _ = [self() ! {announce_service_restart, Inc} || Restarted],
+            {ok, recall(application:get_env(uptimerl, persist_dir, undefined), Known)}
+    end.
 
 handle_call({leave, _, _, _}, {Pid, _}, #{removed := Removed} = State) when is_map_key(Pid, Removed) ->
     {reply, {error, unavailable}, State};
@@ -151,6 +157,9 @@ handle_info({'DOWN', Ref, process, Pid, _Reason}, #{present := Present, waiting 
 handle_info(sweep, State) ->
     _ = erlang:send_after(?SWEEP_MS, self(), sweep),
     {noreply, sweep(State)};
+handle_info({announce_service_restart, Inc}, State) ->
+    ok = uptimerl_keeper:announce_service_restart(?MODULE, Inc),
+    {noreply, State};
 handle_info(_Info, State) ->
     {noreply, State}.
 

@@ -30,13 +30,19 @@
 -export([all/0, init_per_testcase/2, end_per_testcase/2]).
 -export([
     t_fault_survival_campaign_and_ratchet/1,
-    t_ratchet_detects_drop/1
+    t_ratchet_detects_drop/1,
+    t_registry_restart_keeps_who_rooms_and_monitors/1,
+    t_clock_restart_preserves_tick_and_announces/1,
+    t_traces_budget_exhaustion_keeps_app_and_uptime/1
 ]).
 
 all() ->
     [
         t_fault_survival_campaign_and_ratchet,
-        t_ratchet_detects_drop
+        t_ratchet_detects_drop,
+        t_registry_restart_keeps_who_rooms_and_monitors,
+        t_clock_restart_preserves_tick_and_announces,
+        t_traces_budget_exhaustion_keeps_app_and_uptime
     ].
 
 init_per_testcase(_TC, Config) ->
@@ -71,6 +77,68 @@ t_ratchet_detects_drop(_Config) ->
     ?assertEqual({regression, [service_vote]}, check_ratchet([service_law_mgr, service_vote], Results)),
     ?assertEqual({missing_classes, [unknown_class]}, check_ratchet([unknown_class], Results)).
 
+t_registry_restart_keeps_who_rooms_and_monitors(_Config) ->
+    Port = start_world([]),
+    Clients = login_players(Port, 4),
+    BeforeWho = [N || #{name := N} <- uptimerl_registry:who()],
+    BeforeRooms = length(uptimerl_registry:all_rooms()),
+    ?assertEqual(4, length(BeforeWho)),
+    ?assertEqual(12, BeforeRooms),
+    OldReg = whereis(uptimerl_registry),
+    exit(OldReg, kill),
+    wait_service_restarted(uptimerl_registry, OldReg),
+    ?assertEqual(BeforeWho, [N || #{name := N} <- uptimerl_registry:who()]),
+    ?assertEqual(BeforeRooms, length(uptimerl_registry:all_rooms())),
+    [{FirstName, FirstSock, FirstPid} | Rest] = Clients,
+    ok = gen_tcp:send(FirstSock, <<"look\r\n">>),
+    LookOut = uptimerl_test_client:recv_until(FirstSock, <<"The Brass Gate">>, 5000),
+    ?assertEqual(nomatch, binary:match(LookOut, <<"shimmers">>)),
+    %% Rebuilt monitors must still remove a session that exits after registry restart.
+    MRef = monitor(process, FirstPid),
+    ok = gen_tcp:send(FirstSock, <<"quit\r\n">>),
+    receive {'DOWN', MRef, process, FirstPid, _} -> ok after 5000 -> ct:fail(quit_hung) end,
+    _ = gen_tcp:close(FirstSock),
+    wait_until(fun() -> uptimerl_registry:lookup_session(FirstName) =:= error end),
+    ?assertEqual(3, length(uptimerl_registry:who())),
+    close_clients(Rest),
+    stop_world().
+
+t_clock_restart_preserves_tick_and_announces(_Config) ->
+    Port = start_world([]),
+    Clients = login_players(Port, 2),
+    %% Advance past dawn (ticks 1..3 are dawn; tick 4 enters day).
+    [ok = uptimerl_clock:tick_now() || _ <- lists:seq(1, 5)],
+    PhaseBefore = uptimerl_clock:current_phase(),
+    ?assertNotEqual(dawn, PhaseBefore),
+    OldClock = whereis(uptimerl_clock),
+    exit(OldClock, kill),
+    wait_service_restarted(uptimerl_clock, OldClock),
+    ?assertEqual(PhaseBefore, uptimerl_clock:current_phase()),
+    wait_until(fun() -> maps:get(restarts, uptimerl_chronicle:stats()) >= 1 end),
+    Res = measure(service_clock, Clients, 2),
+    ?assertMatch(#{survived := true, kept := 2}, Res),
+    close_clients(Clients),
+    stop_world().
+
+t_traces_budget_exhaustion_keeps_app_and_uptime(_Config) ->
+    Port = start_world([]),
+    Clients = login_players(Port, 4),
+    SupPid = whereis(uptimerl_sup),
+    #{uptime_ms := UptimeBefore} = uptimerl_chronicle:stats(),
+    MRef = monitor(process, SupPid),
+    exhaust_restart_budget(SupPid, MRef, 10),
+    ?assertEqual(SupPid, whereis(uptimerl_sup)),
+    ?assertEqual(undefined, whereis(uptimerl_traces)),
+    #{uptime_ms := UptimeAfter} = uptimerl_chronicle:stats(),
+    ?assert(UptimeAfter >= UptimeBefore),
+    Res = measure(restart_budget_exhausted, Clients, 4),
+    ?assertMatch(#{survived := true, kept := 4}, Res),
+    [{_, Sock, _} | _] = Clients,
+    ok = gen_tcp:send(Sock, <<"look\r\n">>),
+    _ = uptimerl_test_client:recv_until(Sock, <<"The Brass Gate">>, 5000),
+    close_clients(Clients),
+    stop_world().
+
 %% --- Fault classes ---
 
 fault_classes() ->
@@ -91,11 +159,10 @@ run_class({service, Class, RegName}, _Config) ->
     Port = start_world([]),
     _ = sys:get_state(uptimerl_law_mgr),
     Clients = login_players(Port, ?PLAYERS),
-    OldLawMgr = whereis(uptimerl_law_mgr),
     Target = whereis(RegName),
     true = is_pid(Target),
     exit(Target, kill),
-    wait_cascade_complete(OldLawMgr),
+    wait_service_restarted(RegName, Target),
     Res = measure(Class, Clients, ?PLAYERS),
     close_clients(Clients),
     stop_world(),
@@ -122,11 +189,25 @@ run_class({sup_top, Class, SupName}, _Config) ->
     Port = start_world([]),
     _ = sys:get_state(uptimerl_law_mgr),
     Clients = login_players(Port, ?PLAYERS),
-    OldLawMgr = whereis(uptimerl_law_mgr),
+    OldRoom =
+        case SupName of
+            uptimerl_world_sup ->
+                {ok, R} = uptimerl_registry:lookup_room(switchyard_gate),
+                R;
+            _ ->
+                undefined
+        end,
     Target = whereis(SupName),
     true = is_pid(Target),
     exit(Target, kill),
-    wait_cascade_complete(OldLawMgr),
+    wait_until(fun() ->
+        NewSup = whereis(SupName),
+        is_pid(NewSup) andalso NewSup =/= Target
+    end),
+    _ = case OldRoom of
+        undefined -> ok;
+        _ -> wait_new_room_pid(switchyard_gate, OldRoom, 100)
+    end,
     Res = measure(Class, Clients, ?PLAYERS),
     close_clients(Clients),
     stop_world(),
@@ -200,12 +281,17 @@ run_class({budget, Class}, _Config) ->
 
 %% --- Helpers ---
 
-wait_cascade_complete(OldLawMgr) ->
+wait_service_restarted(RegName, OldPid) ->
     wait_until(fun() ->
-        P = whereis(uptimerl_law_mgr),
-        is_pid(P) andalso P =/= OldLawMgr
+        P = whereis(RegName),
+        is_pid(P) andalso P =/= OldPid andalso
+            try
+                _ = sys:get_state(P, 2000),
+                true
+            catch
+                _:_ -> false
+            end
     end),
-    _ = sys:get_state(uptimerl_law_mgr),
     ok.
 
 exhaust_restart_budget(_SupPid, _MRef, 0) ->
@@ -218,31 +304,58 @@ exhaust_restart_budget(SupPid, MRef, Left) ->
         case whereis(uptimerl_traces) of
             Pid when is_pid(Pid) ->
                 exit(Pid, kill),
-                wait_traces_or_sup_down(Pid, SupPid, MRef, 100),
-                exhaust_restart_budget(SupPid, MRef, Left - 1);
+                case wait_traces_restarted_or_stopped(Pid, SupPid, MRef, 50) of
+                    stopped -> ok;
+                    restarted -> exhaust_restart_budget(SupPid, MRef, Left - 1)
+                end;
             undefined ->
-                receive
-                    {'DOWN', MRef, process, SupPid, _} -> ok
-                after 20 ->
-                    exhaust_restart_budget(SupPid, MRef, Left)
+                case child_stopped(uptimerl_traces) of
+                    true ->
+                        ok;
+                    false ->
+                        receive
+                            {'DOWN', MRef, process, SupPid, _} -> ok
+                        after 20 ->
+                            exhaust_restart_budget(SupPid, MRef, Left)
+                        end
                 end
         end
     end.
 
-wait_traces_or_sup_down(_Old, _SupPid, _MRef, 0) ->
-    ok;
-wait_traces_or_sup_down(Old, SupPid, MRef, Tries) ->
+wait_traces_restarted_or_stopped(_Old, _SupPid, _MRef, 0) ->
+    stopped;
+wait_traces_restarted_or_stopped(Old, SupPid, MRef, Tries) ->
     receive
         {'DOWN', MRef, process, SupPid, _} ->
             self() ! {'DOWN', MRef, process, SupPid, down},
-            ok
+            stopped
     after 0 ->
         case whereis(uptimerl_traces) of
-            New when is_pid(New), New =/= Old -> ok;
+            New when is_pid(New), New =/= Old ->
+                restarted;
+            undefined ->
+                case child_stopped(uptimerl_traces) of
+                    true ->
+                        stopped;
+                    false ->
+                        timer:sleep(10),
+                        wait_traces_restarted_or_stopped(Old, SupPid, MRef, Tries - 1)
+                end;
             _ ->
                 timer:sleep(10),
-                wait_traces_or_sup_down(Old, SupPid, MRef, Tries - 1)
+                wait_traces_restarted_or_stopped(Old, SupPid, MRef, Tries - 1)
         end
+    end.
+
+child_stopped(ChildId) ->
+    try supervisor:which_children(uptimerl_sup) of
+        Children ->
+            case lists:keyfind(ChildId, 1, Children) of
+                {ChildId, undefined, _, _} -> true;
+                _ -> false
+            end
+    catch
+        _:_ -> true
     end.
 
 login_players(Port, Count) ->

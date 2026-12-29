@@ -10,6 +10,7 @@
     hall_summary/0,
     record_entity_start/3,
     record_entity_crash/3,
+    record_service_restart/2,
     incarnation/2,
     law_ledger/0,
     record_law_baseline/2,
@@ -85,6 +86,10 @@ record_entity_start(Kind, Id, Region) ->
 -spec record_entity_crash(room | mob, atom(), atom()) -> ok.
 record_entity_crash(Kind, Id, Region) ->
     gen_server:call(?MODULE, {entity_crash, Kind, Id, Region}).
+
+-spec record_service_restart(atom(), pos_integer()) -> {ok, non_neg_integer()}.
+record_service_restart(Service, Inc) ->
+    gen_server:call(?MODULE, {service_restart, Service, Inc}).
 
 -spec incarnation(room | mob, atom()) -> pos_integer().
 incarnation(Kind, Id) ->
@@ -186,40 +191,58 @@ forget(Pid) ->
     gen_server:cast(?MODULE, {forget, Pid}).
 
 init([]) ->
-    process_flag(trap_exit, true),
-    {Boot, BootMs} = this_run(),
-    LoadedPosts =
-        case whereis(uptimerl_store) of
-            undefined -> [];
-            _ -> uptimerl_store:load_board()
-        end,
-    Posts =
-        case LoadedPosts of
-            [] ->
-                uptimerl_story:first_notices();
-            Existing ->
-                Existing
-        end,
-    NextPostId = lists:max([maps:get(id, P) || P <- Posts]) + 1,
-    RegionRestarts = maps:from_list([{Id, 0} || #{id := Id} <- uptimerl_world_data:regions()]),
-    State = #{
-        boot_ms => BootMs,
-        restarts => 0,
-        region_restarts => RegionRestarts,
-        incarnations => #{},
-        pending_crashes => #{},
-        law_upgrades => 0,
-        law_history => [],
-        law_ledger => #{},
-        events => [<<"The town switched on. Uptime started at 0s. Mara opened.">>],
-        board => Posts,
-        next_post_id => NextPostId,
-        world => new_world(Boot),
-        saving => off,
-        save_timer => none
-    },
-    Loaded = case whereis(uptimerl_store) of undefined -> off; _ -> uptimerl_store:load_world() end,
-    {ok, remember(Loaded, State)}.
+    case uptimerl_keeper:admit_start(?MODULE) of
+        budget_exhausted ->
+            ignore;
+        {ok, Inc, Restarted} ->
+            process_flag(trap_exit, true),
+            {Boot, BootMs} = this_run(),
+            State =
+                case uptimerl_keeper:load_chronicle_snapshot(Boot) of
+                    {ok, SavedState} ->
+                        Restored0 = maps:remove(pending_save, SavedState#{save_timer := none}),
+                        case maps:get(saving, Restored0, off) of
+                            off -> Restored0;
+                            _ -> self() ! seen, Restored0
+                        end;
+                    none ->
+                        LoadedPosts =
+                            case whereis(uptimerl_store) of
+                                undefined -> [];
+                                _ -> uptimerl_store:load_board()
+                            end,
+                        Posts =
+                            case LoadedPosts of
+                                [] ->
+                                    uptimerl_story:first_notices();
+                                Existing ->
+                                    Existing
+                            end,
+                        NextPostId = lists:max([maps:get(id, P) || P <- Posts]) + 1,
+                        RegionRestarts = maps:from_list([{Id, 0} || #{id := Id} <- uptimerl_world_data:regions()]),
+                        InitState = #{
+                            boot_ms => BootMs,
+                            restarts => 0,
+                            region_restarts => RegionRestarts,
+                            incarnations => #{},
+                            pending_crashes => #{},
+                            law_upgrades => 0,
+                            law_history => [],
+                            law_ledger => #{},
+                            events => [<<"The town switched on. Uptime started at 0s. Mara opened.">>],
+                            board => Posts,
+                            next_post_id => NextPostId,
+                            world => new_world(Boot),
+                            saving => off,
+                            save_timer => none
+                        },
+                        Loaded = case whereis(uptimerl_store) of undefined -> off; _ -> uptimerl_store:load_world() end,
+                        remember(Loaded, InitState)
+                end,
+            ok = stash_snapshot(State),
+            _ = [self() ! {announce_service_restart, Inc} || Restarted],
+            {ok, State}
+    end.
 
 this_run() ->
     case persistent_term:get({uptimerl, boot}, undefined) of
@@ -306,6 +329,7 @@ saved({error, _}, #{saving := Saving} = State) ->
 %% Every change is written, a little later and together with its neighbours.
 handle_call(Req, From, State) ->
     {reply, Reply, Next} = on_call(Req, From, State),
+    _ = [stash_snapshot(Next) || Next =/= State],
     {reply, Reply, save_soon(State, Next)}.
 
 save_soon(Same, Same) ->
@@ -359,6 +383,10 @@ on_call({entity_crash, Kind, Id, Region}, _From, State) ->
     Key = {Kind, Id},
     Pending = maps:put(Key, Region, maps:get(pending_crashes, State)),
     {reply, ok, State#{pending_crashes := Pending}};
+
+on_call({service_restart, Service, Inc}, _From, State) ->
+    {TotalRestarts, NewState} = apply_service_restart(Service, Inc, State),
+    {reply, {ok, TotalRestarts}, NewState};
 
 on_call({entity_start, Kind, Id, Region}, _From, State) ->
     Key = {Kind, Id},
@@ -552,7 +580,9 @@ handle_cast({forget, Pid}, State) ->
     Posters = posters(Now, State),
     Theirs = [Id || {Id, P, _, _} <- Posters, P =:= Pid, Id > 0],
     #{posters := Rest} = Next = remove_posts(Theirs, State#{posters => Posters}),
-    {noreply, save_soon(State, Next#{posters := [{0, Pid, removed, Now} | Rest]})};
+    Final = Next#{posters := [{0, Pid, removed, Now} | Rest]},
+    ok = stash_snapshot(Final),
+    {noreply, save_soon(State, Final)};
 handle_cast(_Msg, State) ->
     {noreply, State}.
 
@@ -568,6 +598,15 @@ handle_info(Msg, #{pending_save := {Request, _}} = State) ->
         {error, _} -> {noreply, saved({error, unavailable}, Rest)};
         no_reply -> {noreply, State}
     end;
+handle_info({announce_service_restart, Inc}, State) ->
+    {Total, Next} = apply_service_restart(?MODULE, Inc, State),
+    ok = stash_snapshot(Next),
+    Msg = iolist_to_binary(io_lib:format(
+        "A seam of phosphor static flickers through the Loom! Core service ~p has been reconstructed [incarnation #~p, restarts: ~p].",
+        [?MODULE, Inc, Total]
+    )),
+    _ = try uptimerl_registry:broadcast_all(Msg) catch _:_ -> ok end,
+    {noreply, save_soon(State, Next)};
 handle_info(_Info, State) ->
     {noreply, State}.
 
@@ -618,6 +657,23 @@ world_age(#{world := #{began := Began, interruptions := N, dark_s := Dark}, savi
 append_event(Text, State) ->
     Events = lists:sublist([Text | maps:get(events, State)], ?MAX_EVENTS),
     State#{events := Events}.
+
+apply_service_restart(Service, Inc, State) ->
+    TotalRestarts = maps:get(restarts, State) + 1,
+    Event = iolist_to_binary(io_lib:format(
+        "Supervisor reconstructed service ~p (incarnation #~p, total restarts: ~p).",
+        [Service, Inc, TotalRestarts]
+    )),
+    NewState = append_event(Event, State#{
+        events := keep_newest(?RESTART_EVENTS - 1, <<"Supervisor reconstructed ">>, maps:get(events, State)),
+        restarts := TotalRestarts
+    }),
+    {TotalRestarts, NewState}.
+
+stash_snapshot(#{world := #{boot := Boot}} = State) ->
+    uptimerl_keeper:save_chronicle_snapshot(Boot, maps:remove(pending_save, State#{save_timer := none}));
+stash_snapshot(_) ->
+    ok.
 
 truncate_bin(Bin, Max) when byte_size(Bin) > Max ->
     binary:part(Bin, 0, Max);

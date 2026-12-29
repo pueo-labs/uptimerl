@@ -602,14 +602,32 @@ run_chain([RawCmd | Rest], #{aliases := Aliases, history := Hist} = State) ->
             run_chain(Rest, NextState)
     end.
 
-%% A chronicle that is restarting, or slow, costs a player one command and not
-%% their connection.
+%% A core service that is restarting, slow, or offline costs a player one
+%% command and not their connection.
 attempt(Cmd, Line, State) ->
     try
         exec_cmd(understood(Cmd, Line, State), State)
     catch
-        exit:{_, {gen_server, call, [uptimerl_chronicle | _]}} ->
-            send_line(State, alert, <<"The chronicle is being put back together, so that did not work. Try again in a moment.">>),
+        exit:{_, {gen_server, call, [Service | _]}}
+          when Service =:= uptimerl_chronicle;
+               Service =:= uptimerl_registry;
+               Service =:= uptimerl_store;
+               Service =:= uptimerl_clock;
+               Service =:= uptimerl_traces;
+               Service =:= uptimerl_vote;
+               Service =:= uptimerl_gate;
+               Service =:= uptimerl_law_mgr ->
+            Msg =
+                case Service of
+                    uptimerl_chronicle ->
+                        <<"The chronicle is being put back together, so that did not work. Try again in a moment.">>;
+                    _ ->
+                        iolist_to_binary(io_lib:format(
+                            "Service ~p is being put back together or offline, so that did not work. Try again in a moment.",
+                            [Service]
+                        ))
+                end,
+            send_line(State, alert, Msg),
             {continue, State}
     end.
 

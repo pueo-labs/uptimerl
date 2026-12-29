@@ -109,52 +109,72 @@ lookup_session(Name) ->
 
 -spec all_rooms() -> [{atom(), pid(), atom()}].
 all_rooms() ->
-    ets:foldl(
-        fun
-            ({{room, Id}, #{pid := Pid, region := Reg}}, Acc) -> [{Id, Pid, Reg} | Acc];
-            (_, Acc) -> Acc
-        end,
-        [],
-        ?TAB
-    ).
+    case ets:whereis(?TAB) of
+        undefined ->
+            [];
+        _ ->
+            ets:foldl(
+                fun
+                    ({{room, Id}, #{pid := Pid, region := Reg}}, Acc) -> [{Id, Pid, Reg} | Acc];
+                    (_, Acc) -> Acc
+                end,
+                [],
+                ?TAB
+            )
+    end.
 
 -spec all_mobs() -> [{atom(), pid(), atom()}].
 all_mobs() ->
-    ets:foldl(
-        fun
-            ({{mob, Id}, #{pid := Pid, region := Reg}}, Acc) -> [{Id, Pid, Reg} | Acc];
-            (_, Acc) -> Acc
-        end,
-        [],
-        ?TAB
-    ).
+    case ets:whereis(?TAB) of
+        undefined ->
+            [];
+        _ ->
+            ets:foldl(
+                fun
+                    ({{mob, Id}, #{pid := Pid, region := Reg}}, Acc) -> [{Id, Pid, Reg} | Acc];
+                    (_, Acc) -> Acc
+                end,
+                [],
+                ?TAB
+            )
+    end.
 
 -spec who() -> [#{name := binary(), room := atom(), pid := pid(), subject => uptimerl_store:subject(), atom() => term()}].
 who() ->
-    List = ets:foldl(
-        fun
-            ({{session, _Key}, Info}, Acc) -> [Info | Acc];
-            (_, Acc) -> Acc
-        end,
-        [],
-        ?TAB
-    ),
-    lists:sort(fun(A, B) -> maps:get(name, A) =< maps:get(name, B) end, List).
+    case ets:whereis(?TAB) of
+        undefined ->
+            [];
+        _ ->
+            List = ets:foldl(
+                fun
+                    ({{session, _Key}, Info}, Acc) -> [Info | Acc];
+                    (_, Acc) -> Acc
+                end,
+                [],
+                ?TAB
+            ),
+            lists:sort(fun(A, B) -> maps:get(name, A) =< maps:get(name, B) end, List)
+    end.
 
 -spec occupants_of_room(atom()) -> {#{binary() => pid()}, #{atom() => binary()}}.
 occupants_of_room(RoomId) ->
-    ets:foldl(
-        fun
-            ({{session, _Key}, #{name := Name, room := R, pid := Pid}}, {Players, Mobs}) when R =:= RoomId ->
-                {maps:put(Name, Pid, Players), Mobs};
-            ({{mob, MobId}, #{name := Name, room := R}}, {Players, Mobs}) when R =:= RoomId ->
-                {Players, maps:put(MobId, Name, Mobs)};
-            (_, Acc) ->
-                Acc
-        end,
-        {#{}, #{}},
-        ?TAB
-    ).
+    case ets:whereis(?TAB) of
+        undefined ->
+            {#{}, #{}};
+        _ ->
+            ets:foldl(
+                fun
+                    ({{session, _Key}, #{name := Name, room := R, pid := Pid}}, {Players, Mobs}) when R =:= RoomId ->
+                        {maps:put(Name, Pid, Players), Mobs};
+                    ({{mob, MobId}, #{name := Name, room := R}}, {Players, Mobs}) when R =:= RoomId ->
+                        {Players, maps:put(MobId, Name, Mobs)};
+                    (_, Acc) ->
+                        Acc
+                end,
+                {#{}, #{}},
+                ?TAB
+            )
+    end.
 
 %% Exits opened while the world runs are kept here so a restarted room still has them.
 -spec record_exit(atom(), atom(), atom()) -> ok.
@@ -163,23 +183,33 @@ record_exit(RoomId, Dir, DestRoom) ->
 
 -spec recorded_exits(atom()) -> #{atom() => atom()}.
 recorded_exits(RoomId) ->
-    maps:from_list([{Dir, Dest} || [Dir, Dest] <- ets:match(?TAB, {{exit, RoomId, '$1'}, '$2'})]).
+    case ets:whereis(?TAB) of
+        undefined ->
+            #{};
+        _ ->
+            maps:from_list([{Dir, Dest} || [Dir, Dest] <- ets:match(?TAB, {{exit, RoomId, '$1'}, '$2'})])
+    end.
 
 -spec region_processes(atom()) -> [map()].
 region_processes(Region) ->
-    Entries = ets:foldl(
-        fun
-            ({{room, Id}, #{pid := Pid, region := Reg}}, Acc) when Reg =:= Region ->
-                [proc_summary(room, Id, Pid) | Acc];
-            ({{mob, Id}, #{pid := Pid, region := Reg}}, Acc) when Reg =:= Region ->
-                [proc_summary(mob, Id, Pid) | Acc];
-            (_, Acc) ->
-                Acc
-        end,
-        [],
-        ?TAB
-    ),
-    lists:sort(fun(A, B) -> {maps:get(kind, A), maps:get(id, A)} =< {maps:get(kind, B), maps:get(id, B)} end, Entries).
+    case ets:whereis(?TAB) of
+        undefined ->
+            [];
+        _ ->
+            Entries = ets:foldl(
+                fun
+                    ({{room, Id}, #{pid := Pid, region := Reg}}, Acc) when Reg =:= Region ->
+                        [proc_summary(room, Id, Pid) | Acc];
+                    ({{mob, Id}, #{pid := Pid, region := Reg}}, Acc) when Reg =:= Region ->
+                        [proc_summary(mob, Id, Pid) | Acc];
+                    (_, Acc) ->
+                        Acc
+                end,
+                [],
+                ?TAB
+            ),
+            lists:sort(fun(A, B) -> {maps:get(kind, A), maps:get(id, A)} =< {maps:get(kind, B), maps:get(id, B)} end, Entries)
+    end.
 
 proc_summary(Kind, Id, Pid) ->
     QLen =
@@ -253,8 +283,28 @@ send_region(Region, Event) ->
     ok.
 
 init([]) ->
-    _ = ets:new(?TAB, [named_table, set, protected, {read_concurrency, true}]),
-    {ok, #{monitors => #{}}}.
+    case uptimerl_keeper:admit_start(?MODULE) of
+        budget_exhausted ->
+            ignore;
+        {ok, Inc, Restarted} ->
+            HeirOpt = uptimerl_keeper:heir_opt(),
+            case uptimerl_keeper:claim_registry_table(self()) of
+                {ok, transferred} ->
+                    receive
+                        {'ETS-TRANSFER', ?TAB, _, registry_table} -> ok
+                    after 5000 ->
+                        error(registry_table_transfer_timeout)
+                    end,
+                    _ = [ets:setopts(?TAB, HeirOpt) || HeirOpt =/= []],
+                    ok;
+                {ok, create_new} ->
+                    _ = ets:new(?TAB, [named_table, set, protected, {read_concurrency, true} | HeirOpt]),
+                    ok
+            end,
+            Mons = rebuild_monitors(),
+            _ = [self() ! {announce_service_restart, Inc} || Restarted],
+            {ok, #{monitors => Mons}}
+    end.
 
 handle_call({register_room, RoomId, Region, Pid}, _From, #{monitors := Mons} = State) ->
     MRef = erlang:monitor(process, Pid),
@@ -380,14 +430,62 @@ handle_info({'DOWN', MRef, process, Pid, Reason}, #{monitors := Mons} = State) -
         error ->
             {noreply, State}
     end;
+handle_info({announce_service_restart, Inc}, State) ->
+    ok = uptimerl_keeper:announce_service_restart(?MODULE, Inc),
+    {noreply, State};
 handle_info(_Info, State) ->
     {noreply, State}.
 
 terminate(_Reason, _State) ->
     ok.
 
+code_change({down, _Vsn}, State, _Extra) ->
+    _ = case ets:whereis(?TAB) of
+        undefined -> ok;
+        _ -> ets:setopts(?TAB, [{heir, none}])
+    end,
+    {ok, State};
 code_change(_OldVsn, State, _Extra) ->
+    _ = case {ets:whereis(?TAB), uptimerl_keeper:heir_opt()} of
+        {undefined, _} -> ok;
+        {_, []} -> ok;
+        {_, HeirOpt} -> ets:setopts(?TAB, HeirOpt)
+    end,
     {ok, State}.
+
+rebuild_monitors() ->
+    Rows = ets:tab2list(?TAB),
+    lists:foldl(fun rebuild_row/2, #{}, Rows).
+
+rebuild_row({{room, RoomId} = Key, #{pid := Pid, region := Region}}, Mons) ->
+    case is_process_alive(Pid) of
+        true ->
+            MRef = erlang:monitor(process, Pid),
+            maps:put(MRef, {room, RoomId, Region, Pid}, Mons);
+        false ->
+            ets:delete(?TAB, Key),
+            Mons
+    end;
+rebuild_row({{mob, MobId} = Key, #{pid := Pid, region := Region}}, Mons) ->
+    case is_process_alive(Pid) of
+        true ->
+            MRef = erlang:monitor(process, Pid),
+            maps:put(MRef, {mob, MobId, Region, Pid}, Mons);
+        false ->
+            ets:delete(?TAB, Key),
+            Mons
+    end;
+rebuild_row({{session, SKey} = Key, #{name := Name, pid := Pid}}, Mons) ->
+    case is_process_alive(Pid) of
+        true ->
+            MRef = erlang:monitor(process, Pid),
+            maps:put(MRef, {session, SKey, Name, Pid}, Mons);
+        false ->
+            ets:delete(?TAB, Key),
+            Mons
+    end;
+rebuild_row(_, Mons) ->
+    Mons.
 
 %% One journal has at most one live session, so two copies cannot diverge.
 journal_open({journal, _} = Subject) ->

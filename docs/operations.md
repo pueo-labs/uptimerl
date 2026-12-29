@@ -89,6 +89,7 @@ There is no Compose file, because there is only one container and it would not s
 | Event | Connections and uptime | Invitations | Identity | Notices, marks, kept journals, laws, passages and history |
 |---|---|---|---|---|
 | A room or creature crashes | kept | kept | kept | kept |
+| A core service crashes | kept | kept (unless the gate itself restarts) | kept | kept |
 | A law is upgraded | kept | kept | kept | kept |
 | The process, service or container restarts | lost, uptime starts at zero | lost | kept in the data directory or volume | kept only with `persist_dir`, and the interruption is counted |
 

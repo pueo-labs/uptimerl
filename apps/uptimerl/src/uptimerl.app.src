@@ -3,6 +3,7 @@
     {vsn, "0.7.2"},
     {registered, [
         uptimerl_sup,
+        uptimerl_keeper,
         uptimerl_chronicle,
         uptimerl_store,
         uptimerl_registry,

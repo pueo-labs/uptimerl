@@ -10,12 +10,16 @@ start_link() ->
 
 -spec init([]) -> {ok, {supervisor:sup_flags(), [supervisor:child_spec()]}}.
 init([]) ->
+    %% one_for_one isolates core-service crashes from live sessions and rooms;
+    %% per-service restart budgets are enforced by uptimerl_keeper so a single
+    %% failing service stops alone without taking down the application.
     SupFlags = #{
-        strategy => rest_for_one,
-        intensity => 5,
+        strategy => one_for_one,
+        intensity => 60,
         period => 30
     },
     Children = [
+        uptimerl_keeper:child_spec(),
         worker(uptimerl_store),
         worker(uptimerl_chronicle),
         worker(uptimerl_registry),
@@ -38,13 +42,10 @@ init([]) ->
             type => supervisor,
             modules => [uptimerl_session_sup]
         },
-        %% After the sessions, so losing it withdraws invitations but removes nobody.
         worker(uptimerl_gate),
         worker(uptimerl_listener),
         worker(uptimerl_traces),
         worker(uptimerl_vote),
-        %% Last, so an interrupted law upgrade restarts only the law manager and
-        %% never the sessions, rooms or listener started before it.
         worker(uptimerl_law_mgr)
     ],
     {ok, {SupFlags, Children}}.

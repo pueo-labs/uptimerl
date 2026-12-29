@@ -1,8 +1,8 @@
-%% Live upgrade and downgrade between 0.7.1 and 0.7.2 with soft purges only.
+%% Live upgrade and downgrade between 0.7.2 and 0.8.0 with soft purges only.
 %% Going up, called modules load before callers; going down reverses the order.
 %% Leave live laws untouched.
-{"0.7.2",
- [{"0.7.1", [
+{"0.8.0",
+ [{"0.7.2", [
     {add_module, uptimerl_keeper},
     {add_module, uptimerl_director_policy},
     {add_module, uptimerl_director},
@@ -10,7 +10,6 @@
     {load_module, uptimerl_transport, soft_purge, soft_purge, []},
     {load_module, uptimerl_config, soft_purge, soft_purge, []},
     {load_module, uptimerl_world_data, soft_purge, soft_purge, []},
-    {load_module, uptimerl_cmd, soft_purge, soft_purge, []},
     {update, uptimerl_sup, supervisor},
     {apply, {uptimerl_keeper, attach_upgrade, []}},
     {apply, {uptimerl_director, attach_upgrade, []}},
@@ -19,16 +18,12 @@
     {update, uptimerl_registry, {advanced, []}, soft_purge, soft_purge, []},
     {load_module, uptimerl_clock, soft_purge, soft_purge, []},
     {load_module, uptimerl_traces, soft_purge, soft_purge, []},
-    {load_module, uptimerl_law_mgr, soft_purge, soft_purge, []},
-    {load_module, uptimerl_vote, soft_purge, soft_purge, []},
     {load_module, uptimerl, soft_purge, soft_purge, []},
     {update, uptimerl_session, {advanced, []}, soft_purge, soft_purge, []}
  ]}],
- [{"0.7.1", [
+ [{"0.7.2", [
     {update, uptimerl_session, {advanced, []}, soft_purge, soft_purge, []},
     {load_module, uptimerl, soft_purge, soft_purge, []},
-    {load_module, uptimerl_vote, soft_purge, soft_purge, []},
-    {load_module, uptimerl_law_mgr, soft_purge, soft_purge, []},
     {load_module, uptimerl_traces, soft_purge, soft_purge, []},
     {load_module, uptimerl_clock, soft_purge, soft_purge, []},
     {update, uptimerl_registry, {advanced, []}, soft_purge, soft_purge, []},
@@ -37,7 +32,6 @@
     {apply, {uptimerl_director, detach_downgrade, []}},
     {apply, {uptimerl_keeper, detach_downgrade, []}},
     {update, uptimerl_sup, supervisor},
-    {load_module, uptimerl_cmd, soft_purge, soft_purge, []},
     {load_module, uptimerl_world_data, soft_purge, soft_purge, []},
     {load_module, uptimerl_config, soft_purge, soft_purge, []},
     {load_module, uptimerl_transport, soft_purge, soft_purge, []},

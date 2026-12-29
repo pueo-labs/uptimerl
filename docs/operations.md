@@ -178,15 +178,51 @@ Stop the server before copying the directory as a backup.
 
 ## Release upgrades
 
-A running world can move to the next release with players connected. Put the package at `releases/<version>/uptimerl.tar.gz` inside the installation, then in the console:
+A running world can move to the next release with players connected. Put the package at `releases/<version>/uptimerl.tar.gz` inside a writable installation, or unpack it into a read-only directory when `RELDIR` keeps release bookkeeping in the state directory, then in the console:
 
 ```erlang
 uptimerl:upgrade_release("0.8.0").
 ```
 
-It either succeeds or refuses with a reason and leaves the world as it was. It refuses when the release needs a restart, when there are no instructions from the running version, or when a process still runs old code. Your config is carried over, and laws you changed live stay as they are. Calling it with the older version goes back, where the release supports that.
+You can also pass an explicit unpacked release directory with `uptimerl:upgrade_release("0.8.0", "/opt/uptimerl-releases/0.8.0")`, or trigger the upgrade on a `foreground` service or container with `bin/uptimerl upgrade <version> [dir]` (which stages a request in `RELDIR` and sends `SIGHUP`).
 
-- The user running the world must be able to write to the installation, so this does not work with the sample service or the container. Both keep the program read-only, and replacing it ends connections.
+It either succeeds or refuses with a reason and leaves the world as it was. It refuses when the release needs a restart, when there are no instructions from the running version, when any `.beam` file does not match its SHA-256 digest in `releases/<version>/beam.sha256`, or when a process still runs old code. Your config is carried over, and laws you changed live stay as they are. Calling it with the older version goes back, where the release supports that.
+
+When `RELDIR` is set (as in the sample service and container), only OTP's small release bookkeeping (`RELEASES`, `start_erl.data`, and per-release metadata) lives in `RELDIR`; the program installation and unpacked release directories remain read-only. On restart, `bin/uptimerl` boots the permanent release recorded in `RELDIR`, loads external application code via `-boot_var UPTIMERL_LIB`, and refuses to start if `RELEASES`, `start_erl.data`, and `start.boot` disagree. If the base installation or container image is replaced with a newer release or newer Erlang runtime, `bin/uptimerl` prefers the newer image and refreshes `RELDIR`.
+
+### Upgrading the service
+
+The [sample unit](../deploy/uptimerl.service) keeps `ProtectSystem=strict` (no `ReadWritePaths` needed) and sets `RELDIR=/var/lib/uptimerl/releases` and `UPTIMERL_RELEASE_ROOT=/opt/uptimerl-releases`. After verifying the release archive:
+
+```sh
+sudo install -d -m 755 /opt/uptimerl-releases/<version>
+sudo tar -xzf uptimerl-<version>-linux-x86_64.tar.gz -C /opt/uptimerl-releases/<version>
+sudo chmod -R a-w /opt/uptimerl-releases/<version>
+sudo -u uptimerl env UPTIMERL_HOME=/var/lib/uptimerl RELDIR=/var/lib/uptimerl/releases \
+    UPTIMERL_PID="$(systemctl show -P MainPID uptimerl)" \
+    /opt/uptimerl/bin/uptimerl upgrade <version>
+```
+
+Connected players stay connected and the uptime counter keeps counting. A subsequent `systemctl restart uptimerl` boots `<version>` from `/opt/uptimerl-releases/<version>`.
+
+### Upgrading the container
+
+Mount a read-only host directory at `/releases:ro` when starting the container (the image sets `RELDIR=/world/releases` and `UPTIMERL_RELEASE_ROOT=/releases`):
+
+```sh
+docker run -d --name world -v world:/world -v /srv/uptimerl-releases:/releases:ro \
+  -p 127.0.0.1:4000:4000 --read-only --cap-drop ALL --security-opt no-new-privileges \
+  --memory 512m --cpus 1 --pids-limit 256 uptimerl
+```
+
+To upgrade live without dropping connections, unpack the verified archive into `/srv/uptimerl-releases/<version>` on the host (read-only to the container), then run:
+
+```sh
+docker exec world /opt/uptimerl/bin/uptimerl upgrade <version>
+```
+
+Restarting the container boots `<version>` from `/releases/<version>`. Recreating the container from a newer image automatically boots the newer image's release.
+
 - A new Erlang runtime always needs a restart.
 - Moving from 0.7.2 to 0.8.0 adds opt-in ML-DSA-87 server identity and strict PQ auth policy, core-service restart survival (`uptimerl_keeper`), and the plain-OTP town director (`uptimerl_director`) live via `soft_purge`. Going back restores 0.7.2 cleanly.
 - Moving from 0.7.1 to 0.7.2 adds the bounded `review` command live via `soft_purge` and `uptimerl_session:code_change/3`. Going back restores the 0.7.1 session state and behavior.

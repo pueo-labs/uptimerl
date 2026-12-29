@@ -8,7 +8,10 @@ User=uptimerl
 StateDirectory=uptimerl
 StateDirectoryMode=0750
 Environment=UPTIMERL_HOME=/var/lib/uptimerl
+Environment=RELDIR=/var/lib/uptimerl/releases
+Environment=UPTIMERL_RELEASE_ROOT=/opt/uptimerl-releases
 ExecStart=/opt/uptimerl/bin/uptimerl foreground
+ExecReload=/bin/kill -HUP $MAINPID
 Restart=on-failure
 RestartSec=5
 UMask=0077

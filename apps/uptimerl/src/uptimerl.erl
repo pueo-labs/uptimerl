@@ -8,6 +8,7 @@
     reload_identity/0,
     invite/3,
     upgrade_release/1,
+    upgrade_release/2,
     laws/0,
     upgrade_law/1,
     shift_law/2,
@@ -76,6 +77,11 @@ invite(Role, Seats, Hours) ->
 -spec upgrade_release(string()) -> {ok, map()} | {error, uptimerl_upgrade:refusal()}.
 upgrade_release(Vsn) ->
     uptimerl_upgrade:install(Vsn).
+
+%% Moves to a release already unpacked by the operator in a read-only directory.
+-spec upgrade_release(string(), file:filename()) -> {ok, map()} | {error, uptimerl_upgrade:refusal()}.
+upgrade_release(Vsn, Dir) ->
+    uptimerl_upgrade:install(Vsn, Dir).
 
 -spec laws() -> [map()].
 laws() ->

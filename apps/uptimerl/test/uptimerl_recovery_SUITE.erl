@@ -157,9 +157,22 @@ t_opened_passage_survives_restart(Config) ->
 
 t_crashed_session_frees_its_slot(Config) ->
     application:set_env(uptimerl, activate_ms, 100),
-    {ok, _Sock} = connect_and_login(?config(port, Config), <<"Crasher">>),
-    exit(session_pid(<<"Crasher">>), crash),
-    wait_until(fun() -> supervisor:which_children(uptimerl_session_sup) =:= [] end).
+    {ok, Sock} = connect_and_login(?config(port, Config), <<"Crasher">>),
+    OldPid = session_pid(<<"Crasher">>),
+    exit(OldPid, crash),
+    wait_until(fun() ->
+        case uptimerl_registry:lookup_session(<<"Crasher">>) of
+            {ok, #{pid := NewPid}} -> NewPid =/= OldPid andalso is_process_alive(NewPid);
+            _ -> false
+        end
+    end),
+    ok = send_cmd(Sock, <<"look">>),
+    _ = recv_until(Sock, <<"The Brass Gate">>, 3000),
+    ok = gen_tcp:close(Sock),
+    wait_until(fun() ->
+        supervisor:which_children(uptimerl_session_sup) =:= [] andalso
+            supervisor:which_children(uptimerl_line_sup) =:= []
+    end).
 
 %% #3: new code is in force, and nothing was recorded or announced.
 t_upgrade_interrupted_before_record(Config) ->

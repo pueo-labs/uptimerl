@@ -10,6 +10,8 @@
         uptimerl_law_mgr,
         uptimerl_world_sup,
         uptimerl_clock,
+        uptimerl_resume,
+        uptimerl_line_sup,
         uptimerl_session_sup,
         uptimerl_gate,
         uptimerl_vote,

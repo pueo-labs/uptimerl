@@ -34,6 +34,8 @@ init([]) ->
         %% Not a process: puts remembered laws and passages back, then steps aside.
         worker(uptimerl_memory),
         worker(uptimerl_clock),
+        uptimerl_resume:child_spec(),
+        uptimerl_line_sup:child_spec(),
         #{
             id => uptimerl_session_sup,
             start => {uptimerl_session_sup, start_link, []},

@@ -1,20 +1,20 @@
-%% Upgrade from 0.7.0 with soft purges only. Leave live laws untouched.
-{"0.7.1",
- [{"0.7.0", [
-    {load_module, uptimerl_gate, soft_purge, soft_purge, []},
-    {load_module, uptimerl_cmd, soft_purge, soft_purge, []},
+%% Live upgrade and downgrade between 0.7.1 and 0.7.2 with soft purges only.
+%% Going up, called modules load before callers; going down reverses the order.
+%% Leave live laws untouched.
+{"0.7.2",
+ [{"0.7.1", [
     {load_module, uptimerl_world_data, soft_purge, soft_purge, []},
+    {load_module, uptimerl_cmd, soft_purge, soft_purge, []},
     {load_module, uptimerl_registry, soft_purge, soft_purge, []},
     {load_module, uptimerl_law_mgr, soft_purge, soft_purge, []},
     {load_module, uptimerl_vote, soft_purge, soft_purge, []},
     {update, uptimerl_session, {advanced, []}, soft_purge, soft_purge, []}
  ]}],
- [{"0.7.0", [
+ [{"0.7.1", [
     {update, uptimerl_session, {advanced, []}, soft_purge, soft_purge, []},
     {load_module, uptimerl_vote, soft_purge, soft_purge, []},
     {load_module, uptimerl_law_mgr, soft_purge, soft_purge, []},
     {load_module, uptimerl_registry, soft_purge, soft_purge, []},
-    {load_module, uptimerl_world_data, soft_purge, soft_purge, []},
     {load_module, uptimerl_cmd, soft_purge, soft_purge, []},
-    {load_module, uptimerl_gate, soft_purge, soft_purge, []}
+    {load_module, uptimerl_world_data, soft_purge, soft_purge, []}
  ]}]}.

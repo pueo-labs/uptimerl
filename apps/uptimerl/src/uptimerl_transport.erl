@@ -2,6 +2,8 @@
 
 -export([
     pq_supported/0,
+    pq_auth_supported/0,
+    peer_auth_info/1,
     listen/2,
     discard/2,
     origin/2,
@@ -35,11 +37,30 @@
 pq_supported() ->
     lists:member(?GROUP, ssl:groups(default)).
 
+-spec pq_auth_supported() -> boolean().
+pq_auth_supported() ->
+    uptimerl_identity:pq_auth_supported().
+
+-spec peer_auth_info(ssl:sslsocket()) -> {ok, uptimerl_identity:cert_info()} | {error, term()}.
+peer_auth_info(Sock) ->
+    case ssl:peercert(Sock) of
+        {ok, Der} -> uptimerl_identity:inspect_cert_der(Der);
+        {error, _} = Err -> Err
+    end.
+
 -spec listen(tcp | pq_tls, uptimerl_config:config()) -> {ok, socket()} | {error, term()}.
 listen(tcp, #{ip := Ip, port := Port}) ->
     gen_tcp:listen(Port, socket_opts(Ip));
-listen(pq_tls, #{ip := Ip, port := Port, tls := Identity}) ->
-    ssl:listen(Port, socket_opts(Ip) ++ Identity ++ [
+listen(pq_tls, #{ip := Ip, port := Port, tls := Identity} = Config) ->
+    AuthOpts =
+        case maps:get(auth_policy, Config, any) of
+            pq_only ->
+                Algs = uptimerl_identity:pq_signature_algs(),
+                [{signature_algs, Algs}, {signature_algs_cert, Algs}];
+            any ->
+                []
+        end,
+    ssl:listen(Port, socket_opts(Ip) ++ Identity ++ AuthOpts ++ [
         {versions, ['tlsv1.3']},
         {supported_groups, [?GROUP]},
         {log_level, error}

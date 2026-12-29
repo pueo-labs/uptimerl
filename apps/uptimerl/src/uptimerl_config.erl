@@ -16,6 +16,7 @@
 -type config() :: #{
     profile := profile(),
     transport := uptimerl_transport:mode(),
+    auth_policy := uptimerl_identity:auth_policy(),
     ip := inet:ip_address(),
     port := inet:port_number(),
     tls := [ssl:tls_server_option()]
@@ -24,6 +25,7 @@
 -spec load() -> {ok, config()} | {error, binary()}.
 load() ->
     Profile = env(profile, secure),
+    AuthPolicy = env(tls_auth_policy, any),
     Ip = env(listen_ip, ?DEFAULT_LISTEN_IP),
     Checks = [
         fun() -> check_legacy(env(transport, undefined)) end,
@@ -31,15 +33,17 @@ load() ->
         fun() -> check_address(Profile, Ip) end,
         fun() -> check_local_names(Profile, env(trust_local_names, false)) end,
         fun() -> check_invites(Profile, env(invites, Profile =:= remote)) end,
-        fun() -> check_groups(Profile) end
+        fun() -> check_groups(Profile) end,
+        fun() -> check_auth_policy(Profile, AuthPolicy) end
     ],
     case first_error(Checks) of
         ok ->
-            case tls_options(Profile) of
+            case tls_options(Profile, AuthPolicy) of
                 {ok, Tls} ->
                     {ok, #{
                         profile => Profile,
                         transport => transport(Profile),
+                        auth_policy => AuthPolicy,
                         ip => Ip,
                         port => env(listen_port, ?DEFAULT_LISTEN_PORT),
                         tls => Tls
@@ -121,27 +125,51 @@ check_groups(_) ->
         false -> {error, <<"This Erlang build cannot negotiate x25519mlkem768. Install Erlang/OTP 29 with OpenSSL 3.5 or newer. The server will not fall back to a weaker key exchange.">>}
     end.
 
-tls_options(retro) ->
+check_auth_policy(_Profile, any) ->
+    ok;
+check_auth_policy(retro, pq_only) ->
+    {error, <<"tls_auth_policy pq_only requires the secure or remote profile.">>};
+check_auth_policy(_Profile, pq_only) ->
+    case uptimerl_transport:pq_auth_supported() of
+        true -> ok;
+        false -> {error, <<"This Erlang build cannot negotiate ML-DSA-87 server authentication. Install Erlang/OTP 29 with OpenSSL 3.5 or newer. The server will not downgrade.">>}
+    end;
+check_auth_policy(_Profile, Other) ->
+    err("tls_auth_policy must be any or pq_only, not ~p.", [Other]).
+
+tls_options(retro, _AuthPolicy) ->
     {ok, []};
-tls_options(Profile) ->
+tls_options(Profile, AuthPolicy) ->
     case {env(tls_certfile, undefined), env(tls_keyfile, undefined), Profile} of
         {undefined, undefined, remote} ->
             {error, <<"The remote profile needs tls_certfile and tls_keyfile for the name your players connect to. See docs/operations.md.">>};
         {undefined, undefined, secure} ->
             #{cert := Cert, key := Key} = uptimerl_identity:files(env(identity_dir, "data/identity")),
-            identity_files(Cert, Key);
+            identity_files(Cert, Key, AuthPolicy);
         {Cert, Key, _} when is_list(Cert), is_list(Key) ->
-            identity_files(Cert, Key);
+            identity_files(Cert, Key, AuthPolicy);
         _ ->
             {error, <<"Set tls_certfile and tls_keyfile together.">>}
     end.
 
-identity_files(Cert, Key) ->
+identity_files(Cert, Key, AuthPolicy) ->
     case [F || F <- [Cert, Key], not filelib:is_regular(F)] of
         [] ->
-            {ok, [{certfile, Cert}, {keyfile, Key}]};
+            check_cert_policy(Cert, Key, AuthPolicy);
         [Missing | _] ->
             err("No server identity at ~ts. Create a local one with 'bin/uptimerl setup' in a release, or 'escript tools/identity.escript' in a checkout.", [Missing])
+    end.
+
+check_cert_policy(Cert, Key, any) ->
+    {ok, [{certfile, Cert}, {keyfile, Key}]};
+check_cert_policy(Cert, Key, pq_only) ->
+    case uptimerl_identity:inspect_cert(Cert) of
+        {ok, #{post_quantum := true}} ->
+            {ok, [{certfile, Cert}, {keyfile, Key}]};
+        {ok, #{key_algorithm := Alg}} ->
+            err("tls_auth_policy pq_only requires a post-quantum server certificate (for example ML-DSA-87), got ~p. The server will not downgrade.", [Alg]);
+        {error, Reason} ->
+            err("Cannot inspect server certificate ~ts: ~p.", [Cert, Reason])
     end.
 
 is_loopback({127, _, _, _}) -> true;

@@ -32,11 +32,11 @@ Setup writes three files to `data/identity`: the server certificate, its private
 
 ### What the encryption does and does not prove
 
-- **Key exchange** is a hybrid of X25519 and ML-KEM-768, designed to protect recorded sessions against future quantum decryption.
-- **Server identity** is proven by the certificate, which uses ordinary ECDSA. That part is not post-quantum.
+- **Key exchange** is a hybrid of X25519 and ML-KEM-768 (`x25519mlkem768`, TLS 1.3 minimum), designed to protect recorded sessions against future quantum decryption.
+- **Server identity** is proven by the X.509 certificate. By default, local setup generates an ECDSA P-256 certificate (`ecdsa_p256`) for compatibility with classical clients and external CAs. On Erlang/OTP 29 with OpenSSL 3.5+, opt-in NIST FIPS 204 `ML-DSA-87` local identities (`escript tools/identity.escript [dir] --pq`) and strict post-quantum server authentication (`{tls_auth_policy, pq_only}` on the server, `--auth-policy pq_only` on `pqtelnet.escript`) are supported using pure OTP `public_key` and `ssl`. Standardized composite X.509 signatures (RFC 10073) are not shipped in OTP 29 / OpenSSL 3.5.5, so classical ECDSA remains the default compatibility profile rather than inventing custom crypto.
 - **Player identity** is not proven by the connection. See journals below.
 
-The server reads game traffic. [Signal’s ratchet research](https://signal.org/blog/spqr/) addresses a different problem, keeping end-to-end messages protected as conversations continue. [NSA’s CNSA 2.0 FAQ](https://www.nsa.gov/Portals/75/documents/CNSA%20Suite%20documents%2009-2026/CSI_CNSA_2.0_FAQ_.pdf) treats key establishment and signatures separately for US national security systems. This game makes no CNSA compliance claim. Keep the verified OTP client for network play. The [joining decision](../ROADMAP.md#joining-decision-december-2026) keeps the SSH prototype outside the supported profiles.
+The server reads game traffic. [Signal’s ratchet research](https://signal.org/blog/spqr/) addresses a different problem, keeping end-to-end messages protected as conversations continue. [NSA’s CNSA 2.0 FAQ](https://www.nsa.gov/Portals/75/documents/CNSA%20Suite%20documents%2009-2026/CSI_CNSA_2.0_FAQ_.pdf) treats key establishment and signatures separately for US national security systems. This game makes no CNSA compliance or FIPS validation claim. Keep the verified OTP client for network play. The [joining decision](../ROADMAP.md#joining-decision-december-2026) keeps the SSH prototype outside the supported profiles.
 
 ### Letting other machines join
 
@@ -96,16 +96,17 @@ There is no Compose file, because there is only one container and it would not s
 
 `uptimerl_survival_SUITE` runs a fault-survival campaign in Common Test on every change: it connects players on the `retro` profile, injects faults across core services, supervisors, rooms, mobs, a single session, a law fault after probation, and restart-budget exhaustion, prints `survived N of M`, and fails CI if any class listed in `apps/uptimerl/test/survival_ratchet.config` drops.
 
-### Changing a private trust anchor
+### Changing a private trust anchor (including ECDSA to ML-DSA-87 rollover)
 
-For a planned change with both authorities still trusted, rehearse the transition on a test world first. Use separate PEM files for each step so clients open the intended trust set.
+For a planned change with both authorities still trusted (including migrating a local or private CA from classical ECDSA P-256 to post-quantum ML-DSA-87), rehearse the transition on a test world first. Use separate PEM files for each step so clients open the intended trust set, and keep `tls_auth_policy` at `any` until every client trusts the new authority.
 
-1. Verify the new public CA through an independent trusted channel. Distribute a temporary PEM bundle containing both public CA certificates. Keep private keys on the server.
-2. Check the current server with the bundle and the expected hostname. A client trusting only the future CA must still refuse it.
-3. Install the matching replacement certificate and key, then reload as below. Check that existing players remain connected. Fresh connections with the bundle and the new CA alone must work. The old CA alone must fail.
-4. Move clients to the new CA alone and retire the bundle. Never extend trust in a suspected compromised CA with this overlap procedure.
+1. Generate the replacement identity in a staging directory (for ML-DSA-87: `escript tools/identity.escript /path/to/new --pq`). Verify the new CA's printed `CA SHA-256` fingerprint through an independent trusted channel. Build a temporary overlap PEM bundle containing both public CA certificates (`uptimerl_identity:write_overlap_bundle(OldCa, NewCa, OverlapPem)`). Keep private keys on the server.
+2. Check the current server with the overlap bundle and the expected hostname. A client trusting only the future CA, or requiring `--auth-policy pq_only`, must still refuse the old ECDSA server.
+3. Install the replacement `server.pem` and `server-key.pem`, then run `uptimerl:reload_identity().` in the console. Check that existing players remain connected. Fresh connections with the overlap bundle and the new CA alone (including `--auth-policy pq_only` for ML-DSA-87) must work, and `pqtelnet.escript` reports both negotiated key exchange (`x25519mlkem768`) and verified peer certificate algorithm (`mldsa87`). The retired CA alone must fail.
+4. If a client or operator issue requires rollback before retiring the overlap bundle, restore the previous `server.pem` and `server-key.pem` and call `uptimerl:reload_identity().` again. Connected sessions remain open, overlap and old-CA clients connect cleanly, and `pq_only` clients fail closed rather than downgrading.
+5. Once all clients trust only the new CA, retire the overlap bundle. For ML-DSA-87 worlds, operators may then set `{tls_auth_policy, pq_only}` so the server refuses to start with a non-post-quantum certificate. Never extend trust in a suspected compromised CA with this overlap procedure.
 
-The rotation case in `uptimerl_identity_SUITE` exercises this sequence with locally generated ECDSA identities. A post-quantum certificate still needs separate OTP interoperability and rejection tests.
+`uptimerl_identity_SUITE` exercises classical rotation, strict `pq_only` downgrade refusal, expired certificate rejection, and full staged ECDSA-to-ML-DSA-87 rollover and rollback with persistent world state.
 
 ### Renewing a certificate
 

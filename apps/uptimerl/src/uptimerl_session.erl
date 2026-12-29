@@ -605,8 +605,10 @@ run_chain([RawCmd | Rest], #{aliases := Aliases, history := Hist} = State) ->
 %% A core service that is restarting, slow, or offline costs a player one
 %% command and not their connection.
 attempt(Cmd, Line, State) ->
+    Resolved = understood(Cmd, Line, State),
+    ok = notify_director(Resolved, State),
     try
-        exec_cmd(understood(Cmd, Line, State), State)
+        exec_cmd(Resolved, State)
     catch
         exit:{_, {gen_server, call, [Service | _]}}
           when Service =:= uptimerl_chronicle;
@@ -616,7 +618,8 @@ attempt(Cmd, Line, State) ->
                Service =:= uptimerl_traces;
                Service =:= uptimerl_vote;
                Service =:= uptimerl_gate;
-               Service =:= uptimerl_law_mgr ->
+               Service =:= uptimerl_law_mgr;
+               Service =:= uptimerl_director ->
             Msg =
                 case Service of
                     uptimerl_chronicle ->
@@ -630,6 +633,17 @@ attempt(Cmd, Line, State) ->
             send_line(State, alert, Msg),
             {continue, State}
     end.
+
+notify_director(quit, #{name := Name}) when is_binary(Name) ->
+    uptimerl_director:note_departure(Name);
+notify_director(Cmd, #{name := Name, room := Room}) when is_binary(Name), is_atom(Room) ->
+    Tag = case Cmd of T when is_tuple(T) -> element(1, T); A -> A end,
+    case lists:member(Tag, [help, read, read_board, review, notes, note, journal, history, empty]) of
+        true -> uptimerl_director:note_quiet(Name, Room);
+        false -> uptimerl_director:note_activity(Name, Room)
+    end;
+notify_director(_, _) ->
+    ok.
 
 %% Second thoughts about a line that is not a command. Naming something in the
 %% room looks at it, and a question about a topic goes to whoever knows it.

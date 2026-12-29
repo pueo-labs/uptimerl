@@ -36,7 +36,8 @@
     uptimerl_listener,
     uptimerl_traces,
     uptimerl_vote,
-    uptimerl_law_mgr
+    uptimerl_law_mgr,
+    uptimerl_director
 ]).
 
 -spec start_link() -> {ok, pid()} | {error, term()}.

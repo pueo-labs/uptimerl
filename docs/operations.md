@@ -140,8 +140,9 @@ uptimerl:shift_law(law_time, twilight).
 %% Stop players from voting on laws, ending any open vote. true allows it again.
 uptimerl:votes(false).
 
-%% Trigger a real supervised mob crash to verify recovery and announcements
+%% Trigger a real supervised mob or director crash to verify recovery and announcements
 uptimerl:poke_crash(paradox_golem).
+uptimerl:poke_crash(director).
 
 %% Dynamically spawn a brand-new room under a running region supervisor and wire exits live
 uptimerl:add_room(#{id => signal_alcove, region => switchyard, title => <<"The Signal Alcove">>,

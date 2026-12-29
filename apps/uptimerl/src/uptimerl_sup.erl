@@ -46,7 +46,8 @@ init([]) ->
         worker(uptimerl_listener),
         worker(uptimerl_traces),
         worker(uptimerl_vote),
-        worker(uptimerl_law_mgr)
+        worker(uptimerl_law_mgr),
+        uptimerl_director:child_spec()
     ],
     {ok, {SupFlags, Children}}.
 

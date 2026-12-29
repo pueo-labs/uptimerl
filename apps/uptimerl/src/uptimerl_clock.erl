@@ -26,9 +26,16 @@ current_phase() ->
     gen_server:call(?MODULE, current_phase).
 
 init([]) ->
-    TickMs = application:get_env(uptimerl, tick_ms, 15000),
-    TimerRef = schedule(TickMs),
-    {ok, #{tick => 0, tick_ms => TickMs, timer => TimerRef}}.
+    case uptimerl_keeper:admit_start(?MODULE) of
+        budget_exhausted ->
+            ignore;
+        {ok, Inc, Restarted} ->
+            TickMs = application:get_env(uptimerl, tick_ms, 15000),
+            Tick = uptimerl_keeper:get_clock_tick(),
+            TimerRef = schedule(TickMs),
+            _ = [self() ! {announce_service_restart, Inc} || Restarted],
+            {ok, #{tick => Tick, tick_ms => TickMs, timer => TimerRef}}
+    end.
 
 handle_call(tick_now, _From, State) ->
     NewState = do_tick(State),
@@ -49,6 +56,9 @@ handle_info(world_tick, #{tick_ms := TickMs} = State) ->
     NewState = do_tick(State),
     TimerRef = schedule(TickMs),
     {noreply, NewState#{timer := TimerRef}};
+handle_info({announce_service_restart, Inc}, State) ->
+    ok = uptimerl_keeper:announce_service_restart(?MODULE, Inc),
+    {noreply, State};
 handle_info(_Info, State) ->
     {noreply, State}.
 
@@ -66,6 +76,7 @@ schedule(_) ->
 
 do_tick(#{tick := Tick0} = State) ->
     Tick = Tick0 + 1,
+    ok = uptimerl_keeper:set_clock_tick(Tick),
     Burn = uptimerl_law:call(law_time, lantern_burn, []),
     uptimerl_registry:notify_all_sessions({clock_tick, Tick, uptimerl_law:call(law_time, phase, [Tick]), Burn}),
     lists:foreach(

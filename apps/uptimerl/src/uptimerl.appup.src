@@ -4,6 +4,9 @@
 {"0.7.2",
  [{"0.7.1", [
     {add_module, uptimerl_keeper},
+    {load_module, uptimerl_identity, soft_purge, soft_purge, []},
+    {load_module, uptimerl_transport, soft_purge, soft_purge, []},
+    {load_module, uptimerl_config, soft_purge, soft_purge, []},
     {load_module, uptimerl_world_data, soft_purge, soft_purge, []},
     {load_module, uptimerl_cmd, soft_purge, soft_purge, []},
     {update, uptimerl_sup, supervisor},
@@ -30,5 +33,8 @@
     {update, uptimerl_sup, supervisor},
     {load_module, uptimerl_cmd, soft_purge, soft_purge, []},
     {load_module, uptimerl_world_data, soft_purge, soft_purge, []},
+    {load_module, uptimerl_config, soft_purge, soft_purge, []},
+    {load_module, uptimerl_transport, soft_purge, soft_purge, []},
+    {load_module, uptimerl_identity, soft_purge, soft_purge, []},
     {delete_module, uptimerl_keeper}
  ]}]}.

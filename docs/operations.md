@@ -181,13 +181,14 @@ Stop the server before copying the directory as a backup.
 A running world can move to the next release with players connected. Put the package at `releases/<version>/uptimerl.tar.gz` inside the installation, then in the console:
 
 ```erlang
-uptimerl:upgrade_release("0.7.2").
+uptimerl:upgrade_release("0.8.0").
 ```
 
 It either succeeds or refuses with a reason and leaves the world as it was. It refuses when the release needs a restart, when there are no instructions from the running version, or when a process still runs old code. Your config is carried over, and laws you changed live stay as they are. Calling it with the older version goes back, where the release supports that.
 
 - The user running the world must be able to write to the installation, so this does not work with the sample service or the container. Both keep the program read-only, and replacing it ends connections.
 - A new Erlang runtime always needs a restart.
+- Moving from 0.7.2 to 0.8.0 adds opt-in ML-DSA-87 server identity and strict PQ auth policy, core-service restart survival (`uptimerl_keeper`), and the plain-OTP town director (`uptimerl_director`) live via `soft_purge`. Going back restores 0.7.2 cleanly.
 - Moving from 0.7.1 to 0.7.2 adds the bounded `review` command live via `soft_purge` and `uptimerl_session:code_change/3`. Going back restores the 0.7.1 session state and behavior.
 - Moving from 0.7.0 to 0.7.1 updates the invitation gate and law manager live. Going back restores the previous behavior.
 - Moving from 0.6.0 to 0.7.0 works live, and back. The noticeboard keeps the notices it has.

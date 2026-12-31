@@ -13,6 +13,7 @@
     required/0,
     invite/3,
     redeem/1,
+    reattach/1,
     invites/0,
     revoke/1,
     kick/1,
@@ -29,6 +30,7 @@
 -type role() :: guest | host.
 
 -define(MAX_INVITES, 200).
+-define(MAX_REVOKED, 512).
 -define(JOURNALS_A_SEAT, 3).
 -define(MAX_REPORTS, 50).
 -define(MAX_REPORTS_EACH, 5).
@@ -56,6 +58,12 @@ invite(Role, Seats, Hours) ->
 -spec redeem(binary()) -> {ok, #{id := pos_integer(), role := role()}} | {error, invalid | full | unavailable}.
 redeem(Code) ->
     call({redeem, self(), hash(Code)}).
+
+%% Restores seat tracking when a session is rebuilt by uptimerl_line or resumes
+%% on the same running node. Refuses if the invitation was revoked or withdrawn.
+-spec reattach(pos_integer()) -> ok | {error, revoked | unknown | unavailable}.
+reattach(Id) when is_integer(Id) ->
+    call({reattach, self(), Id}).
 
 -spec invites() -> [map()].
 invites() ->
@@ -104,7 +112,7 @@ list(L) when is_list(L) -> L;
 list({error, _}) -> [].
 
 init([]) ->
-    State = #{next => 1, invites => #{}, seats => #{}, reports => []},
+    State = #{next => 1, invites => #{}, seats => #{}, reports => [], revoked => #{}},
     case required() of
         true -> {ok, host_invite(State)};
         false -> {ok, State}
@@ -162,6 +170,29 @@ handle_call({redeem, Pid, Hash}, _From, #{invites := Invites, seats := Taken} = 
         [] ->
             {reply, {error, invalid}, State}
     end;
+handle_call({reattach, Pid, Id}, _From, #{invites := Invites, seats := Taken} = State) ->
+    Revoked = maps:get(revoked, State, #{}),
+    case maps:is_key(Id, Revoked) of
+        true ->
+            {reply, {error, revoked}, State};
+        false ->
+            case maps:is_key(Id, Invites) of
+                true ->
+                    AlreadySeated = lists:any(
+                        fun({P, I}) -> P =:= Pid andalso I =:= Id end,
+                        maps:values(Taken)
+                    ),
+                    case AlreadySeated of
+                        true ->
+                            {reply, ok, State};
+                        false ->
+                            Ref = erlang:monitor(process, Pid),
+                            {reply, ok, State#{seats := Taken#{Ref => {Pid, Id}}}}
+                    end;
+                false ->
+                    {reply, {error, unknown}, State}
+            end
+    end;
 handle_call(invites, _From, #{invites := Invites} = State) ->
     List = [
         #{id => Id, role => Role, seats => Seats, inside => length(inside(Id, State)), hours_left => hours_left(Exp)}
@@ -173,7 +204,8 @@ handle_call({revoke, Id}, _From, #{invites := Invites} = State) ->
         {_, Rest} ->
             Pids = inside(Id, State),
             lists:foreach(fun remove/1, Pids),
-            {reply, {ok, length(Pids)}, State#{invites := Rest}};
+            ok = uptimerl_resume:revoke_invite(Id),
+            {reply, {ok, length(Pids)}, mark_revoked(Id, State#{invites := Rest})};
         error ->
             {reply, {error, unknown}, State}
     end;
@@ -190,8 +222,11 @@ handle_call({kick, Pid}, _From, #{invites := Invites, seats := Taken} = State) -
             end, Taken),
             Released = State#{seats := Remaining},
             case Invites of
-                #{Id := #{seats := Seats}} when Seats > 1 -> {reply, {ok, {shared, Id}}, Released};
-                _ -> {reply, {ok, withdrawn}, Released#{invites := maps:remove(Id, Invites)}}
+                #{Id := #{seats := Seats}} when Seats > 1 ->
+                    {reply, {ok, {shared, Id}}, Released};
+                _ ->
+                    ok = uptimerl_resume:revoke_invite(Id),
+                    {reply, {ok, withdrawn}, mark_revoked(Id, Released#{invites := maps:remove(Id, Invites)})}
             end
     end;
 handle_call(party, {Pid, _}, State) ->
@@ -237,8 +272,19 @@ handle_info(_Info, State) ->
 terminate(_Reason, _State) ->
     ok.
 
+code_change({down, _Vsn}, State, _Extra) ->
+    {ok, maps:without([revoked], State)};
 code_change(_OldVsn, State, _Extra) ->
-    {ok, State}.
+    {ok, maps:merge(#{revoked => #{}}, State)}.
+
+mark_revoked(Id, State) ->
+    Rev0 = maps:get(revoked, State, #{}),
+    Rev1 =
+        case map_size(Rev0) >= ?MAX_REVOKED of
+            true -> maps:remove(lists:min(maps:keys(Rev0)), Rev0);
+            false -> Rev0
+        end,
+    State#{revoked => Rev1#{Id => true}}.
 
 add(Role, Seats, Expires, Hash, #{next := Id, invites := Invites} = State) ->
     Invite = #{role => Role, seats => Seats, expires => Expires, hash => Hash},

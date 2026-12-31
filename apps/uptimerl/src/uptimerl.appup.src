@@ -11,6 +11,8 @@
     {load_module, uptimerl_config, soft_purge, soft_purge, []},
     {load_module, uptimerl_world_data, soft_purge, soft_purge, []},
     {update, uptimerl_store, {advanced, []}, soft_purge, soft_purge, []},
+    {update, uptimerl_resume, {advanced, []}, soft_purge, soft_purge, []},
+    {update, uptimerl_gate, {advanced, []}, soft_purge, soft_purge, []},
     {update, uptimerl_line, {advanced, []}, soft_purge, soft_purge, []},
     {update, uptimerl_session, {advanced, []}, soft_purge, soft_purge, []},
     {update, uptimerl_listener, {advanced, []}, soft_purge, soft_purge, []}
@@ -19,6 +21,8 @@
     {update, uptimerl_listener, {advanced, []}, soft_purge, soft_purge, []},
     {update, uptimerl_session, {advanced, []}, soft_purge, soft_purge, []},
     {update, uptimerl_line, {advanced, []}, soft_purge, soft_purge, []},
+    {update, uptimerl_gate, {advanced, []}, soft_purge, soft_purge, []},
+    {update, uptimerl_resume, {advanced, []}, soft_purge, soft_purge, []},
     {update, uptimerl_store, {advanced, []}, soft_purge, soft_purge, []},
     {load_module, uptimerl_world_data, soft_purge, soft_purge, []},
     {load_module, uptimerl_config, soft_purge, soft_purge, []},

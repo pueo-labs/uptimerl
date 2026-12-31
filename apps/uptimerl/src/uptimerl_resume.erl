@@ -14,6 +14,7 @@
     update/2,
     consume/1,
     revoke/1,
+    revoke_invite/1,
     attach_upgrade/0,
     detach_downgrade/0
 ]).
@@ -35,7 +36,8 @@
     brief := boolean(),
     role := guest | host,
     subject := uptimerl_store:subject(),
-    title := binary()
+    title := binary(),
+    invite_id => undefined | pos_integer()
 }.
 -export_type([token_id/0, resume_info/0]).
 
@@ -102,6 +104,16 @@ revoke(TokenId) when is_binary(TokenId) ->
         undefined -> ok;
         _ ->
             try gen_server:call(?MODULE, {revoke, TokenId})
+            catch exit:_ -> ok
+            end
+    end.
+
+-spec revoke_invite(pos_integer()) -> ok.
+revoke_invite(InviteId) when is_integer(InviteId) ->
+    case whereis(?MODULE) of
+        undefined -> ok;
+        _ ->
+            try gen_server:call(?MODULE, {revoke_invite, InviteId})
             catch exit:_ -> ok
             end
     end.
@@ -194,6 +206,19 @@ handle_call({revoke, TokenId}, _From, #{path := Path, tokens := Tokens0} = State
         false ->
             ok = save_file(Path, Tokens1),
             {reply, ok, State#{tokens := Tokens1}}
+    end;
+
+handle_call({revoke_invite, InviteId}, _From, #{path := Path, tokens := Tokens0} = State) ->
+    Tokens1 = maps:filter(
+        fun(_Hash, #{info := Info}) -> maps:get(invite_id, Info, undefined) =/= InviteId end,
+        Tokens0
+    ),
+    case map_size(Tokens1) =:= map_size(Tokens0) of
+        true ->
+            {reply, ok, State};
+        false ->
+            ok = save_file(Path, Tokens1),
+            {reply, ok, State#{tokens := Tokens1}}
     end.
 
 handle_cast(_Msg, State) ->
@@ -212,7 +237,7 @@ code_change(_OldVsn, State, _Extra) ->
     {ok, State}.
 
 sanitize_info(Info) ->
-    maps:with([name, room, region, theme, mode, hud, brief, role, subject, title], Info).
+    maps:with([name, room, region, theme, mode, hud, brief, role, subject, title, invite_id], Info).
 
 now_s() ->
     erlang:system_time(second).

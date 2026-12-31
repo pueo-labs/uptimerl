@@ -183,6 +183,10 @@ handle_info({'DOWN', Mon, process, SessionPid, Reason}, #{session_mon := Mon, se
 handle_info({retry_recover, Left}, #{session := undefined} = State) ->
     try_restore(Left, State);
 
+handle_info(make_room, #{session := SessionPid} = State) when is_pid(SessionPid) ->
+    SessionPid ! make_room,
+    {noreply, State};
+
 handle_info(_Info, State) ->
     {noreply, State}.
 

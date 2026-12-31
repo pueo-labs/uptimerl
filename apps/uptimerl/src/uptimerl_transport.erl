@@ -55,7 +55,7 @@ peer_auth_info(Sock) ->
 listen(tcp, #{ip := Ip, port := Port}) ->
     case adopted_listen_fd() of
         {ok, Fd} ->
-            gen_tcp:listen(0, [{fd, Fd} | adopted_socket_opts()]);
+            gen_tcp:listen(0, [{fd, Fd} | adopted_socket_opts(Ip)]);
         none ->
             gen_tcp:listen(Port, socket_opts(Ip))
     end;
@@ -65,7 +65,7 @@ listen(ssh, #{ip := Ip, port := Port}) ->
         %% The ssh application reads the first line of a connection as a list.
         case adopted_listen_fd() of
             {ok, Fd} ->
-                gen_tcp:listen(0, [{fd, Fd}, list | adopted_socket_opts() -- [binary]]);
+                gen_tcp:listen(0, [{fd, Fd}, list | adopted_socket_opts(Ip) -- [binary]]);
             none ->
                 gen_tcp:listen(Port, [list | socket_opts(Ip) -- [binary]])
         end
@@ -86,7 +86,7 @@ listen(pq_tls, #{ip := Ip, port := Port, tls := Identity} = Config) ->
     ],
     case adopted_listen_fd() of
         {ok, Fd} ->
-            ssl:listen(0, [{fd, Fd} | adopted_socket_opts()] ++ TlsOpts);
+            ssl:listen(0, [{fd, Fd} | adopted_socket_opts(Ip)] ++ TlsOpts);
         none ->
             ssl:listen(Port, socket_opts(Ip) ++ TlsOpts)
     end.
@@ -116,8 +116,8 @@ adopted_listen_fd() ->
             none
     end.
 
-adopted_socket_opts() ->
-    [{user_timeout, 60000} || os:type() =:= {unix, linux}] ++ [
+adopted_socket_opts(Ip) ->
+    [inet6 || tuple_size(Ip) =:= 8] ++ [{user_timeout, 60000} || os:type() =:= {unix, linux}] ++ [
         {keepalive, true},
         {keepidle, 30},
         {keepintvl, 10},

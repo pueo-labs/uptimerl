@@ -104,13 +104,16 @@ admit(Mode, ClientSock, Origins) ->
     Origin = uptimerl_transport:origin(Mode, ClientSock),
     From = fun(Pid) -> maps:get(Pid, Origins, unknown) end,
     FromHere = length([Pid || {Pid, O} <- maps:to_list(Origins), O =:= Origin]),
-    Sessions = [Pid || {_, Pid, _, _} <- supervisor:which_children(uptimerl_session_sup), is_pid(Pid)],
-    Outside = Sessions -- [Pid || #{pid := Pid} <- uptimerl_registry:who()],
+    Lines = [Pid || {_, Pid, _, _} <- supervisor:which_children(uptimerl_line_sup), is_pid(Pid)],
+    Who = uptimerl_registry:who(),
+    PlayingLines = [L || #{line := L} <- Who, is_pid(L)],
+    PlayingSessions = [P || #{pid := P} <- Who],
+    Outside = [L || L <- Lines, not lists:member(L, PlayingLines), not lists:member(L, PlayingSessions)],
     Doorway = maps:with(Outside, doorway()),
     Leaving = [Pid || {Pid, leaving} <- maps:to_list(Doorway)],
     Waiting = [{From(Pid), maps:get(Pid, Doorway, 0), Pid} || Pid <- Outside -- Leaving],
-    %% An ssh connection has no session before its login, but it takes a place.
-    Current = max(map_size(Origins), length(Sessions)),
+    %% An ssh connection has no line before its shell opens, but it takes a place.
+    Current = max(map_size(Origins), length(Lines)),
     Full = Current - length(Leaving) >= MaxSessions,
     Choice =
         case FromHere >= PerAddress orelse Current >= 2 * MaxSessions of
@@ -181,9 +184,8 @@ start_accepted_session(Mode, ClientSock) ->
         {ok, LinePid} ->
             case uptimerl_transport:controlling_process(Mode, ClientSock, LinePid) of
                 ok ->
-                    SessionPid = uptimerl_line:session_pid(LinePid),
                     ok = uptimerl_line:activate(LinePid),
-                    {ok, SessionPid};
+                    {ok, LinePid};
                 {error, _} ->
                     _ = uptimerl_transport:discard(Mode, ClientSock),
                     exit(LinePid, shutdown),

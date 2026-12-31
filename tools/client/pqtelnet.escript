@@ -198,7 +198,11 @@ loop(Sock, Held, Wait, Token, EofSeen, Cfg) ->
             loop(Sock, Rest, Wait, NextToken, EofSeen, Cfg);
         {line, Line} ->
             Trimmed = string:lowercase(string:trim(Line)),
-            NextToken = case Trimmed of <<"quit">> -> undefined; _ -> Token end,
+            NextToken =
+                case lists:member(Trimmed, [<<"quit">>, <<"q">>, <<"exit">>, <<"logout">>]) of
+                    true -> undefined;
+                    false -> Token
+                end,
             _ = ssl:send(Sock, Line),
             loop(Sock, Held, Wait, NextToken, EofSeen, Cfg);
         eof ->
@@ -228,6 +232,9 @@ maybe_reconnect(Token, EofSeen, Cfg) ->
                 {ok, NewSock} ->
                     _ = ssl:send(NewSock, <<"resume-session ", Token/binary, "\r\n">>),
                     loop(NewSock, <<>>, infinity, undefined, false, Cfg);
+                {tls_error, Reason} ->
+                    fail(1, "~nReconnect refused: ~ts~nNothing was sent.",
+                         [explain(Reason, maps:get(auth_policy, Cfg))]);
                 error ->
                     io:format("~nConnection closed.~n"),
                     halt(0)
@@ -246,6 +253,8 @@ reconnect_loop(#{host := Host, port := Port, tls_opts := TlsOpts} = Cfg, Deadlin
             case ssl:connect(Host, Port, TlsOpts, min(Rem, 3000)) of
                 {ok, Sock} ->
                     {ok, Sock};
+                {error, {tls_alert, _} = Reason} ->
+                    {tls_error, Reason};
                 {error, _} ->
                     Sleep = min(Delay, max(0, Deadline - erlang:monotonic_time(millisecond))),
                     case Sleep =< 0 of
